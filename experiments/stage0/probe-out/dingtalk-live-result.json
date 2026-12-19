@@ -1,0 +1,36 @@
+{
+ "startedAt": "2026-12-19T03:11:28.034Z",
+ "sdk": "dingtalk-stream@2.1.6-beta.1",
+ "events": [
+  {
+   "at": "2026-12-19T03:13:53.250Z",
+   "frameMessageId": "b5e1368_e20_1a28823a7ed_c9cfc",
+   "msgId": "<redacted>",
+   "senderStaffId": "<redacted>",
+   "senderNick": "<redacted>",
+   "conversationId": "<redacted>",
+   "conversationType": "1",
+   "robotCode": "<redacted>",
+   "text": "1",
+   "hasSessionWebhook": true,
+   "conversationTitle": null,
+   "sessionWebhookExpiredTime": 1797655433210,
+   "reply": {
+    "via": "sessionWebhook",
+    "status": 200,
+    "body": "{\"errcode\":0,\"errmsg\":\"ok\"}"
+   }
+  }
+ ],
+ "afterConnect": {
+  "connected": true,
+  "registered": false,
+  "ms": 0
+ },
+ "waitedMs": 145155,
+ "gotRealMessage": true,
+ "replySentAndWebhookAnswered": true,
+ "finishedAt": "2026-12-19T03:13:53.334Z",
+ "connected": true,
+ "registered": false
+}

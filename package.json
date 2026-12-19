@@ -1,0 +1,36 @@
+{
+  "name": "@local/dsh-workspace-superagent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Per-workspace resident dev assistant for DeepSeek Harness: IM → Issue → Worker → PR, with human merge.",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "README.md",
+    "GLOSSARY.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check lib/index.js && npm test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.20.0",
+    "dingtalk-stream": "2.1.6-beta.1",
+    "ws": "^8.18.0",
+    "zod": "4.6.6"
+  }
+}

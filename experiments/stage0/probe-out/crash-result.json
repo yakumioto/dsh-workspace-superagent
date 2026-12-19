@@ -1,0 +1,110 @@
+{
+ "at": "2026-12-19T03:02:06.664Z",
+ "sessionId": "session-80374371-f75a-43be-adec-27ca6fb63531",
+ "stateBeforeResume": {
+  "active": false,
+  "running": false,
+  "cursor": 27
+ },
+ "beforeResumeTypes": [
+  "permission/preset:",
+  "sandbox/mode:",
+  "approval/policy:",
+  "model/selection:",
+  "workspace-root/change:",
+  "agent/inbox/spliced:",
+  "agent/inbox/spliced:",
+  "turn/start:",
+  "agent/inbox/spliced:",
+  "agent/inbox/spliced:",
+  "step/start:",
+  "system/message:",
+  "user/message:",
+  "user/message:",
+  "user/message:",
+  "user/message:",
+  "user/message:",
+  "user/message:",
+  "request/header:",
+  "request/context:",
+  "session/title:",
+  "session/title-llm-request:",
+  "assistant/message:",
+  "tool/call:",
+  "job/registered:",
+  "tool/result:",
+  "step/end:",
+  "turn/end:interrupted"
+ ],
+ "beforeResumeLast": [
+  {
+   "type": "tool/call",
+   "reason": null
+  },
+  {
+   "type": "job/registered",
+   "reason": null
+  },
+  {
+   "type": "tool/result",
+   "reason": null
+  },
+  {
+   "type": "step/end",
+   "reason": null
+  },
+  {
+   "type": "turn/end",
+   "reason": {
+    "kind": "interrupted"
+   }
+  }
+ ],
+ "resumed": true,
+ "afterResumeLast": [
+  {
+   "seq": 23,
+   "type": "tool/call",
+   "reason": null
+  },
+  {
+   "seq": 24,
+   "type": "job/registered",
+   "reason": null
+  },
+  {
+   "seq": 25,
+   "type": "tool/result",
+   "reason": null
+  },
+  {
+   "seq": 26,
+   "type": "step/end",
+   "reason": null
+  },
+  {
+   "seq": 27,
+   "type": "turn/end",
+   "reason": {
+    "kind": "interrupted"
+   }
+  },
+  {
+   "seq": 28,
+   "type": "session/end-seed",
+   "reason": null
+  }
+ ],
+ "afterResumeTurnEnds": [
+  {
+   "kind": "interrupted"
+  }
+ ],
+ "afterResumeToolResults": [
+  {
+   "callId": "crash-call-1797649307744",
+   "isError": true,
+   "text": "The tool call was interrupted after it was recorded, but no result was durably recorded. Its outcome is unknown. Decide whether to retry from the tool semantics: retry only if the operation is read-on"
+  }
+ ]
+}

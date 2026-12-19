@@ -1,0 +1,30 @@
+# Stage-3 GitLab REAL instance harness (local GitLab CE 17.10.0 at
+# http://127.0.0.1:3400, project 1 root/sa4repo).
+- insert:
+    - id: workspace-superagent
+      name: "file:///home/mioto/workspace/me/dsh-workspace-superagent/lib/index.js"
+      config:
+        workspaces:
+          - workspacePath: /tmp/sa4-work/repo
+            forge: gitlab
+            host: 127.0.0.1:3400
+            apiUrl: http://127.0.0.1:3400/api/v4
+            repository: root/sa4repo
+            webhookSecretRef: SA4_WEBHOOK_TOKEN
+            tokenRef: SA4_BOT_TOKEN
+            triggerLabels: [ready-for-agent]
+            maxConcurrency: 2
+            retryLimit: 3
+            agentPreset: standard
+            baseBranch: main
+            model: { provider: samock, model: mock }
+            bot:
+              botId: bot-1
+              platform: dingtalk
+              clientIdRef: ""
+              clientSecretRef: ""
+              allowedUsers: [u1]
+              enabled: true
+- insert:
+    - id: sa4-gitlab
+      name: "file:///tmp/sa4-dsh/sa-gitlab-live.mjs"

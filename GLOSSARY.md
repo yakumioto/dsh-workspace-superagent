@@ -1,0 +1,25 @@
+# Glossary
+
+**Workspace** — One DSH workspace registered by path, which this plugin treats as one Git project. A workspace owns one `WorkspaceBinding`.
+
+**WorkspaceBinding** — The durable record binding a workspace to its project (`forge`, `repository`), its `policy` (trigger labels, allowed identities, concurrency, retry limit, agent preset, base branch, worktree directory) and its Main Session.
+
+**BotBinding** — One IM bot bound to exactly one workspace. A bot serves one workspace; binding the same bot to another workspace is refused.
+
+**Main Session** — The resident Session for a workspace. It answers IM messages, clarifies, queries issues and PRs, and creates Issues. It never edits code, runs shell commands, starts Runs, approves, or merges.
+
+**Ticket** — The long-lived record of one Issue or one PR, unique per `(workspace, repository, objectType, number)`. Issue and PR tickets can be linked many-to-many. A Ticket has a follow-up state: `pending`, `tracking`, `waiting_external`, `needs_human`, `closed`.
+
+**Event** — One normalized Git platform notification (webhook), stored once per `(workspace, providerEventId)`. A platform is GitHub, GitLab or Gitea; each has its own ForgePort adapter and webhook route.
+
+**ForgePort** — The plugin's platform-neutral Git interface (createIssue, searchIssues, getIssue, createPr, findPrForBranch, viewPr, comment). GitHub is served by `gh`; GitLab and Gitea by their REST APIs.
+
+**Run** — One model execution for a Ticket, with a fresh Worker Session. Run status: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted`, `unverified`. A Run without a Worker report is `unverified`. A Run has a purpose: `work` (Issue or internal PR) or `review` (external PR).
+
+**Worker** — The general-purpose agent of one Run. For a work Run it works only inside its worktree, commits on its branch, pushes through `superagent_push`, opens the PR through `superagent_create_pr`, and ends by calling `superagent_report`. A review Worker has no shell or write tools: it reads a detached review tree and may post one `superagent_comment`.
+
+**Worktree** — A plugin-managed git worktree under `<project>/.worktrees/<slug>`. A development worktree is bound to one branch; a review worktree (`.worktrees/pr-<n>`) is detached at the reviewed commit. A worktree is retained after the Run ends; it is reclaimed automatically only when delivered and safe (merged PR, no queued/running Run, no live Session, clean tree, no open dependent ticket), never with `--force`. Merges always remain with a human.
+
+**CallIntent** — The ledger entry recorded before an external action (issue creation, PR creation, comment). A confirmed CallIntent receipt matching the PR is the only proof that a PR is internal; an unconfirmed PR-creation intent for a branch is `provenance-unknown`.
+
+**Admission** — The decision, made by pure rules, whether an Event should start a new Run: trigger labels, allowed identities, ticket state, ticket/branch locks, PR provenance and retry limit. Concurrency does not deny admission: the Run is created queued.

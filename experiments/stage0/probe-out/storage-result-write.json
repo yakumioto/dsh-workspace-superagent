@@ -1,0 +1,14 @@
+{
+ "phase": "write",
+ "at": "2026-12-19T02:53:37.400Z",
+ "afterPut": {
+  "a": {
+   "value": "from-run-1"
+  },
+  "b": {
+   "value": "x"
+  },
+  "size": 2
+ },
+ "closed": true
+}

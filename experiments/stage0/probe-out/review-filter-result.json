@@ -1,0 +1,10 @@
+{
+ "at": "2026-12-19T02:58:24.935Z",
+ "turnEnd": {
+  "kind": "completed"
+ },
+ "firstRequest": {
+  "hasTrusted": true,
+  "hasUntrusted": false
+ }
+}

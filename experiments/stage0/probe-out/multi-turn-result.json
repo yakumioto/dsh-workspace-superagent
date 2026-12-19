@@ -1,0 +1,189 @@
+{
+ "at": "2026-12-19T03:03:00.412Z",
+ "log": [
+  {
+   "at": 1716,
+   "call": true,
+   "lastRole": "user",
+   "inFlight": 0
+  },
+  {
+   "at": 1716,
+   "call": true,
+   "lastRole": "user",
+   "inFlight": 0
+  },
+  {
+   "at": 3957,
+   "call": true,
+   "lastRole": "tool",
+   "inFlight": 0
+  },
+  {
+   "at": 4140,
+   "call": true,
+   "lastRole": "user",
+   "inFlight": 0
+  }
+ ],
+ "statuses": [
+  {
+   "at": 1547,
+   "status": "running"
+  },
+  {
+   "at": 4263,
+   "status": "idle"
+  }
+ ],
+ "turns": [
+  {
+   "at": 1550,
+   "type": "turn/start",
+   "data": {
+    "turn": 1
+   }
+  },
+  {
+   "at": 4114,
+   "type": "turn/end",
+   "data": {
+    "turn": 1,
+    "reason": {
+     "kind": "completed"
+    }
+   }
+  },
+  {
+   "at": 4115,
+   "type": "turn/start",
+   "data": {
+    "turn": 2
+   }
+  },
+  {
+   "at": 4262,
+   "type": "turn/end",
+   "data": {
+    "turn": 2,
+    "reason": {
+     "kind": "completed"
+    }
+   }
+  }
+ ],
+ "samples": [
+  {
+   "at": 1808,
+   "running": true,
+   "queue": 1
+  },
+  {
+   "at": 2059,
+   "running": true,
+   "queue": 1
+  },
+  {
+   "at": 2309,
+   "running": true,
+   "queue": 1
+  },
+  {
+   "at": 2560,
+   "running": true,
+   "queue": 1
+  },
+  {
+   "at": 2811,
+   "running": true,
+   "queue": 1
+  },
+  {
+   "at": 3061,
+   "running": true,
+   "queue": 1
+  },
+  {
+   "at": 3312,
+   "running": true,
+   "queue": 1
+  },
+  {
+   "at": 3563,
+   "running": true,
+   "queue": 1
+  },
+  {
+   "at": 3813,
+   "running": true,
+   "queue": 1
+  },
+  {
+   "at": 4064,
+   "running": true,
+   "queue": 1
+  },
+  {
+   "at": 4314,
+   "running": false,
+   "queue": 0
+  },
+  {
+   "at": 4564,
+   "running": false,
+   "queue": 0
+  },
+  {
+   "at": 4814,
+   "running": false,
+   "queue": 0
+  },
+  {
+   "at": 5066,
+   "running": false,
+   "queue": 0
+  },
+  {
+   "at": 5317,
+   "running": false,
+   "queue": 0
+  },
+  {
+   "at": 5567,
+   "running": false,
+   "queue": 0
+  },
+  {
+   "at": 5817,
+   "running": false,
+   "queue": 0
+  },
+  {
+   "at": 6068,
+   "running": false,
+   "queue": 0
+  },
+  {
+   "at": 6318,
+   "running": false,
+   "queue": 0
+  },
+  {
+   "at": 6568,
+   "running": false,
+   "queue": 0
+  }
+ ],
+ "idle": {
+  "at": 1545
+ },
+ "wait": {
+  "at": 4265,
+  "reason": "idle"
+ },
+ "finalMessages": [
+  "",
+  "done",
+  "done"
+ ]
+}

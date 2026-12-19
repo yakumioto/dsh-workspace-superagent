@@ -1,0 +1,30 @@
+# Stage-3 Gitea integration harness overlay. Paths are for the isolated DSH_HOME
+# /tmp/sa3-dsh and the local Gitea 1.22.6 test repo saadmin/sa3e2e.
+- insert:
+    - id: workspace-superagent
+      name: "file:///home/mioto/workspace/me/dsh-workspace-superagent/lib/index.js"
+      config:
+        workspaces:
+          - workspacePath: /tmp/sa3-work/repo
+            forge: gitea
+            host: 127.0.0.1:3303
+            apiUrl: http://127.0.0.1:3303/api/v1
+            repository: saadmin/sa3e2e
+            webhookSecretRef: SA3_GITEA_WEBHOOK_SECRET
+            tokenRef: SA3_GITEA_TOKEN
+            triggerLabels: [ready-for-agent]
+            maxConcurrency: 2
+            retryLimit: 3
+            agentPreset: standard
+            baseBranch: main
+            model: { provider: samock, model: mock }
+            bot:
+              botId: bot-1
+              platform: dingtalk
+              clientIdRef: ""
+              clientSecretRef: ""
+              allowedUsers: [u1]
+              enabled: true
+- insert:
+    - id: sa3-gitea
+      name: "file:///tmp/sa3-dsh/sa-gitea.mjs"

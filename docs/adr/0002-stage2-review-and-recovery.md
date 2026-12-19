@@ -1,0 +1,25 @@
+# ADR 0002 — Stage 2: independent review and anomalies
+
+Date: 2026-12-19 · Status: accepted · Stage: 2 (external PR review, events, recovery, reclamation)
+
+## Context
+
+Stage 1 ran one internal flow end to end. Stage 2 adds requirement §8 stage 3: read-only review of external PRs, event dedupe/out-of-order handling, concurrency locks, crash recovery, lost receipts, failure limits and worktree reclamation (AT-04/06/07/08/10/11/12/13/14/16). Stage-0 host experiments established that `agent-instructions` follow the working directory (so a PR's own AGENTS.md reaches the model), that `read-only` + tool removal are both needed to stop writes, and that after a `kill -9` the plugin must not treat a dead turn as complete.
+
+## Decisions
+
+1. **A Run has a purpose.** `Run.purpose` is `work` (Issue or internal PR, workspace-write worktree on the Run branch) or `review` (external PR, detached tree at the reviewed commit). Both use the same fresh-Session/AgentHandle/dispose machinery. A review Run never receives a branch, cannot push or open PRs (`superagent_push`/`superagent_create_pr` refuse), and its result is `unverified` if the PR head moved while it ran.
+2. **Review isolation is three layers.** (a) `permissionPresets.set(session, 'read-only')`; (b) `tools.restrict` removing `bash/shell`, write tools, subagent/workflow and the plugin write tools; (c) an `agent/pre-step` listener on the review agent's scope that replaces every `agent-instructions` message (baseline and incremental `changes`) with the base-branch `AGENTS.md` (injected when absent). PR content is untrusted data; it cannot alter rules or permissions.
+3. **Provenance is the CallIntent ledger only.** A PR ticket's `source.kind` becomes `run` only when a `superagent_create_pr` CallIntent has a confirmed receipt matching its number (or branch+head). An unconfirmed intent for the PR's branch yields admission reason `provenance-unknown`: the event stays pending instead of starting a review or write Run. The receipt merge (`linkPrForRun`) upgrades an event-first external ticket when the receipt arrives. `superagent_comment` also writes a CallIntent so its own webhook echo is recognised; Issue/PR references in a PR body create context links only.
+4. **Events are deduped and versions compare only within a kind.** Delivery-id replay is a duplicate. ISO timestamps compare lexically; commit SHAs are never ordered against timestamps, so stale results are filtered by explicit rules (a check result whose `head_sha` is not the ticket head; a synchronize whose head is unchanged). A failed check/add-labels event with an older timestamp is recorded as ignored and never overwrites state.
+5. **Locks include queued Runs.** A Ticket lock is any `queued`/`running` Run on that ticket; a branch lock is any `queued`/`running` Run on the same branch. Another Run on the same ticket or branch waits. `maxConcurrency` no longer denies admission: the Run is created `queued` and the pump runs it when a slot frees. Pending events for one ticket are merged into one next Run whose `triggerEventIds` lists every contributing event.
+6. **Crash recovery never assumes completion.** On start, every `running` Run becomes `interrupted` (the ticket becomes `needs_human`, never auto-retried); unconfirmed PR-creation intents are looked up with `findPrForBranch` (confirmed → link the PR; unconfirmed → `unknown`), unconfirmed comments stay `unknown`. `queued` Runs stay queued. Pending inbound IM messages are re-delivered to the Main Session.
+7. **Failure limits and waiting.** `failed` and non-waiting `unverified` Runs count toward `retryLimit`; a Worker reporting `waiting` does not. Once the count reaches the limit the ticket is `needs_human` with a reason; an interrupted Run is `needs_human` immediately.
+8. **Worktree reclamation is opt-in-safe.** A worktree is reclaimed only when: its branch has a merged PR (or a review tree whose PR is merged), no queued/running Run uses it, no live Session's working directory is that path, `git status --porcelain` is empty, no other open ticket depends on the branch, and `git worktree remove` (never `--force`) succeeds. Everything else is retained with a reason: dirty, missing directory (`unknown`), unmerged close, failure/cancel, live Session.
+
+## Consequences
+
+- External PRs are tracked and reviewed but can never be written to; only `superagent_comment` is allowed.
+- The plugin never merges; the merge/close webhook is the only trigger for reclamation.
+- Review runs are pinned to a commit; force-pushes before completion make the review `unverified`.
+- Stage 3 can add GitLab/Gitea adapters behind the same ForgePort without touching the core model.

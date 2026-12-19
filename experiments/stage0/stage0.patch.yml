@@ -1,0 +1,3 @@
+- insert:
+    - id: e0-stage0
+      name: "file:///tmp/e0-dsh/stage0.mjs"

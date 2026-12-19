@@ -1,0 +1,24 @@
+# Stage-2 integration harness overlay. Paths are for the isolated DSH_HOME
+# /tmp/sa2-dsh and the test repo /tmp/sa2-work/repo (see README.md).
+- insert:
+    - id: workspace-superagent
+      name: "file:///home/mioto/workspace/me/dsh-workspace-superagent/lib/index.js"
+      config:
+        workspaces:
+          - workspacePath: /tmp/sa2-work/repo
+            repository: o/r
+            triggerLabels: [ready-for-agent]
+            webhookSecretRef: SA2_WEBHOOK_SECRET
+            maxConcurrency: 2
+            retryLimit: 2
+            model: { provider: samock, model: mock }
+            bot:
+              botId: bot-1
+              platform: dingtalk
+              clientIdRef: ""
+              clientSecretRef: ""
+              allowedUsers: [u1]
+              enabled: true
+- insert:
+    - id: sa2-mock
+      name: "file:///tmp/sa2-dsh/sa-mock.mjs"

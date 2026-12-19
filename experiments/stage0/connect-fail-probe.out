@@ -1,0 +1,9 @@
+{
+ "connectReturnedAfterMs": 67,
+ "threw": null,
+ "connected": false,
+ "registered": false,
+ "isConnecting": false,
+ "reconnecting": false,
+ "note": "connect() swallows the gateway 401 and resolves; the adapter must treat connected=false as a failed start"
+}

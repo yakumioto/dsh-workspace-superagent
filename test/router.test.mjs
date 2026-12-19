@@ -1,0 +1,119 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRepo } from '../lib/store/repo.js'
+import { createRouter } from '../lib/core/router.js'
+
+function memoryDomain() {
+  const tables = new Map()
+  const table = name => {
+    if (!tables.has(name)) tables.set(name, new Map())
+    const m = tables.get(name)
+    return {
+      get: k => m.get(k),
+      entries: () => m.entries(),
+      keys: () => m.keys(),
+      get size() { return m.size },
+      async put(k, v) { m.set(k, v) },
+      async delete(k) { return m.delete(k) },
+    }
+  }
+  return { name: 'test', table }
+}
+
+const policy = { triggerLabels: ['ready-for-agent'], allowedIdentities: [], maxConcurrency: 2, retryLimit: 3, agentPreset: 'standard', worktreeDir: '.worktrees', baseBranch: 'main' }
+const binding = { workspaceId: 'w1', workspacePath: '/tmp/w1', project: { forge: 'github', host: 'github.com', repository: 'o/r' }, enabled: true, policy, createdAt: 't' }
+
+const labelEvent = (delivery, extra = {}) => ({
+  providerEventId: delivery, repository: 'o/r', objectType: 'issue', number: 1, kind: 'issue_labeled',
+  actor: 'alice', labels: ['ready-for-agent'], version: 'v1', title: 'Fix', state: 'open', ...extra,
+})
+
+test('router: label event creates ticket + run once; replay is a duplicate', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async args => { const r = { runId: `run-${created.length + 1}`, ...args }; created.push(r); return r } })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  assert.equal(first.admit, true)
+  assert.equal(created.length, 1)
+  assert.equal(created[0].branch, 'agent/issue-1')
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(ticket.state, 'pending')
+  const again = await router.handleEvent(binding, labelEvent('d1'))
+  assert.equal(again.duplicate, true)
+  assert.equal(created.length, 1)
+})
+
+test('router: event without trigger label only records the ticket', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  let runs = 0
+  const router = createRouter({ repo, createRun: async () => { runs += 1; return { runId: 'x' } } })
+  const res = await router.handleEvent(binding, labelEvent('d1', { kind: 'issue_opened', labels: [] }))
+  assert.equal(res.admit, false)
+  assert.equal(res.reason, 'no-trigger-label')
+  assert.equal(runs, 0)
+  assert.ok(repo.ticketOf('w1', 'o/r', 'issue', 1))
+})
+
+test('router: repository mismatch is refused before persistence', async () => {
+  const repo = createRepo(memoryDomain())
+  const router = createRouter({ repo, createRun: async () => ({ runId: 'x' }) })
+  const res = await router.handleEvent(binding, labelEvent('d1', { repository: 'other/repo' }))
+  assert.equal(res.reason, 'repository-mismatch')
+  assert.equal(repo.events.size, 0)
+})
+
+test('router: an event arriving while a run is active stays pending for re-evaluation', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  let runs = 0
+  const router = createRouter({ repo, createRun: async () => { runs += 1; return { runId: `run-${runs}` } } })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  await repo.runs.put(first.runId, { runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId, triggerEventIds: [], sessionId: '', branch: 'agent/issue-1', status: 'running', startedAt: 't' })
+  const second = await router.handleEvent(binding, labelEvent('d2', { kind: 'issue_labeled', version: 'v2' }))
+  assert.equal(second.admit, false)
+  assert.equal(second.reason, 'ticket-busy')
+  assert.equal(repo.eventOf('w1', 'd2').status, 'pending')
+  assert.equal(runs, 1)
+})
+
+test('router: external PR opened starts one read-only review run; review events do not', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async args => { const r = { runId: `run-${created.length + 1}`, ...args }; created.push(r); return r } })
+  const res = await router.handleEvent(binding, {
+    providerEventId: 'p1', repository: 'o/r', objectType: 'pr', number: 9, kind: 'pr_opened', actor: 'bob', version: 'v1', title: 'ext', state: 'open', labels: [],
+  })
+  assert.equal(res.admit, true)
+  assert.equal(created.length, 1)
+  assert.equal(created[0].purpose, 'review')
+  assert.equal(created[0].branch, undefined)
+  const ticket = repo.ticketOf('w1', 'o/r', 'pr', 9)
+  assert.equal(ticket.source.kind, 'external')
+  await repo.runs.put(created[0].runId, { runId: created[0].runId, workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: '', status: 'running', startedAt: 't' })
+  const review = await router.handleEvent(binding, {
+    providerEventId: 'p2', repository: 'o/r', objectType: 'pr', number: 9, kind: 'pr_review_submitted', actor: 'bob', version: 'v2', state: 'open', labels: [],
+  })
+  assert.equal(review.admit, false)
+  assert.equal(review.reason, 'external-pr')
+})
+
+test('router: run completion sets ticket state, and retry limit moves it to needs_human', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const router = createRouter({ repo, createRun: async () => ({ runId: 'r1' }) })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  await repo.runs.put(first.runId, { runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId, triggerEventIds: [], sessionId: '', branch: 'agent/issue-1', status: 'running', startedAt: 't' })
+  await router.finishRun(first.runId, { status: 'succeeded', report: { status: 'succeeded', summary: 'ok' } })
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 1).state, 'waiting_external')
+  // simulate failures reaching the limit
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  for (let i = 0; i < 3; i++) {
+    const id = `f${i}`
+    await repo.runs.put(id, { runId: id, workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: '', branch: 'agent/issue-1', status: 'failed', startedAt: 't' })
+  }
+  const res = await router.handleEvent(binding, labelEvent('d3', { kind: 'issue_reopened', version: 'v3' }))
+  assert.equal(res.reason, 'retry-limit')
+})

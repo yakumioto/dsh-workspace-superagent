@@ -1,0 +1,12 @@
+{
+ "at": "2026-12-19T02:52:38.152Z",
+ "id": "session-b50ba61e-d4b5-4d22-9876-f1e22bb94778",
+ "resumed": true,
+ "agentId": "session-b50ba61e-d4b5-4d22-9876-f1e22bb94778",
+ "wd": "/tmp/e0-work/wt-a",
+ "headerCwd": "/tmp/e0-work/main",
+ "historyAssistant": 3,
+ "historyTool": 2,
+ "agentPreset": "standard",
+ "disposedAfter": true
+}

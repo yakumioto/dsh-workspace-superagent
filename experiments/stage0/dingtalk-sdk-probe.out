@@ -1,0 +1,54 @@
+{
+ "sdkVersion": "2.1.6-beta.1",
+ "callbackTopic": "/v1.0/im/bot/messages/get",
+ "subscriptions": [
+  {
+   "type": "EVENT",
+   "topic": "*"
+  },
+  {
+   "type": "CALLBACK",
+   "topic": "/v1.0/im/bot/messages/get"
+  }
+ ],
+ "callback": {
+  "inboundKeys": [
+   "frame-msg-001",
+   "frame-msg-001"
+  ],
+  "ackCount": 2,
+  "ackFrames": [
+   {
+    "code": 200,
+    "messageId": "frame-msg-001",
+    "data": "{\"response\":{\"ok\":true}}"
+   },
+   {
+    "code": 200,
+    "messageId": "frame-msg-001",
+    "data": "{\"response\":{\"ok\":true}}"
+   }
+  ],
+  "redeliverySameKey": true
+ },
+ "callbackWithoutAck": {
+  "received": true,
+  "sentCount": 0
+ },
+ "eventAutoAck": {
+  "sent": [
+   "event-msg-1"
+  ],
+  "data": "{\"status\":\"SUCCESS\"}"
+ },
+ "payloadIdentity": {
+  "senderStaffId": "user-001",
+  "senderNick": "tester",
+  "conversationId": "cid-1",
+  "conversationType": "1",
+  "sessionWebhook": "https://oapi.dingtalk.com/robot/sendBySession?session=abc",
+  "sessionWebhookExpiredTime": 1893456000000,
+  "msgId": "msg-business-1"
+ },
+ "scope": "offline SDK behavior only; live Stream connect/auth not exercised (no DingTalk app credentials)"
+}

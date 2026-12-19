@@ -1,0 +1,7 @@
+# Host row for the workspace superagent plugin. The operator profile overrides
+# `config` with the real workspace / bot bindings.
+- insert:
+    - id: workspace-superagent
+      name: '@local/dsh-workspace-superagent'
+      config:
+        workspaces: []

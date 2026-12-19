@@ -1,0 +1,57 @@
+{
+ "at": "2026-12-19T02:54:23.601Z",
+ "mode": "composed",
+ "id": "session-a0bc4d3e-34cc-4fd9-9e1d-6f94d5b5586e",
+ "toolCalls": [
+  "write"
+ ],
+ "toolResults": [
+  {
+   "isError": false,
+   "text": "<path>/tmp/e0-work/wt-b/resume-probe.txt</path>\n<type>file</type>\n<content>\nCreated file\n</content>"
+  }
+ ],
+ "turnEnd": [
+  {
+   "kind": "completed"
+  }
+ ],
+ "llmCalls": 2,
+ "firstRequestTools": [
+  "apply_patch",
+  "ask_user_question",
+  "bash",
+  "cordis_inspect",
+  "create_goal",
+  "edit",
+  "get_goal",
+  "glob",
+  "grep",
+  "job_kill",
+  "job_list",
+  "job_output",
+  "list_agents",
+  "list_subagent_models",
+  "plugin_manager",
+  "present",
+  "read",
+  "read_image",
+  "schedule_create",
+  "schedule_edit",
+  "schedule_list",
+  "schedule_view",
+  "send_message",
+  "skill",
+  "subagent",
+  "subagent_fork",
+  "todo_write",
+  "update_goal",
+  "wait_agent",
+  "web_fetch",
+  "web_search",
+  "workflow",
+  "write"
+ ],
+ "firstRequestToolCount": 33,
+ "firstRequestHasBash": true
+}

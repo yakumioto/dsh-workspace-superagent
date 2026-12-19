@@ -1,0 +1,13 @@
+{
+ "at": "2026-12-19T02:55:11.260Z",
+ "phase": "archive",
+ "id": "session-b50ba61e-d4b5-4d22-9876-f1e22bb94778",
+ "archived": [
+  "session-b50ba61e-d4b5-4d22-9876-f1e22bb94778"
+ ],
+ "live": false,
+ "state": {
+  "active": false,
+  "running": false
+ }
+}

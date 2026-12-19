@@ -1,0 +1,18 @@
+{
+ "phase": "read",
+ "at": "2026-12-19T02:53:40.857Z",
+ "read": {
+  "a": {
+   "value": "from-run-1"
+  },
+  "b": {
+   "value": "x"
+  },
+  "size": 2
+ },
+ "afterDelete": {
+  "b": null,
+  "size": 1
+ },
+ "closed": true
+}

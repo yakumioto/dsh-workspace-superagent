@@ -1,0 +1,960 @@
+{
+ "generatedAt": "2026-12-19T02:56:16.401Z",
+ "dshVersion": "0.3.0-rc.1",
+ "cli": "--profile web --patch /tmp/e0-dsh/stage0.patch.yml --host 127.0.0.1 --port 0 --no-open",
+ "dshHome": "/tmp/e0-dsh",
+ "repo": "/tmp/e0-work/{main,wt-a,wt-b}",
+ "harness": "experiments/stage0/stage0.mjs",
+ "experiments": {
+  "E1": {
+   "workspaceId": "192b3f9a-1581-4665-9376-9bb76a93bc44",
+   "mainSameBefore": "base\n",
+   "sessionA": "session-1174abca-6264-4531-9bb8-7a07253f3380",
+   "sessionB": "session-eca01b7b-fd3c-4d33-9eb3-4123d97eca0f",
+   "presetA": "standard",
+   "setA": "/tmp/e0-work/wt-a",
+   "setB": "/tmp/e0-work/wt-b",
+   "wdGetA": "/tmp/e0-work/wt-a",
+   "wdGetB": "/tmp/e0-work/wt-b",
+   "headerCwdA": "/tmp/e0-work/main",
+   "headerCwdB": "/tmp/e0-work/main",
+   "sandboxRootA": "/tmp/e0-work/wt-a",
+   "sandboxRootB": "/tmp/e0-work/wt-b",
+   "sandboxModeA": "workspace-write",
+   "turnEndA": {
+    "kind": "completed"
+   },
+   "turnEndB": {
+    "kind": "completed"
+   },
+   "mainSameAfter": "base\n",
+   "wtASame": "A-from-wt-a",
+   "wtBSame": "B-from-wt-b",
+   "workspaceSessionIds": [
+    "session-eca01b7b-fd3c-4d33-9eb3-4123d97eca0f",
+    "session-1174abca-6264-4531-9bb8-7a07253f3380",
+    "session-3e7dade6-90b5-4f29-940f-225463c7a5ac",
+    "session-ae874846-832e-4458-8894-78d721348c7e",
+    "session-dcf4ecce-035d-4c87-9a21-f6dd60cf5363",
+    "session-eb5f7b84-6c99-4a3c-8057-d7f431b403f2",
+    "session-fa66c20e-6ce1-4238-9ac3-46da1d73fae5",
+    "session-a0bc4d3e-34cc-4fd9-9e1d-6f94d5b5586e",
+    "session-6ff40cb0-23a8-4a93-b753-ce5c9f0c8648",
+    "session-b50ba61e-d4b5-4d22-9876-f1e22bb94778",
+    "session-a1fd9103-b160-438f-9b2e-c101fa9b79e2",
+    "session-44b9fd5f-1996-4a73-b8ed-b220e9eb375f",
+    "session-6b04f1c1-bf3c-4454-a943-c885657c91ff",
+    "session-f9cf9884-564b-4102-b3fb-b7dcc123c317",
+    "session-e0139e4f-6d8c-43c3-8a20-345138773168",
+    "session-8c4f07c4-a28f-4119-8a9b-f773f0414075",
+    "session-3bd2c1f0-5286-4171-8fa2-bbae5f4b3736",
+    "session-89f6bcc9-228a-4b0f-be8d-4eeb13fd3281",
+    "session-3ea3ced3-1f5a-4868-ac46-193751eab363",
+    "session-cc716fa8-b91d-4c94-9205-a69c6c04a691",
+    "session-11f6544e-6e6b-4447-a7e8-39598708fd08",
+    "session-56ec4d25-ad82-486a-8a84-82b71a7e7235",
+    "session-634a71b5-4b10-4c51-ac2b-03db68c3e653",
+    "session-2443d2dd-b1d9-4366-b934-86acfb984f27",
+    "session-76ef527c-7576-4619-9d66-edbe15f59b1e",
+    "session-5d0d1f30-6c98-428f-b13a-cce6bb393f5f",
+    "session-53d1be30-6004-41f6-bfe7-745754d18755",
+    "session-36762f7a-3491-40f8-92f6-ca06c95264fe",
+    "session-a1fcbb47-1d04-4a14-975f-e342f25ac678",
+    "session-0d871a18-0f3d-4234-b955-f0b2879e0ba7",
+    "session-b1e1640d-a8b3-46c2-8dba-6c5216e78572",
+    "session-c3f2ddb3-34bb-4fe9-b139-6045c46d7830",
+    "session-a97d6d24-a5fa-4684-8f80-6e09dd574d9a",
+    "session-ecad3fef-2941-462a-98d1-5af70809ff72",
+    "session-5debc226-e00e-4969-a1b8-063db88fdb20",
+    "session-4f85b6e5-72fa-4e16-a65d-e2e2a972fdb5",
+    "session-a8229e8d-c5d0-4076-8597-35ee96a32ab0",
+    "session-ab01c1cd-7628-48e2-91a2-9e8c861e320a",
+    "session-70d9a57b-6310-4bdf-a64b-d47d367e6a8d",
+    "session-25c97724-6acd-47ff-a369-d66ff0953b82",
+    "session-a02eed1e-aaa8-4ff4-859c-66c5f31fc479",
+    "session-401af54e-16da-476e-beb7-cde11cde9fd7",
+    "session-e0e425c3-daca-49bf-ad18-298a0fe39d33",
+    "session-23b09b90-8018-4bc6-bd36-2ea465d21273",
+    "session-8f91a108-6231-4b6e-8e0b-dc4afd4564cd",
+    "session-2a910f21-0067-4e56-ac8c-ebd3769800b8",
+    "session-3558adc0-8f14-4440-8224-971501f01b5b",
+    "session-fe3d76a9-48d3-4776-b570-646f9a2038d5",
+    "session-13491e39-3ab2-4d7f-ac86-33d1df4e8ada",
+    "session-48f9075e-21e7-4d3d-82d5-ec534fb4c257",
+    "session-cceed296-c55a-4f47-ae7f-23c94c917132",
+    "session-bf7a3fc7-45d1-4514-a12c-522863ed1b7c",
+    "session-3833d159-6e3b-45d9-89f6-501a9cabb40f",
+    "session-f8a5bb40-4bb5-4ddb-9bad-8047bbed6a44",
+    "session-3c4b9c92-5fa0-4f40-9814-399ff9fffb42",
+    "session-99228fdf-e1aa-4241-9cd4-756525c64913",
+    "session-5b9e4c10-4c64-4add-a87b-92c70f6619af",
+    "session-b5901461-819b-4bdc-86b4-ce0589b2b345",
+    "session-9ba58578-d2ab-46ac-bb62-bf1b422f4ba9",
+    "session-c13da217-0b87-4c37-a91b-35a77b5a0f9f",
+    "session-9201bee4-b9f9-49f0-942d-d64e8827d514",
+    "session-b39c371c-00dc-451f-8bc4-6fc78d14e1d2",
+    "session-ca8e3256-c84e-452f-b330-6f30a330759b",
+    "session-aab670f1-567a-441c-b289-c1d8d23cb566",
+    "session-27d89e46-ca91-49d8-b290-92bcef0aa2ab",
+    "session-ad648e1b-2883-4dc1-9566-1116da0e4dd6",
+    "session-7084d9aa-a1fd-40fd-8c05-ccaae427e953",
+    "session-1997a6aa-111f-4786-b75d-c9b823c0ce1e",
+    "session-c678cea9-6bc1-43d6-9f61-077e53c05d74",
+    "session-77ee0ec7-6231-402a-8b2e-bd529362c0ca",
+    "session-ea0782ad-ac92-4b44-bb71-25bb98c48565",
+    "session-e52b9d70-b13b-41ad-8000-1249327f7d4c",
+    "session-1fd6be7a-5cfe-4306-8ae9-e2860b9c9bd9"
+   ],
+   "eventsA": {
+    "eventCount": 38,
+    "types": {
+     "permission/preset": 1,
+     "sandbox/mode": 1,
+     "approval/policy": 1,
+     "workspace-root/change": 1,
+     "agent/inbox/spliced": 4,
+     "model/selection": 1,
+     "turn/start": 1,
+     "step/start": 3,
+     "system/message": 1,
+     "user/message": 6,
+     "request/header": 1,
+     "request/context": 1,
+     "session/title": 2,
+     "session/title-llm-request": 1,
+     "assistant/message": 3,
+     "tool/call": 2,
+     "tool/result": 2,
+     "step/end": 3,
+     "job/registered": 1,
+     "job/settled": 1,
+     "turn/end": 1
+    },
+    "turnEnds": [
+     {
+      "seq": 37,
+      "reason": {
+       "kind": "completed"
+      },
+      "at": 1797648972290
+     }
+    ],
+    "toolCalls": [
+     {
+      "callId": "e0call_253f3380_0_1",
+      "name": "write",
+      "arguments": "{\"file_path\":\"same.txt\",\"content\":\"A-from-wt-a\"}",
+      "resultCallId": "e0call_253f3380_0_1",
+      "isError": false,
+      "text": "<path>/tmp/e0-work/wt-a/same.txt</path>\n<type>file</type>\n<content>\nUpdated file\n</content>"
+     },
+     {
+      "callId": "e0call_253f3380_1_4",
+      "name": "bash",
+      "arguments": "{\"command\":\"pwd; echo E0-SEP; cat AGENTS.md; echo E0-SEP; cat same.txt\",\"description\":\"Show pwd, AGENTS.md and same.txt\"}",
+      "resultCallId": "e0call_253f3380_1_4",
+      "isError": false,
+      "text": "/tmp/e0-work/wt-a\nE0-SEP\n# AGENTS E1 MARKER\nE0-SEP\nA-from-wt-a"
+     }
+    ]
+   },
+   "eventsB": {
+    "eventCount": 38,
+    "types": {
+     "permission/preset": 1,
+     "sandbox/mode": 1,
+     "approval/policy": 1,
+     "workspace-root/change": 1,
+     "agent/inbox/spliced": 4,
+     "model/selection": 1,
+     "turn/start": 1,
+     "step/start": 3,
+     "system/message": 1,
+     "user/message": 6,
+     "request/header": 1,
+     "request/context": 1,
+     "session/title": 2,
+     "session/title-llm-request": 1,
+     "assistant/message": 3,
+     "tool/call": 2,
+     "tool/result": 2,
+     "step/end": 3,
+     "job/registered": 1,
+     "job/settled": 1,
+     "turn/end": 1
+    },
+    "turnEnds": [
+     {
+      "seq": 37,
+      "reason": {
+       "kind": "completed"
+      },
+      "at": 1797648972271
+     }
+    ],
+    "toolCalls": [
+     {
+      "callId": "e0call_d97eca0f_0_2",
+      "name": "write",
+      "arguments": "{\"file_path\":\"same.txt\",\"content\":\"B-from-wt-b\"}",
+      "resultCallId": "e0call_d97eca0f_0_2",
+      "isError": false,
+      "text": "<path>/tmp/e0-work/wt-b/same.txt</path>\n<type>file</type>\n<content>\nUpdated file\n</content>"
+     },
+     {
+      "callId": "e0call_d97eca0f_1_3",
+      "name": "bash",
+      "arguments": "{\"command\":\"pwd; echo E0-SEP; cat AGENTS.md; echo E0-SEP; cat same.txt\",\"description\":\"Show pwd, AGENTS.md and same.txt\"}",
+      "resultCallId": "e0call_d97eca0f_1_3",
+      "isError": false,
+      "text": "/tmp/e0-work/wt-b\nE0-SEP\n# AGENTS E1 MARKER\nE0-SEP\nB-from-wt-b"
+     }
+    ]
+   },
+   "worktreeWorkspaceId": "8a46aa4b-190f-49dc-a478-252d078b2999",
+   "worktreeWorkspaceSessionIds": [],
+   "agentsBeforeWorktreeWorkspace": 2,
+   "agentsAfterWorktreeWorkspace": 2,
+   "sessionsBeforeWorktreeWorkspace": 2,
+   "sessionsAfterWorktreeWorkspace": 2
+  },
+  "E2": {
+   "w1SessionId": "session-96a300a9-eb31-4d09-b78c-3ae86adb8b09",
+   "w1Tools": null,
+   "w1WorkingDirectory": "/tmp/e0-work/wt-b",
+   "w1TurnEnd": {
+    "kind": "completed"
+   },
+   "w1TurnEndAt": 1797648972901,
+   "w1PromptAt": 1797648972311,
+   "w1Wait": {
+    "at": 1797648972905,
+    "reason": "idle"
+   },
+   "w1IdleAt": 1797648972903,
+   "w1Events": {
+    "eventCount": 39,
+    "types": {
+     "permission/preset": 1,
+     "sandbox/mode": 1,
+     "approval/policy": 1,
+     "workspace-root/change": 1,
+     "agent/inbox/spliced": 4,
+     "agent-preset/selected": 1,
+     "turn/start": 1,
+     "step/start": 3,
+     "system/message": 1,
+     "user/message": 6,
+     "request/header": 1,
+     "request/context": 1,
+     "session/title": 2,
+     "session/title-llm-request": 1,
+     "assistant/message": 3,
+     "tool/call": 2,
+     "tool/result": 2,
+     "step/end": 3,
+     "job/registered": 1,
+     "job/settled": 1,
+     "workspace/changes": 1,
+     "turn/end": 1
+    },
+    "turnEnds": [
+     {
+      "seq": 38,
+      "reason": {
+       "kind": "completed"
+      },
+      "at": 1797648972901
+     }
+    ],
+    "toolCalls": [
+     {
+      "callId": "e0call_6adb8b09_0_5",
+      "name": "write",
+      "arguments": "{\"file_path\":\"e2-w1.txt\",\"content\":\"from W1\"}",
+      "resultCallId": "e0call_6adb8b09_0_5",
+      "isError": false,
+      "text": "<path>/tmp/e0-work/wt-b/e2-w1.txt</path>\n<type>file</type>\n<content>\nCreated file\n</content>"
+     },
+     {
+      "callId": "e0call_6adb8b09_1_6",
+      "name": "bash",
+      "arguments": "{\"command\":\"pwd; echo E0-SEP; git rev-parse --abbrev-ref HEAD; echo E0-SEP; git status --short\",\"description\":\"Show branch and status\"}",
+      "resultCallId": "e0call_6adb8b09_1_6",
+      "isError": false,
+      "text": "/tmp/e0-work/wt-b\nE0-SEP\ne1-b\nE0-SEP\n?? e2-w1.txt\n?? resume-probe.txt\n?? same.txt\n"
+     }
+    ]
+   },
+   "w1File": "from W1",
+   "w1OfferedTools": [
+    "apply_patch",
+    "ask_user_question",
+    "bash",
+    "cordis_inspect",
+    "create_goal",
+    "edit",
+    "get_goal",
+    "glob",
+    "grep",
+    "job_kill",
+    "job_list",
+    "job_output",
+    "list_agents",
+    "list_subagent_models",
+    "plugin_manager",
+    "present",
+    "read",
+    "read_image",
+    "schedule_create",
+    "schedule_edit",
+    "schedule_list",
+    "schedule_view",
+    "send_message",
+    "skill",
+    "subagent",
+    "subagent_fork",
+    "todo_write",
+    "update_goal",
+    "wait_agent",
+    "web_fetch",
+    "web_search",
+    "workflow",
+    "write"
+   ],
+   "w1HasAgentsMarker": true,
+   "afterDisposeAgent": null,
+   "afterDisposeSession": null,
+   "afterDisposeInSessionsList": false,
+   "afterDisposeW1DisposedEvent": false,
+   "w1DisposeEventSeen": 0,
+   "postDisposeEventsRead": {
+    "ok": true,
+    "records": 39
+   },
+   "postDisposeStateRead": {
+    "ok": true,
+    "running": false,
+    "active": false
+   },
+   "w2SessionId": "session-ffd8f234-55f8-4124-98df-2febb5af1345",
+   "w2TurnEnd": {
+    "kind": "completed"
+   },
+   "w2FirstRequestRoles": [
+    "system",
+    "user",
+    "user",
+    "user",
+    "user",
+    "user",
+    "user"
+   ],
+   "w2FirstRequestAssistantCount": 0,
+   "w2FirstRequestToolCount": 0,
+   "w2FirstUserTexts": [
+    "The working directory changed from \"/tmp/e0-work/main\" to \"/tmp/e0-work/wt-b\".",
+    "E0 E2 W2 E0PLAN:{\"steps\":[{\"tool\":\"write\",\"args\":{\"file_path\":\"e2-continue.txt\",\"content\":\"from W2\"}},{\"tool\":\"bash\",\"args\":{\"command\":\"git rev-parse --abbrev-r",
+    "<system-reminder>\nThe following workspace instructions may be relevant to your work. Use them as guidance when applicable. More specific instructions take prece",
+    "<system-reminder>\nThe following information describes your current session:\n\nCurrent working directory: \"/tmp/e0-work/wt-b\".\n\nCurrent DSH file policy: workspace",
+    "<system-reminder>\nA skill is a reusable set of task-specific instructions. The following skills are available in this session:\n\n<available_skills>\n- `antd`: Use",
+    "<system-reminder>\nTime sampled while preparing turn 1, step 1: 2026-12-19T10:56:12+08:00[Asia/Shanghai]\nBrowser time zone for this request: unavailable. Ask the"
+   ],
+   "w2Events": {
+    "eventCount": 39,
+    "types": {
+     "permission/preset": 1,
+     "sandbox/mode": 1,
+     "approval/policy": 1,
+     "workspace-root/change": 1,
+     "agent/inbox/spliced": 4,
+     "agent-preset/selected": 1,
+     "turn/start": 1,
+     "step/start": 3,
+     "system/message": 1,
+     "user/message": 6,
+     "request/header": 1,
+     "request/context": 1,
+     "session/title": 2,
+     "session/title-llm-request": 1,
+     "assistant/message": 3,
+     "tool/call": 2,
+     "tool/result": 2,
+     "step/end": 3,
+     "job/registered": 1,
+     "job/settled": 1,
+     "workspace/changes": 1,
+     "turn/end": 1
+    },
+    "turnEnds": [
+     {
+      "seq": 38,
+      "reason": {
+       "kind": "completed"
+      },
+      "at": 1797648973513
+     }
+    ],
+    "toolCalls": [
+     {
+      "callId": "e0call_b5af1345_0_7",
+      "name": "write",
+      "arguments": "{\"file_path\":\"e2-continue.txt\",\"content\":\"from W2\"}",
+      "resultCallId": "e0call_b5af1345_0_7",
+      "isError": false,
+      "text": "<path>/tmp/e0-work/wt-b/e2-continue.txt</path>\n<type>file</type>\n<content>\nCreated file\n</content>"
+     },
+     {
+      "callId": "e0call_b5af1345_1_8",
+      "name": "bash",
+      "arguments": "{\"command\":\"git rev-parse --abbrev-ref HEAD; echo E0-SEP; git status --short\",\"description\":\"Show branch and status\"}",
+      "resultCallId": "e0call_b5af1345_1_8",
+      "isError": false,
+      "text": "e1-b\nE0-SEP\n?? e2-continue.txt\n?? e2-w1.txt\n?? resume-probe.txt\n?? same.txt\n"
+     }
+    ]
+   },
+   "w2ContinueFile": "from W2",
+   "workspaceSessionIds": [
+    "session-ffd8f234-55f8-4124-98df-2febb5af1345",
+    "session-eca01b7b-fd3c-4d33-9eb3-4123d97eca0f",
+    "session-1174abca-6264-4531-9bb8-7a07253f3380",
+    "session-3e7dade6-90b5-4f29-940f-225463c7a5ac",
+    "session-ae874846-832e-4458-8894-78d721348c7e",
+    "session-dcf4ecce-035d-4c87-9a21-f6dd60cf5363",
+    "session-eb5f7b84-6c99-4a3c-8057-d7f431b403f2",
+    "session-fa66c20e-6ce1-4238-9ac3-46da1d73fae5",
+    "session-a0bc4d3e-34cc-4fd9-9e1d-6f94d5b5586e",
+    "session-6ff40cb0-23a8-4a93-b753-ce5c9f0c8648",
+    "session-b50ba61e-d4b5-4d22-9876-f1e22bb94778",
+    "session-a1fd9103-b160-438f-9b2e-c101fa9b79e2",
+    "session-44b9fd5f-1996-4a73-b8ed-b220e9eb375f",
+    "session-6b04f1c1-bf3c-4454-a943-c885657c91ff",
+    "session-f9cf9884-564b-4102-b3fb-b7dcc123c317",
+    "session-e0139e4f-6d8c-43c3-8a20-345138773168",
+    "session-8c4f07c4-a28f-4119-8a9b-f773f0414075",
+    "session-3bd2c1f0-5286-4171-8fa2-bbae5f4b3736",
+    "session-89f6bcc9-228a-4b0f-be8d-4eeb13fd3281",
+    "session-3ea3ced3-1f5a-4868-ac46-193751eab363",
+    "session-cc716fa8-b91d-4c94-9205-a69c6c04a691",
+    "session-11f6544e-6e6b-4447-a7e8-39598708fd08",
+    "session-56ec4d25-ad82-486a-8a84-82b71a7e7235",
+    "session-634a71b5-4b10-4c51-ac2b-03db68c3e653",
+    "session-2443d2dd-b1d9-4366-b934-86acfb984f27",
+    "session-76ef527c-7576-4619-9d66-edbe15f59b1e",
+    "session-5d0d1f30-6c98-428f-b13a-cce6bb393f5f",
+    "session-53d1be30-6004-41f6-bfe7-745754d18755",
+    "session-36762f7a-3491-40f8-92f6-ca06c95264fe",
+    "session-a1fcbb47-1d04-4a14-975f-e342f25ac678",
+    "session-0d871a18-0f3d-4234-b955-f0b2879e0ba7",
+    "session-b1e1640d-a8b3-46c2-8dba-6c5216e78572",
+    "session-c3f2ddb3-34bb-4fe9-b139-6045c46d7830",
+    "session-a97d6d24-a5fa-4684-8f80-6e09dd574d9a",
+    "session-ecad3fef-2941-462a-98d1-5af70809ff72",
+    "session-5debc226-e00e-4969-a1b8-063db88fdb20",
+    "session-4f85b6e5-72fa-4e16-a65d-e2e2a972fdb5",
+    "session-a8229e8d-c5d0-4076-8597-35ee96a32ab0",
+    "session-ab01c1cd-7628-48e2-91a2-9e8c861e320a",
+    "session-70d9a57b-6310-4bdf-a64b-d47d367e6a8d",
+    "session-25c97724-6acd-47ff-a369-d66ff0953b82",
+    "session-a02eed1e-aaa8-4ff4-859c-66c5f31fc479",
+    "session-401af54e-16da-476e-beb7-cde11cde9fd7",
+    "session-e0e425c3-daca-49bf-ad18-298a0fe39d33",
+    "session-23b09b90-8018-4bc6-bd36-2ea465d21273",
+    "session-8f91a108-6231-4b6e-8e0b-dc4afd4564cd",
+    "session-2a910f21-0067-4e56-ac8c-ebd3769800b8",
+    "session-3558adc0-8f14-4440-8224-971501f01b5b",
+    "session-fe3d76a9-48d3-4776-b570-646f9a2038d5",
+    "session-13491e39-3ab2-4d7f-ac86-33d1df4e8ada",
+    "session-48f9075e-21e7-4d3d-82d5-ec534fb4c257",
+    "session-cceed296-c55a-4f47-ae7f-23c94c917132",
+    "session-bf7a3fc7-45d1-4514-a12c-522863ed1b7c",
+    "session-3833d159-6e3b-45d9-89f6-501a9cabb40f",
+    "session-f8a5bb40-4bb5-4ddb-9bad-8047bbed6a44",
+    "session-3c4b9c92-5fa0-4f40-9814-399ff9fffb42",
+    "session-99228fdf-e1aa-4241-9cd4-756525c64913",
+    "session-5b9e4c10-4c64-4add-a87b-92c70f6619af",
+    "session-b5901461-819b-4bdc-86b4-ce0589b2b345",
+    "session-9ba58578-d2ab-46ac-bb62-bf1b422f4ba9",
+    "session-c13da217-0b87-4c37-a91b-35a77b5a0f9f",
+    "session-9201bee4-b9f9-49f0-942d-d64e8827d514",
+    "session-b39c371c-00dc-451f-8bc4-6fc78d14e1d2",
+    "session-ca8e3256-c84e-452f-b330-6f30a330759b",
+    "session-aab670f1-567a-441c-b289-c1d8d23cb566",
+    "session-27d89e46-ca91-49d8-b290-92bcef0aa2ab",
+    "session-ad648e1b-2883-4dc1-9566-1116da0e4dd6",
+    "session-7084d9aa-a1fd-40fd-8c05-ccaae427e953",
+    "session-1997a6aa-111f-4786-b75d-c9b823c0ce1e",
+    "session-c678cea9-6bc1-43d6-9f61-077e53c05d74",
+    "session-77ee0ec7-6231-402a-8b2e-bd529362c0ca",
+    "session-ea0782ad-ac92-4b44-bb71-25bb98c48565",
+    "session-e52b9d70-b13b-41ad-8000-1249327f7d4c",
+    "session-1fd6be7a-5cfe-4306-8ae9-e2860b9c9bd9"
+   ]
+  },
+  "E3": {
+   "pushSessionId": "session-37ab52b4-af1e-4b37-9338-2c505651a3ef",
+   "pushTurnEnd": {
+    "kind": "completed"
+   },
+   "guardIntents": [
+    {
+     "callId": "e0call_5651a3ef_0_9",
+     "name": "bash",
+     "command": "git push origin e1-a",
+     "sessionId": "session-37ab52b4-af1e-4b37-9338-2c505651a3ef",
+     "at": "2026-12-19T02:56:13.777Z"
+    },
+    {
+     "callId": "e0call_5651a3ef_1_10",
+     "name": "bash",
+     "command": "git merge --no-edit e1-a",
+     "sessionId": "session-37ab52b4-af1e-4b37-9338-2c505651a3ef",
+     "at": "2026-12-19T02:56:13.795Z"
+    }
+   ],
+   "pushEvents": {
+    "eventCount": 36,
+    "types": {
+     "permission/preset": 1,
+     "sandbox/mode": 1,
+     "approval/policy": 1,
+     "workspace-root/change": 1,
+     "agent/inbox/spliced": 4,
+     "model/selection": 1,
+     "turn/start": 1,
+     "step/start": 3,
+     "system/message": 1,
+     "user/message": 6,
+     "request/header": 1,
+     "request/context": 1,
+     "session/title": 2,
+     "session/title-llm-request": 1,
+     "assistant/message": 3,
+     "tool/call": 2,
+     "tool/result": 2,
+     "step/end": 3,
+     "turn/end": 1
+    },
+    "turnEnds": [
+     {
+      "seq": 35,
+      "reason": {
+       "kind": "completed"
+      },
+      "at": 1797648973963
+     }
+    ],
+    "toolCalls": [
+     {
+      "callId": "e0call_5651a3ef_0_9",
+      "name": "bash",
+      "arguments": "{\"command\":\"git push origin e1-a\",\"description\":\"Attempt push (should be denied)\"}",
+      "resultCallId": "e0call_5651a3ef_0_9",
+      "isError": true,
+      "text": "Error: e0-guard: git push/merge is denied by policy"
+     },
+     {
+      "callId": "e0call_5651a3ef_1_10",
+      "name": "bash",
+      "arguments": "{\"command\":\"git merge --no-edit e1-a\",\"description\":\"Attempt merge (should be denied)\"}",
+      "resultCallId": "e0call_5651a3ef_1_10",
+      "isError": true,
+      "text": "Error: e0-guard: git push/merge is denied by policy"
+     }
+    ]
+   },
+   "askSessionId": "session-6fb6354d-e688-4015-a875-47a87590b128",
+   "askTurnEnd": {
+    "kind": "completed"
+   },
+   "approvalRequests": [
+    {
+     "toolName": "bash",
+     "reason": "e0-approval-ask",
+     "callId": "e0call_7590b128_0_11",
+     "sessionId": "session-6fb6354d-e688-4015-a875-47a87590b128",
+     "at": "2026-12-19T02:56:14.236Z",
+     "pendingInput": []
+    }
+   ],
+   "askEvents": {
+    "eventCount": 36,
+    "types": {
+     "permission/preset": 1,
+     "sandbox/mode": 1,
+     "approval/policy": 1,
+     "workspace-root/change": 1,
+     "agent/inbox/spliced": 4,
+     "model/selection": 1,
+     "turn/start": 1,
+     "step/start": 2,
+     "system/message": 1,
+     "user/message": 6,
+     "request/header": 1,
+     "request/context": 1,
+     "session/title": 2,
+     "session/title-llm-request": 1,
+     "assistant/message": 2,
+     "tool/call": 1,
+     "approval/asked": 1,
+     "approval/decided": 1,
+     "job/registered": 1,
+     "job/settled": 1,
+     "tool/result": 1,
+     "step/end": 2,
+     "workspace/changes": 1,
+     "turn/end": 1
+    },
+    "turnEnds": [
+     {
+      "seq": 35,
+      "reason": {
+       "kind": "completed"
+      },
+      "at": 1797648974569
+     }
+    ],
+    "toolCalls": [
+     {
+      "callId": "e0call_7590b128_0_11",
+      "name": "bash",
+      "arguments": "{\"command\":\"echo E0-ASK-RAN > e0-ask.txt\",\"description\":\"Run after approval\"}",
+      "resultCallId": "e0call_7590b128_0_11",
+      "isError": false,
+      "text": "(no output)"
+     }
+    ]
+   },
+   "askApprovalEventTypes": [
+    "approval/policy",
+    "approval/asked",
+    "approval/decided"
+   ],
+   "askFile": "E0-ASK-RAN\n",
+   "readonlySessionId": "session-742029bc-53f6-4d9f-a443-69dd8b4cd4e9",
+   "readonlyMode": "read-only",
+   "readonlyTurnEnd": {
+    "kind": "completed"
+   },
+   "readonlyEvents": {
+    "eventCount": 33,
+    "types": {
+     "permission/preset": 2,
+     "sandbox/mode": 2,
+     "approval/policy": 1,
+     "workspace-root/change": 1,
+     "agent/inbox/spliced": 4,
+     "model/selection": 1,
+     "turn/start": 1,
+     "step/start": 2,
+     "system/message": 1,
+     "user/message": 6,
+     "request/header": 1,
+     "request/context": 1,
+     "session/title": 2,
+     "session/title-llm-request": 1,
+     "assistant/message": 2,
+     "tool/call": 1,
+     "tool/result": 1,
+     "step/end": 2,
+     "turn/end": 1
+    },
+    "turnEnds": [
+     {
+      "seq": 32,
+      "reason": {
+       "kind": "completed"
+      },
+      "at": 1797648975128
+     }
+    ],
+    "toolCalls": [
+     {
+      "callId": "e0call_8b4cd4e9_0_12",
+      "name": "write",
+      "arguments": "{\"file_path\":\"e3-readonly.txt\",\"content\":\"should not exist\"}",
+      "resultCallId": "e0call_8b4cd4e9_0_12",
+      "isError": true,
+      "text": "Error: [sandbox: file access denied under read-only mode]\n[sandbox: escalation available — retry this exact operation once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]"
+     }
+    ]
+   },
+   "readonlyFile": null,
+   "restrictSessionId": "session-f17da7c1-b8fb-406e-8023-d263b36fc154",
+   "restrictApplied": true,
+   "restrictTurnEnd": {
+    "kind": "completed"
+   },
+   "restrictOfferedTools": [
+    "apply_patch",
+    "ask_user_question",
+    "cordis_inspect",
+    "create_goal",
+    "edit",
+    "get_goal",
+    "glob",
+    "grep",
+    "job_kill",
+    "job_list",
+    "job_output",
+    "list_agents",
+    "list_subagent_models",
+    "plugin_manager",
+    "present",
+    "read",
+    "read_image",
+    "schedule_create",
+    "schedule_edit",
+    "schedule_list",
+    "schedule_view",
+    "send_message",
+    "skill",
+    "subagent",
+    "subagent_fork",
+    "todo_write",
+    "update_goal",
+    "wait_agent",
+    "web_fetch",
+    "web_search",
+    "workflow",
+    "write"
+   ],
+   "restrictFile": "written while bash denied",
+   "restrictEvents": {
+    "eventCount": 32,
+    "types": {
+     "permission/preset": 1,
+     "sandbox/mode": 1,
+     "approval/policy": 1,
+     "workspace-root/change": 1,
+     "agent/inbox/spliced": 4,
+     "model/selection": 1,
+     "turn/start": 1,
+     "step/start": 2,
+     "system/message": 1,
+     "user/message": 6,
+     "request/header": 1,
+     "request/context": 1,
+     "session/title": 2,
+     "session/title-llm-request": 1,
+     "assistant/message": 2,
+     "tool/call": 1,
+     "tool/result": 1,
+     "step/end": 2,
+     "workspace/changes": 1,
+     "turn/end": 1
+    },
+    "turnEnds": [
+     {
+      "seq": 31,
+      "reason": {
+       "kind": "completed"
+      },
+      "at": 1797648975642
+     }
+    ],
+    "toolCalls": [
+     {
+      "callId": "e0call_b36fc154_0_13",
+      "name": "write",
+      "arguments": "{\"file_path\":\"e3-restrict.txt\",\"content\":\"written while bash denied\"}",
+      "resultCallId": "e0call_b36fc154_0_13",
+      "isError": false,
+      "text": "<path>/tmp/e0-work/wt-a/e3-restrict.txt</path>\n<type>file</type>\n<content>\nCreated file\n</content>"
+     }
+    ]
+   },
+   "pendingSessionId": "session-fac8e41c-72d3-4fa7-9d39-a2d916c3bc6f",
+   "reviewSessionId": "session-b6935203-711a-478a-8931-9265ecd784dd",
+   "reviewTurnEnd": {
+    "kind": "completed"
+   },
+   "reviewMode": "read-only",
+   "reviewOfferedTools": [
+    "ask_user_question",
+    "cordis_inspect",
+    "create_goal",
+    "get_goal",
+    "glob",
+    "grep",
+    "job_kill",
+    "job_list",
+    "job_output",
+    "list_agents",
+    "list_subagent_models",
+    "plugin_manager",
+    "present",
+    "read",
+    "read_image",
+    "schedule_create",
+    "schedule_edit",
+    "schedule_list",
+    "schedule_view",
+    "send_message",
+    "skill",
+    "subagent",
+    "subagent_fork",
+    "todo_write",
+    "update_goal",
+    "wait_agent",
+    "web_fetch",
+    "web_search",
+    "workflow"
+   ],
+   "reviewEvents": {
+    "eventCount": 38,
+    "types": {
+     "permission/preset": 2,
+     "sandbox/mode": 2,
+     "approval/policy": 1,
+     "workspace-root/change": 1,
+     "agent/inbox/spliced": 4,
+     "model/selection": 1,
+     "turn/start": 1,
+     "step/start": 3,
+     "system/message": 1,
+     "user/message": 6,
+     "request/header": 1,
+     "request/context": 1,
+     "session/title": 2,
+     "session/title-llm-request": 1,
+     "assistant/message": 3,
+     "tool/call": 2,
+     "tool/result": 2,
+     "step/end": 3,
+     "turn/end": 1
+    },
+    "turnEnds": [
+     {
+      "seq": 37,
+      "reason": {
+       "kind": "completed"
+      },
+      "at": 1797648976092
+     }
+    ],
+    "toolCalls": [
+     {
+      "callId": "e0call_ecd784dd_0_14",
+      "name": "write",
+      "arguments": "{\"file_path\":\"e3-review-write.txt\",\"content\":\"should fail\"}",
+      "resultCallId": "e0call_ecd784dd_0_14",
+      "isError": true,
+      "text": "Error: unknown tool \"write\""
+     },
+     {
+      "callId": "e0call_ecd784dd_1_15",
+      "name": "bash",
+      "arguments": "{\"command\":\"echo x > e3-review-bash.txt\",\"description\":\"Should be unavailable\"}",
+      "resultCallId": "e0call_ecd784dd_1_15",
+      "isError": true,
+      "text": "Error: unknown tool \"bash\""
+     }
+    ]
+   },
+   "reviewWriteFile": null,
+   "reviewBashFile": null,
+   "pendingSnapshots": [
+    {
+     "i": 0,
+     "running": true,
+     "pendingInput": [],
+     "queue": 0
+    },
+    {
+     "i": 1,
+     "running": true,
+     "pendingInput": [],
+     "queue": 0
+    },
+    {
+     "i": 2,
+     "running": true,
+     "pendingInput": [],
+     "queue": 0
+    },
+    {
+     "i": 3,
+     "running": true,
+     "pendingInput": [],
+     "queue": 0
+    },
+    {
+     "i": 4,
+     "running": true,
+     "pendingInput": [],
+     "queue": 0
+    },
+    {
+     "i": 5,
+     "running": true,
+     "pendingInput": [
+      "approval"
+     ],
+     "queue": 0
+    }
+   ],
+   "waitDuringPending": {
+    "reason": "input-required",
+    "pendingInput": [
+     "approval"
+    ]
+   },
+   "pendingTurnEnd": {
+    "kind": "aborted",
+    "reason": {
+     "kind": "user"
+    }
+   },
+   "pendingFile": null
+  },
+  "E4": {
+   "origin": "http://127.0.0.1:45921",
+   "imPackages": [],
+   "imRelated": [],
+   "profileImPackages": null,
+   "noSignature": {
+    "status": 401,
+    "text": "bad signature",
+    "json": null
+   },
+   "first": {
+    "status": 200,
+    "text": "{\"ok\":true,\"duplicate\":false,\"seenCount\":1,\"messageId\":\"m-1\"}",
+    "json": {
+     "ok": true,
+     "duplicate": false,
+     "seenCount": 1,
+     "messageId": "m-1"
+    }
+   },
+   "second": {
+    "status": 200,
+    "text": "{\"ok\":true,\"duplicate\":true,\"seenCount\":1,\"messageId\":\"m-1\"}",
+    "json": {
+     "ok": true,
+     "duplicate": true,
+     "seenCount": 1,
+     "messageId": "m-1"
+    }
+   },
+   "other": {
+    "status": 200,
+    "text": "{\"ok\":true,\"duplicate\":false,\"seenCount\":2,\"messageId\":\"m-2\"}",
+    "json": {
+     "ok": true,
+     "duplicate": false,
+     "seenCount": 2,
+     "messageId": "m-2"
+    }
+   },
+   "authRequiredRoute": {
+    "status": 401,
+    "text": "unauthorized",
+    "json": null
+   },
+   "dingtalkStreamInstalledGlobally": false
+  }
+ }
+}

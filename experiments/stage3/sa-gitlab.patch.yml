@@ -1,0 +1,31 @@
+# Stage-3 GitLab harness overlay: the ForgePort talks to the in-process GitLab
+# REST v4 stub (127.0.0.1:3391); webhooks are delivered by the harness to the
+# plugin's /superagent/gitlab route.
+- insert:
+    - id: workspace-superagent
+      name: "file:///home/mioto/workspace/me/dsh-workspace-superagent/lib/index.js"
+      config:
+        workspaces:
+          - workspacePath: /tmp/sa3-work-gitlab/repo
+            forge: gitlab
+            host: gitlab.local
+            apiUrl: http://127.0.0.1:3391/api/v4
+            repository: saadmin/sa3gl
+            webhookSecretRef: SA3_GL_WEBHOOK_TOKEN
+            tokenRef: SA3_GL_TOKEN
+            triggerLabels: [ready-for-agent]
+            maxConcurrency: 2
+            retryLimit: 3
+            agentPreset: standard
+            baseBranch: main
+            model: { provider: samock, model: mock }
+            bot:
+              botId: bot-1
+              platform: dingtalk
+              clientIdRef: ""
+              clientSecretRef: ""
+              allowedUsers: [u1]
+              enabled: true
+- insert:
+    - id: sa3-gitlab
+      name: "file:///tmp/sa3-dsh/sa-gitlab.mjs"

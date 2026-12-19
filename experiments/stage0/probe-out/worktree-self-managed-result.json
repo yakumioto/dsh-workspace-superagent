@@ -1,0 +1,50 @@
+{
+ "at": "2026-12-19T03:05:20.311Z",
+ "worktreeAdd": {
+  "exitCode": 0,
+  "stdout": "HEAD is now at 99567e7 add same.txt\n",
+  "stderr": "Preparing worktree (new branch 'agent/issue-1')\n"
+ },
+ "excludeAdd": {
+  "exitCode": 128,
+  "stdout": "",
+  "stderr": "fatal: --worktree cannot be used with multiple working trees unless the config\nextension worktreeConfig is enabled. Please read \"CONFIGURATION FILE\"\nsection in \"git help worktree\" for details\n"
+ },
+ "worktreeList": {
+  "exitCode": 0,
+  "stdout": "/tmp/e0-work/main                     99567e7 [main]\n/tmp/e0-work/main/.worktrees/issue-1  99567e7 [agent/issue-1]\n/tmp/e0-work/pr-99                    99567e7 (detached HEAD)\n/tmp/e0-work/wt-a                     60fc23e [e1-a]\n/tmp/e0-work/wt-b                     60fc23e [e1-b]\n",
+  "stderr": ""
+ },
+ "mainStatusAfterWorktree": {
+  "exitCode": 0,
+  "stdout": "",
+  "stderr": ""
+ },
+ "wd": "/tmp/e0-work/main/.worktrees/issue-1",
+ "sandbox": {
+  "mode": "workspace-write",
+  "root": "/tmp/e0-work/main/.worktrees/issue-1"
+ },
+ "turnEnd": {
+  "kind": "completed"
+ },
+ "toolResult": {
+  "isError": false,
+  "text": "/tmp/e0-work/main/.worktrees/issue-1\nagent/issue-1\n[agent/issue-1 3e27d9f] e0 self-managed worktree commit\n 1 file changed, 1 insertion(+)\n create mode 100644 self-created.txt\n3e27d9f e0 self-managed worktree commit\n"
+ },
+ "worktreeCommit": {
+  "exitCode": 0,
+  "stdout": "3e27d9f e0 self-managed worktree commit\n",
+  "stderr": ""
+ },
+ "mainCommit": {
+  "exitCode": 0,
+  "stdout": "99567e7 add same.txt\n",
+  "stderr": ""
+ },
+ "mainStatusFinal": {
+  "exitCode": 0,
+  "stdout": "",
+  "stderr": ""
+ }
+}

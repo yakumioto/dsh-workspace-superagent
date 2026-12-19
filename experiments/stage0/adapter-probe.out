@@ -1,0 +1,113 @@
+Disconnecting.
+{
+ "sdkVersion": "2.1.6-beta.1",
+ "ackFrames": [
+  {
+   "messageId": "frame-msg-001",
+   "code": 200
+  },
+  {
+   "messageId": "frame-msg-001",
+   "code": 200
+  },
+  {
+   "messageId": "frame-msg-002",
+   "code": 200
+  },
+  {
+   "messageId": "frame-msg-003",
+   "code": 200
+  }
+ ],
+ "received": [
+  {
+   "key": "frame-msg-001",
+   "user": "user-001",
+   "text": "hello e0",
+   "replyTargetKind": "dingtalk-session-webhook"
+  },
+  {
+   "key": "frame-msg-002",
+   "user": "user-002",
+   "text": "second",
+   "replyTargetKind": "dingtalk-session-webhook"
+  },
+  {
+   "key": "frame-msg-003",
+   "user": "user-001",
+   "text": "expired",
+   "replyTargetKind": "dingtalk-session-webhook"
+  }
+ ],
+ "dedupedKeys": [
+  "frame-msg-001",
+  "frame-msg-002",
+  "frame-msg-003"
+ ],
+ "replyCount": 2,
+ "replies": [
+  {
+   "url": "/robot/sendBySession?session=abc",
+   "body": {
+    "msgtype": "text",
+    "text": {
+     "content": "echo:hello e0"
+    }
+   }
+  },
+  {
+   "url": "/robot/sendBySession?session=abc",
+   "body": {
+    "msgtype": "text",
+    "text": {
+     "content": "echo:second"
+    }
+   }
+  }
+ ],
+ "ackBeforeBusinessHandler": [
+  {
+   "key": "frame-msg-001",
+   "ackCountWhenHandled": 4
+  },
+  {
+   "key": "frame-msg-002",
+   "ackCountWhenHandled": 4
+  },
+  {
+   "key": "frame-msg-003",
+   "ackCountWhenHandled": 4
+  }
+ ],
+ "sendResults": [
+  {
+   "key": "frame-msg-001",
+   "result": {
+    "via": "sessionWebhook",
+    "status": 200
+   }
+  },
+  {
+   "key": "frame-msg-002",
+   "result": {
+    "via": "sessionWebhook",
+    "status": 200
+   }
+  },
+  {
+   "key": "frame-msg-003",
+   "result": {
+    "via": "fallback-api",
+    "note": "sessionWebhook expired; must use robot/oToMessages or groupMessages API"
+   }
+  }
+ ],
+ "expiredFallback": {
+  "key": "frame-msg-003",
+  "result": {
+   "via": "fallback-api",
+   "note": "sessionWebhook expired; must use robot/oToMessages or groupMessages API"
+  }
+ },
+ "note": "offline: SDK frame processing + adapter contract only; no DingTalk gateway connection"
+}

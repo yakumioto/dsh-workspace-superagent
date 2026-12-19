@@ -1,0 +1,454 @@
+# dsh-workspace-superagent 设计方案
+
+**版本 0.1 · 2026-12-19 · 基于需求说明 V2.1**
+
+本文是需求 V2.1 的技术方案（调研文档方案）：把「每个启用的 Workspace 一名常驻研发助手」落成 DSH 的 Host 插件。IM 首版以**钉钉**为目标平台，但消息收发按**多 IM 适配层**设计，飞书、企业微信作为后续适配器接入。
+
+依据文档：
+
+- `docs/research/dsh-host-capabilities.md`（DSH 0.3.0-rc.1 宿主能力，下称**宿主调研**）
+- `docs/research/dingtalk-im-capabilities.md`（钉钉 / 飞书 / 企业微信能力对比，下称**钉钉调研**）
+- 需求 `dsh-workspace-superagent-requirements-v2.1.md`（下称**需求**）
+
+---
+
+## 0. 结论摘要
+
+1. **形态**：一个本地 DSH plugin bundle（`@local/dsh-workspace-superagent`，源码在 `~/.local/share/dsh-bundles/dsh-workspace-superagent/`），以 Host 插件形式 `apply(ctx, config)`；不新增常驻进程（IM 长连接在插件内建立，长连接组件跑在 Host 进程里）。
+2. **状态按 Workspace 分片**：`WorkspaceSupervisor` 以 `workspaceId` 为键保存绑定、Ticket、Run、目录登记、事件游标。一 Workspace 一 Project，互不共享。
+3. **Main Session 用宿主自己的会话**：经 `sessionController.create({ workspaceId })` 创建并持久化 `sessionId`；收到 IM 消息后用 `sessionController.prompt` 或 `agent.followup` 投递。Main Session 只拿到「只读 + 插件工具」的能力集。
+4. **Worker 用 `ctx.agents.create` 自建并持有 `AgentHandle`**：这是唯一能拿到 `dispose()` 的路径（宿主调研 §1.4、§9-1）。Runner 用新的 `sessionId` 创建会话，再 `ctx.workingDirectory.set(agent, worktreePath)` 迁移到 worktree——沿用 `sessionController.create({ workspaceId })` 会复用空白会话，不能保证「每 Run 全新 Session」（宿主调研 §1.4）。
+5. **「完成」不由空闲推断**：以 `turn/end.reason` + Worker 主动调用的 `superagent_report` 工具返回的结构化摘要为准；未收到报告即进入「待核对」（需求 §3.2、AT-12）。`agent/status idle` 与 `whenIdle()` 不作为业务成功依据（宿主调研 §3.1-3.2）。
+6. **IM 抽象**：`ImAdapter` 接口只暴露「入站归一化消息 → 出队回调」「按 replyTarget 发送」「停止」。平台差异（Stream/Webhook、ACK 语义、幂等键、回复上下文、身份字段）全部封装在适配器里；上层只认 `InboundMessage` 的稳定字段（钉钉调研 §8）。
+7. **先 ACK 再异步处理**：钉钉 60 s 重试、飞书 3 s 超时、企微 5 s 断连重发 3 次——适配器收到回调立即 ACK，消息进入插件自己的持久队列；队列有积压上限保护。
+8. **Bot 绑定是一等实体**：`BotBinding { botId, platform, workspaceId, credentialsRef, allowedUsers, enabled }`；一 Bot 只能绑一个 Workspace，拒绝重复绑定（需求 §2.3、AT-01）。钉钉侧一个企业内部应用 ≈ 一个机器人，凭据即该应用的 ClientId/ClientSecret。
+9. **Worktree 自管**：不改用 `dsh-experimental-worktree`（默认 `.agents/worktrees`、归档自动回收，与需求 `.worktrees/` 及「保留现场」冲突，宿主调研 §2.3）；插件自己用 `git worktree add` 建目录，用 `workingDirectory.set` 把 Worker 放进去，回收与否由插件依据需求 §6.1 判断。
+10. **外部动作带意图账本**：工具执行前经 `tools/pre-execute` 记录意图，执行后经 `tool/result` 与平台查询核对；PR 创建等写操作改由插件专属工具完成，意图—回执—事件三路合并（需求 §4.2、AT-06）。
+11. **Git 平台**：GitHub、GitLab 先查能否复用 DSH 的 `ctx.forge`（宿主调研 §6.3：有 GitHub/GitLab，无 Gitea）；Gitea 没有 forge 扩展点，三平台统一由插件自己的 `ForgePort` 适配器（GitHub 走 `gh`/API、GitLab 走 `glab`/API、Gitea 直连 REST API）实现，接口统一。
+12. **首版验证顺序**：先做宿主调研 §10 的 E1–E4 四个最小实验（独立目录、可靠信号、权限拦截、IM 入站），通过后再写业务代码；实验通过之前不要假设 `dispose()` 后的会话日志可读或 `tools.restrict` 对已发出请求生效。
+
+---
+
+## 1. 总体架构
+
+### 1.1 组件图
+
+```mermaid
+flowchart LR
+    IM["IM 平台（钉钉 / 飞书 / 企业微信）"] <-->|长连接或 Webhook| IMAD["ImAdapter 层<br/>（按平台实现）"]
+    IMAD -->|InboundMessage 先 ACK 再入队| BUS["WorkspaceSupervisor（按 workspaceId 分片）"]
+
+    GH["GitHub / GitLab / Gitea"] -->|Webhook 或轮询| GW["GitEventGateway"]
+    GH <-->|API / gh / glab| FP["ForgePort 适配器"]
+    GW --> BUS
+    FP --> BUS
+
+    subgraph DSH["DSH Host 进程"]
+        BUS --> MA["Main Session<br/>（每 Workspace 一个）"]
+        BUS --> SCH["RunScheduler<br/>（准入 / 并发 / 去重）"]
+        SCH --> RUN["RunRunner"]
+        RUN -->|ctx.agents.create + workingDirectory.set| WK["Worker Session<br/>（每 Run 新建，结束 dispose）"]
+        BUS --> WT["WorktreeRegistry"]
+        BUS --> DB["Storage domain<br/>（bindings/tickets/runs/events/outbox）"]
+        BUS --> TL["插件工具<br/>（issue_create / run_report / pr_create …）"]
+    end
+    WK --> WT
+    WK --> FP
+```
+
+### 1.2 职责切分（沿用需求 §2.4）
+
+| 组件 | 负责 | 不负责 |
+|---|---|---|
+| `ImAdapter`（按平台） | 建连/验签、ACK、归一化入站消息、按 replyTarget 发送、去重键 | 权限判断、路由到 Workspace、业务答复 |
+| `WorkspaceSupervisor` | Bot/Workspace 绑定、IM 会话校验、Main Session 生命周期、状态恢复 | 具体 Model 调用 |
+| `GitEventGateway` | Webhook 验签、事件归一化、事件幂等、补查游标 | 决定是否开发 |
+| `RunScheduler` | 准入判定、Ticket 状态机、并发与分支锁、Run 创建 | 写代码 |
+| `RunRunner` | 创建/释放 Worker Session、设置目录、投递初始 prompt、收集信号与结果 | 决定做什么 |
+| `WorktreeRegistry` | 建删 worktree、分支登记、回收条件判定 | 合并 PR |
+| `ForgePort` | Issue/PR/评论/Review/CI/合并状态读写，意图—回执核对 | 决定是否开 PR |
+| Worker | 本轮按事件与 `AGENTS.md` 自主决定怎么干 | 常驻轮询平台 |
+| Main Session | 答疑、澄清、查询、建 Issue | 启动开发、追加代码指令、批准操作、合并 |
+
+### 1.3 插件入口与注入
+
+```ts
+// src/index.ts（Host 插件）
+export const inject = ['webServer', 'sessionController', 'agents', 'storageDomain', 'workingDirectory', 'tools', 'fs', 'subprocess']
+export const Config = z.object({ /* 全局默认值，见 §9 */ })
+export function apply(ctx, config) { ... }
+```
+
+- `webServer` 注册 Git Webhook 路由（`exact` POST）与（可选）IM HTTP 回调兜底路由；钉钉首版走 Stream 长连接，**不需要公网回调地址**（钉钉调研 §0-2、§1.1）。
+- `sessionController` 用于 Main Session 的创建/恢复/读取状态/等待；`agents` 用于 Worker 的 `create` + `dispose`。
+- `storageDomain` 存全部业务状态（宿主调研 §4.3 建议：Ticket/Run/Event/去重游标不塞 Session 日志）。
+- `tools` 注册插件工具并做 `pre-execute` 拦截；`fs`/`subprocess` 用于 git 操作。
+- 资源统一用 `ctx.effect` / `ctx.on` 注册并返回清理。
+
+---
+
+## 2. 多 IM 适配层设计（钉钉优先）
+
+### 2.1 为什么自建而非复用
+
+- DSH 0.3.0-rc.1 安装内没有任何 `dsh-im*` 包；`ctx.im` / `ctx.imConnector` 只出现在文档与 `packages/experimental/im*`，本机未安装（宿主调研 §6.1）。
+- 官方 `@deepseek-ai/dsh-dingtalk` / `dsh-feishu` / `dsh-wecom` 是 **CLI 连接器**（`dws` / `lark-cli`），面向 Agent 调命令行，不是按 Workspace 绑定机器人收消息的通道（钉钉调研 §7、宿主调研 §6.1）。
+- 结论：自建适配层，但接口形状对齐实验包 `ctx.imConnector` 的概念（bot 记录、平台适配器、启停状态），以后要迁移会容易。
+
+### 2.2 适配器接口
+
+```ts
+// src/im/types.ts
+export type ImPlatform = 'dingtalk' | 'feishu' | 'wecom'
+
+export interface ImBotConfig {
+  botId: string                  // 插件内 ID（一 Bot 服务一 Workspace）
+  platform: ImPlatform
+  credentialsRef: string         // 指向凭据存储的键，凭据不进模型上下文
+  options?: Record<string, unknown> // 平台私有配置（如 Stream 模式、群白名单）
+}
+
+export interface InboundMessage {
+  key: string                    // 平台保证重投不变的幂等键（适配器给出）
+  platform: ImPlatform
+  botId: string
+  conversation: { id: string; type: 'dm' | 'group'; title?: string }
+  sender: { platformUserId: string; displayName?: string }
+  text: string                   // 归一化后的文本（首版仅文本）
+  replyTarget: ImReplyTarget     // 不透明 token，由适配器解释（钉钉 sessionWebhook / 平台 API 目标）
+  receivedAt: string
+}
+
+export type ImReplyTarget = { kind: string; [k: string]: unknown } // 不透明，上层不解析
+
+export interface ImAdapter {
+  readonly platform: ImPlatform
+  start(bot: ImBotConfig, onInbound: (msg: InboundMessage) => Promise<void> | void): Promise<void>
+  stop(botId: string): Promise<void>
+  send(bot: ImBotConfig, target: ImReplyTarget, text: string): Promise<{ messageId?: string }>
+  status(botId: string): 'stopped' | 'starting' | 'running' | 'failed'
+}
+```
+
+约束（来自钉钉调研 §8）：
+
+1. **ACK 与处理分离**：`onInbound` 只做「入队 + 立即返回」；适配器在回调返回后立刻回平台 ACK。业务处理由 Supervisor 的异步队列完成。
+2. **幂等键由适配器定义**：钉钉用 Stream 帧 `headers.messageId`（不是业务 payload 的 `msgId`）；飞书用 `event_id`；企微字段未找到官方口径，适配器负责在实验里确认并保证重投不变。
+3. **replyTarget 不透明**：钉钉 `sessionWebhook` 会过期（`sessionWebhookExpiredTime`），适配器在 `send` 时要检测过期并回退到主动发送 API（群 `robot/groupMessages/send`、单聊 `robot/oToMessages/batchSend`，用 `openConversationId` 或 userId）。上层不关心是 URL 还是 API。
+4. **身份只用稳定字段**：钉钉 `senderStaffId`（userId），不要用加密 `senderId`；`senderNick` 作 displayName。
+5. **队列背压**：插件持久队列有上限；超过上限对新消息直接回一句「暂时繁忙」，不让平台积压超过其上限（钉钉 SDK 默认 100）。
+6. **消息类型**：首版只支持 text（入站每平台只取文本字段）+ 纯文本回复；markdown/卡片留扩展点。
+
+### 2.3 钉钉适配器（首版）
+
+- **应用类型**：钉钉**企业内部应用 + 机器人能力**（自定义机器人只能单向发群消息，不能收消息、不能单聊，钉钉调研 §0-1、§5）。
+- **收消息**：Stream 模式（应用主动出站 WebSocket 到钉钉，无需公网地址），用 `dingtalk-stream` SDK（调研时 2.1.6-beta.1）。回调里立即 `socketCallBackResponse(messageId)` 再入队。
+- **凭据**：每个 Workspace 一个企业内部应用（AppKey/ClientSecret 绑定一个 `robotCode`）；凭据存插件配置的 `credentialsRef`（`~/.dsh` 下受保护文件或环境变量引用），不进票据、日志、模型上下文（需求 §7.3）。
+- **群路由**：钉钉回调没有「项目」概念，只有 `conversationId`/`conversationType`；由于 Bot 本身已绑定唯一 Workspace，会话不需要再路由到 Workspace——Bot 收到的所有会话都属于该 Workspace；**允许的 IM 会话/用户** 由 `allowedUsers` 与可选群白名单控制，未授权来源直接拒绝并记审计。
+- **主动查询人信息**：需要 `unionid`/姓名/部门时调 `topapi/v2/user/get`（需通讯录权限）；首版只用 `senderStaffId` + `senderNick`，查人按需开启。
+- **发送**：优先用回调给的 `sessionWebhook`；过期/主动推送走 API。单聊批量 ≤20 userId，群内最多 10 个机器人，注意月度 Webhook&Stream 配额（标准版 3000 次/月）。
+- **权限点**：`qyapi_base`、`qyapi_robot_sendmsg`、`qyapi_get_member`、单聊发送权限，在开发者后台勾选并发布（钉钉调研 §3.3）。
+
+### 2.4 飞书 / 企业微信的后继接入点
+
+| 平台 | 需改的只有 | 注意事项 |
+|---|---|---|
+| 飞书 | 新增 `FeishuAdapter`（长连接，3 秒内 ACK；`event_id` 幂等；`message_id` 回复） | 3 秒最严：必须「ACK 即返回」；同应用多连接随机投递，只能单连接实例 |
+| 企业微信 | 新增 `WecomAdapter`（智能机器人长连接或回调；5 秒断连重发 3 次） | 幂等键字段待实验确认，适配器内兜底用 `(MsgId+时间)` 或用消息内容哈希去重 |
+
+上层（Supervisor、Scheduler、Main Session 派发、Outbox 重试）不做任何平台分支；唯一的平台差异字段是 `platform` 与 `botId`。**新增平台 = 新增一个 `ImAdapter` 实现 + 一条 Bot 配置**，不改动核心。
+
+### 2.5 IM 入站消息的去向
+
+1. 适配器 ACK → 校验 `botId` 存在且 `enabled`、`sender.platformUserId ∈ allowedUsers`（未配置则拒绝并回复固定文案）。
+2. 以 `key` 幂等入队（同 key 已处理则忽略）。
+3. Supervisor 把消息转给该 Workspace 的 Main Session：`agent.followup(message)`（或 `sessionController.prompt`），文本前缀附带 `[IM <platform> <conversation> from <user>]` 元信息。Main Session 回复通过插件工具 `superagent_reply`（带 replyTarget 引用）发回，避免 Main Session 直接持有 IM 凭据。
+4. 若 Main Session 正在处理上一条，消息按到达顺序排队（`agent.followup` 入 inbox）；Shutdown 时未投递的消息持久化，重启后补投。
+
+---
+
+## 3. DSH 宿主能力落点
+
+| 需求能力 | 宿主的落点 | 我们的做法 | 依据 |
+|---|---|---|---|
+| 每 Workspace 一个常驻 Main Session | `sessionController.create({ workspaceId })`；`sessionController.prompt`；`agents.resume` | 启动/启用时按 `workspaceId` 恢复，不存在则创建并记录 `sessionId`；重启后按记录的 id 恢复；不接管手动会话 | 宿主调研 §1.4 |
+| 每 Run 全新 Worker Session | `ctx.agents.create({ sessionId: 新id, meta: { cwd: workspace.path, agentPreset }, setup })` → `AgentHandle` | 由 Runner 持有 handle，结束时 `handle.dispose()` | §1.4、§9-1 |
+| 独立工作目录 | `ctx.workingDirectory.set(agent, worktreePath)`；`tool-fs/tool-bash/agent-instructions/sandbox-policy` 随当前目录 | 创建后立即 set；4 件套跟随（AGENTS.md、沙箱、路径、skill） | §2.1-2.4 |
+| 完成/失败/取消信号 | `session/event` 的 `turn/start`、`turn/end.reason`、`agent/error`；`sessionController.wait`（`pendingInput`） | 订阅该 Worker sessionId 的事件；`turn/end` 记录终态；业务结果靠工具回执 | §3.1-3.2 |
+| 结果摘要 | `session/event` 的 `assistant/message`、`tool/call`（callId）、`tool/result`；插件自注册报告工具 | `superagent_report` 工具由 Worker 调用写入结构化摘要；工具调用记录作为证据 | §3.3、§4.4 |
+| 取消 | `sessionController.cancel` 或 `agent.cancel` | 超时/管理员可取消；Run 记 `cancelled` | §3.4 |
+| 工具意图/权限 | `tools/pre-execute`（返回 allow/deny/ask/cancel）；`tools.restrict(filter)`（scoped ctx，返回清理函数） | 拦截 `bash` 里 push 到受保护分支等；Worker 用 `agent.ctx` 做 `tools.restrict` | §4.4、§5.3 |
+| 持久化 | `ctx.storageDomain.open(defineDomain(...))` | 所有实体一张 domain，表见 §4 | §4.3 |
+| HTTP 路由 | `ctx.webServer.register({ exact/prefix })` | Git webhook 路由；可选 IM 回调兜底 | §4.2、§4.1 |
+| 子代理 | `ctx.subagents` | Worker 可自行用子代理（继承其目录），插件不管 | §5.4 |
+| 审批 | `approval/request`；`PreToolDecision.ask` | Worker 默认不给 ask（无人值守，ask 会挂起）；Main Session 仅在 IM 可答的场景使用 | §5.2 |
+
+**Worktree 选择**：插件自管 `git worktree add .worktrees/<slug> -b <branch>`，不依赖 `dsh-experimental-worktree`（宿主调研 §2.3 列出的 5 条差距）。`workingDirectory.set` 要求活的 `Agent`，因此 Worker 的 set 必须在创建后、发出 prompt 之前完成。**阶段 0 实测**：插件侧 `ctx.subprocess.spawn` 建 worktree、`workingDirectory.set` 迁入后 `sandboxPolicy.resolve()` 的 `workspaceRoot` 同步迁移，沙箱内 `git add`/`git commit` 成功（`dsh-sandbox-policy-git` 自动为 linked worktree 注册共享 git 目录写权限）；`.worktrees/` 写进 `.git/info/exclude` 可保持主目录 `git status` 干净。不要依赖 `git config --worktree`（未启用 `extensions.worktreeConfig` 时会报 `--worktree cannot be used with multiple working trees`）。
+
+**释放会话的已知缺口**（宿主调研 §9-1）：`AgentHandle.dispose()` 会「停循环、等退出、注销 agent、从 store 移除 session」。Run 的权威记录在插件自己的 storage domain 里，不依赖会话日志持久；会话日志在 dispose 之后是否仍可读由 E2 验证，不作为设计前提。
+
+---
+
+## 4. 领域模型与存储
+
+单上下文 glossary（新增 `GLOSSARY.md` 时收录本表术语）。
+
+### 4.1 实体
+
+| 实体 | 唯一键 | 主要字段 |
+|---|---|---|
+| `WorkspaceBinding` | `workspaceId` | `workspacePath`, `projectRef {forge, host, repository}`, `mainSessionId`, `enabled`, `policy {triggerLabels, allowedIdentities, maxConcurrency, retryLimit, worktreeRetentionDays}`, `createdAt` |
+| `BotBinding` | `botId` / 唯一 `workspaceId`（反向唯一） | `platform`, `credentialsRef`, `allowedUsers`, `allowedGroups?`, `enabled` |
+| `Event` | `(workspaceId, platform, providerEventId)` | `kind`, `objectRef`, `actor`, `version`, `receivedAt`, `payloadHash`, `status` |
+| `Ticket` | `(workspaceId, forge, repository, objectType, objectNumber)` | `state`（§4.2）, `source`, `links [{ticketId, relation, originRunId}]`, `waitReason`, `recoveryCondition`, `lastObservedVersion` |
+| `Run` | `runId`（递增） | `ticketId`, `triggerEventIds`, `sessionId`, `worktreeId?`, `branch`, `baseCommit`, `status`, `startedAt`, `endedAt`, `resultSummary`, `evidence`, `error`, `attemptOf?` |
+| `WorkerSession` | `sessionId` | `runId`, `status` |
+| `Worktree` | `worktreeId` / `path` | `repository`, `path`, `branch`, `baseCommit`, `ownerTicketIds`, `state`（active / retained / reclaimable / reclaimed / unknown） |
+| `OutboxItem` | `outboxId` | `kind`（im-reply / forge-comment / forge-pr / push）, `idempotencyKey`, `payload`, `status`, `attempts` |
+| `CallIntent` | `callId` | `runId`, `toolName`, `argumentsDigest`, `expectedExternal`, `createdAt`, `status`, `receipt` |
+| `Cursor` | `(workspaceId, source)` | 轮询游标、最后已处理事件时间 |
+| `InboundQueueItem` | `(platform, botId, key)` | `payload`, `state`（pending / dispatched / done / dead） |
+
+`defineDomain` + `domainTable` 定义 schema（宿主调研 §4.3），打开后以 `(workspaceId, ...)` 分区查询。
+
+### 4.2 状态机
+
+**Ticket.state**：`pending`（待处理）→ `tracking`（跟进中）→ `waiting_external`（等待外部事件，如 Review/CI/人）→ `needs_human`（需人工介入）→ `closed`（结束）；重新打开：`closed → tracking`。
+
+**Run.status**：`queued → running → succeeded | failed | cancelled | interrupted | unverified`。`unverified` 即「结果待核对」（需求 §3.2）。
+
+**Worktree.state**：`active → retained → reclaimable → reclaimed`；`unknown` 用于路径错配/未保存改动时停止自动处理。
+
+### 4.3 并发与锁
+
+- 每个 Workspace 一个并发名额池，默认 `maxConcurrency = 2`（需求 §10 验收至少两个并发写入名额）。
+- **Ticket 锁**：同一 Ticket 同时最多一个 `running` Run；期间新事件只追加 `Event` 并标 `pending`，当前 Run 结束后统一重评（需求 §3.1）。
+- **分支锁**：`branch` 上的写锁，关联 Ticket 共享同一分支时串行；锁表由 `Worktree.branch` 派生。
+- 队列满/超限时 Run 保持 `queued`，不创建 Worker。
+- 锁是插件内内存 + 持久记录（重启后按 `runs.status = running` 做恢复，见 §7.3）。
+
+---
+
+## 5. 核心流程
+
+### 5.1 IM 答疑与建单（Main Session）
+
+1. IM 消息 → 校验 → `Main Session.followup`（附会话上下文与用户身份）。
+2. Main Session 用**插件工具**完成外部动作，不直接持有 Git/IM 凭据：
+   - `superagent_search_issues(project, query)` / `superagent_get_ticket(...)`：只读查询（经 ForgePort）。
+   - `superagent_create_issue(project, kind: 'feature'|'bug', title, body, acceptance?)`：插件做幂等（同标题/同描述重复请求返回已有 Issue 链接，需求 §2.3「已有同一需求时优先返回原链接」）、做权限校验、记录来源用户。
+   - `superagent_reply(replyTargetRef, text)`：经 Outbox 发回 IM。
+3. Main Session 的工具集用 `tools.restrict` 限定为：只读文件/搜索工具 + 上述插件工具；**不给**写文件、bash 写、git 写、合并工具。
+4. 创建成功返回真实 Issue 编号和链接；失败/结果不明先经 ForgePort 查询核对，不因重试重复建单（需求 §2.3）。
+5. IM 创建的 Issue 与平台上直接创建的 Issue 进入同一准入流程；Bot 身份不替代原请求人的权限（需求 §2.3、§7.3）。
+
+### 5.2 Issue 准入 → 新 Run → Worker
+
+```
+Event(Issue created/labeled/commented/reopened)
+  → 归一化 → 幂等（providerEventId / 资源 version）
+  → 找或建 Ticket
+  → 更新 Ticket 外部状态
+  → 检查准入：policy.triggerLabels（如 ready-for-agent）+ 发起人权限 + 当前状态
+  → 不满足：只更新 Ticket，不建 Run
+  → 满足：建 Run(queued) → 拿 Ticket/分支锁 → RunRunner
+```
+
+RunRunner：
+
+1. 生成新 `sessionId`（不复用旧 id）。
+2. 写代码的 Run 先准备 worktree：从项目主根目录解析 `.worktrees/`（不得在子 worktree 内递归创建），确认目录不存在则 `git worktree add .worktrees/<slug> -b <branch> <baseCommit>`（需求 §6.1）。只读问答/审查不建 worktree（需要则只读副本，固定到待审提交）。
+3. `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })`；`setup` 里给 `agent.ctx` 做 `tools.restrict`（例如外部 PR 审查：只读沙箱模式 + 无写工具），并注册 `superagent_report` 的可用性。
+4. `ctx.workingDirectory.set(agent, worktreePath)`。
+5. 发初始消息：当前事件、Ticket 与关联票据摘要、上次确认的提交、历史结论、待办、允许操作范围（需求 §7.1）。不复用上一 Worker 的对话。
+6. 监听该 `sessionId` 的 `session/event`，记录 `tool/call`/`tool/result`/`turn/end`。
+7. Worker 结束前调用 `superagent_report({ status, summary, changes, links, checks, unverified, next })`。
+8. 收到报告且 `turn/end` 进入终态 → Run 置 `succeeded`/`failed`；无报告或冲突 → `unverified`。
+9. `handle.dispose()` 释放会话；释放后再判断 worktree 回收条件（§5.5）。
+
+### 5.3 PR 跟进与来源判定
+
+- Worker 通过插件工具 `superagent_create_pr(ticketId, runId, branch, base, title, body)` 开 PR：插件先落 `CallIntent { runId, expectedExternal: { branch, headSha, base } }`，再调 ForgePort；成功记录 `prNumber` 与创建来源 Run。`CallIntent` 是来源判定的唯一依据，**不能**仅凭作者/分支名/正文引用判定内部 PR（需求 §4.2）。
+- 事件与回执谁先到都合并到同一张 PR Ticket：以 `(forge, repository, prNumber)` 定位；回执丢失时先查平台。
+- 三类 PR：
+  - 内部（有 `CallIntent` 匹配）→ 关联 Issue Ticket；Review/CI 失败触发新 Worker 在原分支修复。
+  - 外部（无匹配，确认由插件外提交者创建）→ 独立建票，可启动只读审查 Worker（无写权限、不沿用内部目录）。
+  - 外部引用 Issue → 关联两票据，提示已有实现并核对是否重复开发；保留外部权限，不能写入其分支。
+- Review / CI 事件触发新 Run 前先读最新讨论与提交，避免重复处理已解决意见或过期 CI 结果（需求 §4.3）。
+- 合并**永远**由人完成：插件不提供 merge 工具，并在 `tools/pre-execute` 对 Worker 的 `bash` deny `git merge` / 合并 API；仅观察合并/关闭事件更新 Ticket（需求 §7.3）。
+
+### 5.4 外部 PR 审查隔离
+
+- Worker 目录只读副本（`git worktree add --detach .worktrees/pr-<n> <headSha>`，或 `workingDirectory` 指向只读检出）+ 沙箱 `read-only` + 工具集去掉写工具。
+- `AGENTS.md` 取**可信项目版本**（主分支），不是 PR 分支里的版本（需求 §7.3）；PR 内修改的规则文本仅作为待分析输入。**实现注意（阶段 0 E3 实测）**：`agent-instructions` 按当前执行目录向上查找，PR worktree 里的 `AGENTS.md` 会直接进入模型上下文；必须在 review agent 的 `agent.ctx` 上用 `agent/pre-step` 监听器把 `source.kind==='agent-instructions'` 的消息替换为主分支版本（含工具触达后的增量 `changes` 消息），否则可信版本约束不成立。
+- 未具备可信隔离条件时不运行外部提交中的脚本或测试，报告中明确标注未验证项。
+
+### 5.5 Worktree 回收
+
+- 判定条件（需求 §6.1）：相关分支已交付（PR 合并或明确关闭且无需保留）、无在途写入（无 `running` Run、无锁）、无未保存改动、无其他依赖票据。
+- 失败、取消、未合并关闭、状态不明 → `retained`/`unknown`，保留现场；**不**强制清理、**不**自动删除未合并分支。
+- 回收前确认没有活 Session 还指向该目录（`dsh-working-directory` 在目录消失时会回退到原始项目，需求禁止自动回退主目录，宿主调研 §9-7）。**阶段 0 实测**：删掉执行目录后 `workingDirectory.ensure(agent)` 返回 header cwd（主项目 `/tmp/e0-work/main`），并追加 `workspace-root/change` 与一条「working directory is now ...」通知；所以回收前必须先 `dispose()` 指向该目录的 Worker，再做检查。
+- `/.worktrees/` 用 Git 本地排除规则忽略；主项目的搜索/索引/构建/文件监听另做验证。
+
+---
+
+## 6. 可靠性机制
+
+### 6.1 事件去重与乱序
+
+- Git 事件键：`(platform, providerEventId)`；重复事件直接丢弃并记录。无 providerEventId 的轮询事件用 `(objectType, objectNumber, updatedAt, version)` 组合。
+- 乱序：以资源 `version`（updatedAt/commit SHA）比较 `Ticket.lastObservedVersion`，旧结果不覆盖新状态（需求 §7.2、AT-11）。
+- 事件与回执合并：`CallIntent` 匹配 `(branch, headSha, prNumber)`，三路（回执先到 / 事件先到 / 回执丢失）都归并到一张 PR Ticket（AT-06）。
+
+### 6.2 自身回声抑制
+
+- 插件发起的所有外部动作（评论、建 Issue、开 PR）先写 `CallIntent`/Outbox 带 `externalId`（回复后拿到）；收到对应事件时按 externalId 识别为自身并只更新状态，不循环评论。
+- **不能**简单过滤所有 Bot 事件：IM 建的 Issue 是 Bot 身份创建但必须正常跟踪（需求 §7.2）。
+
+### 6.3 结果不明与重试
+
+- 推送/开单/开 PR/评论结果不明：先经 ForgePort 查平台已发生动作，能确认则补记；不能确认则等人工核对。
+- 结果已保存但消息发送失败：只重试 Outbox 投递，不重做开发/不重复发审查意见。
+- 自动重试与修复次数上限（默认 `retryLimit = 3`）：达到上限置 `needs_human`，记录已尝试方法与需人决定的问题（需求 §7.2、AT-14）。
+
+### 6.4 重启恢复
+
+1. 加载所有 `WorkspaceBinding`，恢复 Main Session（`agents.resume({resumeSessionId})` 或 `sessionController.resolveAgent(id)`；**自建 resume 必须在 `setup` 里重新 `agentPresets.mount`，否则模型请求工具表为空**，E2 补充已验证）。
+2. 重新拉起已启用 `BotBinding` 的 IM 长连接；重放未处理 `InboundQueueItem`。
+3. 对 `running` 的 Run：检查旧 `sessionId` 是否仍活（`agents.get`），核对是否有在途写入及远端副作用（分支 head、PR、评论），不能确认则置 `interrupted` 并等人工；确认结束才开新 Run（需求 §7.2、AT-13）。**阶段 0 实测**：宿主被 `kill -9` 后重启，`state().running` 为 `false`（不可据此判完成），持久日志在读取时会补出 `tool/result (isError, outcome is unknown)` 与 `turn/end {kind:'interrupted'}`；插件应以此为 `interrupted` 证据，核对远端副作用后再决定是否开新 Run。
+4. `session-auto-resume` 默认关闭（宿主调研 §1.4），不能用它的自动续跑代替「核对后开新 Run」。
+5. `Cursor` 从持久存储恢复，重新拉取漏掉的事件。
+
+### 6.5 Outbox
+
+所有对外副作用（IM 回复、Git 评论、开 PR、推送）进 Outbox，带幂等键，按序投递，失败指数退避；投递前先核对平台（同 §6.3）。
+
+---
+
+## 7. 权限与隔离
+
+- **身份与权限分离校验**：IM 用户（`allowedUsers`/`allowedGroups`，按平台稳定 ID）与 Git 事件来源各自校验；项目配置决定是否允许创建 Issue、执行开发、推送指定开发分支、创建 PR、发表审查意见（需求 §7.3）。
+- **主分支保护**：插件、Worker、Main Session 均无合并/自动合并/批准合并/发布/部署能力。工具层：Worker 的 `tools.restrict` 不留合并类工具；`tools/pre-execute` 对 `bash` 的 `git merge`/`git push` 到受保护分支 deny（`bash` 可能在插件工具外被用于推送到任意分支，因此推送必须走插件工具）。
+- **最小可行工具集**：Worker 默认用宿主 fs/bash 在 worktree 内读写 + 插件工具；外部 PR Worker 用 `read-only` 沙箱 + 无写工具。
+- **凭据**：Bot ClientSecret、Git token 存 `credentialsRef`，不进模型上下文、票据摘要、普通日志（需求 §7.3）；向平台发布内容前过滤私聊敏感细节。
+- **沙箱**：Worker 的 `workspaceRoot` 随 `workingDirectory.set` 变为 worktree；插件自定义工具（JS 在 Host 内运行）不在沙箱内，需要受限时通过 `ctx.subprocess`/`ctx.sandbox` 并传入 `sandboxPolicy.resolve()` 结果（宿主调研 §5.1）。
+
+---
+
+## 8. 模块划分与代码布局
+
+```
+~/.local/share/dsh-bundles/dsh-workspace-superagent/
+├── package.json            # dsh.bundle.patch → ./cordis.patch.yml；name @local/dsh-workspace-superagent
+├── cordis.patch.yml        # 插入 Host 行 { id, name, config }
+├── locale/en.json          # meta.title/description/detail
+├── icon.svg
+├── src/
+│   ├── index.ts            # apply(ctx, config)：装配、注入、清理
+│   ├── config.ts           # Config schema（§9 未定参数）
+│   ├── store/
+│   │   ├── spec.ts         # defineDomain + domainTable
+│   │   └── repo.ts         # 实体读写、锁表
+│   ├── im/
+│   │   ├── types.ts        # ImAdapter / InboundMessage / ImReplyTarget
+│   │   ├── registry.ts     # 适配器注册、BotBinding 校验
+│   │   ├── dingtalk.ts     # 钉钉 Stream 适配器（首版）
+│   │   └── outbox.ts       # IM 发送重试
+│   ├── forge/
+│   │   ├── port.ts         # ForgePort 接口（Issue/PR/Review/CI/merge 状态）
+│   │   ├── github.ts / gitlab.ts / gitea.ts
+│   │   └── events.ts       # webhook 验签与归一化、轮询补查
+│   ├── core/
+│   │   ├── supervisor.ts   # WorkspaceSupervisor（按 workspaceId 分片）
+│   │   ├── main-session.ts # Main Session 创建/恢复/投递
+│   │   ├── tickets.ts      # 唯一性、关联、状态机
+│   │   ├── scheduler.ts    # 准入、并发、锁、Run 创建
+│   │   ├── runner.ts       # Worker 创建/目录/信号/结果/dispose
+│   │   ├── worktrees.ts    # git worktree 登记与回收
+│   │   └── recovery.ts     # 启动恢复
+│   ├── tools/
+│   │   ├── register.ts     # superagent_* 插件工具
+│   │   └── guards.ts       # tools/pre-execute 拦截规则
+│   └── http/
+│       └── webhooks.ts     # ctx.webServer.register 路由
+└── tests/
+```
+
+模块边界：`im/` 与 `forge/` 只依赖 `core/` 暴露的领域类型和 `store/`；`core/` 不 import 任何平台实现，只依赖 `ImAdapter`/`ForgePort` 接口。这样新增平台不触及核心（§2.4）。
+
+---
+
+## 9. 未定参数与默认值（需求 §10）
+
+| 参数 | 建议默认 | 说明 |
+|---|---|---|
+| 首个 IM 平台 | 钉钉（用户指定优先） | 用 Stream 模式，不需公网地址 |
+| 持久化 | `storageDomain`（`defineDomain`） | 本地 JSON 落盘；不塞 Session 日志 |
+| 事件接入 | Webhook 为主 + 低频轮询补查 | GitHub/GitLab webhook 验签；Gitea 无 forge 扩展点，直连 API + 轮询 |
+| 最大并发 / Workspace | 2 | 验收需至少两个并发写入名额 |
+| 重试上限 | 3 | 到顶置 `needs_human` |
+| 事件合并窗口 | 5 s | 同 Ticket 相近事件合并为一轮，保留各事件 id |
+| 目录保留期 | 合并后立即评估；未交付无限保留 | 仅回收插件管理的目录 |
+| 准入策略 | `labels: [ready-for-agent]` 可配置 | 仅示例；标签与流程由项目选 |
+| Worker 超时 | 可配置（默认 30 min） | 超时 cancel → `cancelled`/`unverified` |
+
+---
+
+## 10. 分阶段落地与验证
+
+### 阶段 0 · 宿主实验（需求 §8 阶段 1，对应宿主调研 §10）
+
+> **状态（2026-12-19）**：**E1–E4 全部通过**（E4 含真实钉钉 Stream 验证）；E2 补充验证了重启后可见性、`agents.resume` 恢复与 `storageDomain` 持久化（resume 必须在 setup 里重挂预设，否则工具表为空）；E4 宿主侧路由/鉴权/去重通过，`dingtalk-stream@2.1.6-beta.1` 的 CALLBACK 显式 ACK / 帧 `headers.messageId` 去重 / EVENT 自动 ACK / 最小适配器原型（ACK 先于处理、replyTarget 发送、过期回退）已离线验证；`connect()` 在凭据被拒时不抛错而静默 `connected=false`，适配器必须检查连接状态。**真实钉钉 Stream 已实测通过**（凭据换取 token、网关握手、收到真实机器人单聊消息、立即 ACK、用 `sessionWebhook` 异步回文本 HTTP 200）；实测发现网关不下发 SDK 期望的 `REGISTERED` 帧，`client.registered` 恒为 false，适配器应以 `connected` + 实际消息判定就绪。未覆盖：真实重投时序、过期后主动发送 API、多实例投递语义。证据与原始数据见 `docs/research/stage0-host-experiments.md`、`experiments/stage0/`（`verify.mjs` 对 24 项通过标准逐条断言）。
+
+| 实验 | 验证什么 | 通过标准 |
+|---|---|---|
+| E1 同 Workspace 两 Worker 两目录 | `ctx.agents.create` + `workingDirectory.set`；文件/命令/AGENTS.md/沙箱是否跟随；不额外起主会话/监听 | 两个 Worker 在各自 worktree 改同名文件，主目录不变；Workspace 会话列表含两 Session |
+| E2 一轮结束信号与结果 | `turn/end.reason`、`whenIdle`、tool `callId` 配对；`dispose()` 后日志是否保留；新 Session 接续目录 | 第三个新 Session 接续原分支并取到上轮结果；无对话复用 |
+| E3 权限与意图 | `tools/pre-execute` deny/记录、`tools.restrict`、只读沙箱 | `git push`/`git merge` 被拒且留下记录；只读审查不能写 |
+| E4 IM 入站 | `dingtalk-stream` 建连、ACK、幂等键、replyTarget、身份字段；`webServer.register` 路由 | 收到真实消息，ACK 后异步回一条文本，重投同 messageId 去重 |
+
+### 阶段 1 · 单平台跑通
+
+钉钉 Bot → Main Session 建 Issue → 准入 → Run → Worker 开 PR（GitHub）→ Review 触发新 Run 在原分支修复 → 人手动合并。对应需求阶段 2，AT-01/02/03/05/09 覆盖。
+
+> **状态（2026-12-19）**：**已实现并跑通**。bundle 源码在本仓库（`package.json` + `cordis.patch.yml` + `lib/`），隔离 DSH_HOME 集成验证（mock LLM + 假 `gh` + 本地 webhook，`experiments/stage1/`）通过：IM 建 Issue、标签准入建 Run、Worker 在 `.worktrees/issue-1` 提交并 `superagent_push`/`superagent_create_pr` 开 PR（CallIntent 记来源）、Review 期间事件挂起并在 Run 结束后重评、新 Worker 同一分支修复、人工合并更新 PR Ticket；Main Session 工具面去 `bash`/写工具，Worker 的 `git push`/`merge`/`gh pr create` 被 `tools/pre-execute` 拒绝，重启后恢复同一 Main Session（不新建）。未覆盖：真实钉钉网关（阶段 0 已验）、真实 GitHub API、外部 PR 审查、目录回收与崩溃恢复（阶段 2）。
+
+### 阶段 2 · 独立审查与异常
+
+外部 PR 只读审查；事件去重/乱序、并发锁、重启恢复、回执丢失、失败上限、目录回收。对应 AT-04/06/07/08/10/11/12/13/14/16。
+
+> **状态（2026-12-19）**：**已实现并通过隔离集成验证**。决策见 `docs/adr/0002-stage2-review-and-recovery.md`；证据见 `experiments/stage2/README.md`（mock LLM + 假 `gh` + 本地签名 webhook，隔离 `DSH_HOME`）与 `test/stage2.test.mjs`：
+> - 外部 PR 审查：detached `.worktrees/pr-<n>` 固定待审提交、`read-only` 预设 + 去掉 `bash`/写工具/`subagent`/插件写工具、`agent/pre-step` 把 `agent-instructions` 全部替换为base 分支 `AGENTS.md`；审查 Worker 只经 `superagent_comment` 发一条评论，自己不能推分支或开 PR。
+> - 来源判定：只有已确认的 `superagent_create_pr` CallIntent 回执使 PR Ticket `source.kind='run'`；事件先到、回执未落时标 `provenance-unknown` 挂起而不误开审查；回执到达后归并同一 Ticket；正文 Issue 引用只建上下文链接。
+> - 事件：delivery 重放为 duplicate；ISO 时间戳按同类比较，旧提交的 CI 失败与同 head 的 synchronize 被识别为过时；自身评论按 CallIntent `commentId` 抑制。
+> - 锁与并发：Ticket/分支锁覆盖 `queued`+`running`，`maxConcurrency` 改为排队而非拒绝（观测到 2 并发）；Run 结束时该 Ticket 的挂起事件合并为下一轮 Run。
+> - 重启：`running` Run 置 `interrupted`（Ticket `needs_human`），未确认的 PR 创建 intent 先查平台（确认则关联，否则 `unknown`）；未投递 IM 消息重启后重放；`queued` Run 继续排队。
+> - 失败上限：`failed` 与非 `waiting` 的 `unverified` 计入 `retryLimit`，到限置 `needs_human`；`waiting` 报告不耗重试。
+> - 目录回收：分支已合并、无在途 Run、无活 Session 指向该目录、`git status` 干净、无其他开放票据依赖时用 `git worktree remove`（不用 `--force`）回收；未合并关闭、失败、脏目录、目录丢失、活 Session 均保留现场并记原因。
+> 未覆盖：真实 GitHub API；真实钉钉网关（阶段 0 已验）；多实例并发。
+
+### 阶段 3 · 三平台兼容性验收
+
+GitHub、GitLab、Gitea 分别跑核心场景，记录版本、通过项、限制与缺口（AT 全部；AT-15 合并与关闭）。
+
+> **状态（2026-12-19）**：**已实现**。新增 GitLab / Gitea 的 ForgePort（REST API）与 webhook 验签/归一化，按平台路由（`/superagent/github`、`/superagent/gitea`、`/superagent/gitlab`）；`WorkspaceBinding.project` 支持 `forge/host/apiUrl/tokenRef`。证据与限制见 `docs/research/stage3-git-platforms.md`、`experiments/stage3/README.md`、`test/platforms.test.mjs`：
+> - Gitea：本地真实 Gitea 1.22.6 跑通 Issue 标签准入 → Run → Worker 开 PR → 外部 PR 只读审查 → Review 修复 → 人工合并 → 票据更新/目录回收；审查提交拉取 `refs/pull/<n>/head`。**限制**：Gitea 1.22 无 CI 状态 webhook，CI 失败不自动触发修复。
+> - GitLab：本地真实 GitLab CE 17.10.0 跑通同一核心流程（真实 REST 与 Issue/MR/Note Hook，`X-Gitlab-Token` 校验）：标签准入 → Run → MR !1（来源 `run`）→ reviewer note 触发修复 → 外部 MR !2 只读审查 → 未合并关闭保留现场 → 人工合并 → 回收；审查提交拉取 `refs/merge-requests/<n>/head`。另有 REST v4 stub 版 harness 用于离线回归。
+> - GitHub：沿用阶段 1/2（假 `gh` + 本地签名 webhook），本次未回归到真实 API。
+> - AT-15：合并与未合并关闭分别记录（`pr_merged` → `externalState=merged`、`pr_closed` → `closed`），相关 Issue 以真实 Issue 事件状态为准。
+
+### 首版范围之外
+
+跨工作区分派、跨仓库研发、独立模型客户端、重复 Issue 管理系统、预设多角色编队、常驻 Worker、IM 直接调度开发、独立审批中心、自动合并、发布部署（需求 §8）。
+
+---
+
+## 11. 与需求的差异与开放问题
+
+1. **`dispose()` 后会话日志**（E2 已验）：`dispose()` 后 Agent 与 Session 都从 `agents`/`sessions` 移除，但持久日志仍可经 `sessionController.events/state` 读到（E2 观测到 39 条记录）；重启后同样可读（`source:'prepared'`），且重启不会自动恢复任何 Agent（`agents.list()=0`）。可读不等于应当依赖：Run 的权威证据仍由插件 storage domain 自存（`CallIntent`、`tool/call`/`tool/result` 摘要、报告）。另：自行 `agents.resume({resumeSessionId})` 时**必须在 setup 里重新 mount 预设**，否则模型请求工具表为空；或改用 `sessionController.resolveAgent(id)`。
+2. **无公开「释放 Session」**：只能自建 handle（§3）；若未来 Remote 暴露释放接口再切换。
+3. **工具限制边界**（E3 已验）：`tools.restrict({deny:['bash']})` 在该 Agent 的下一次模型请求生效（32 个工具、不含 `bash`），不影响其它 Session；不追溯已发出的请求。另：`turn/end.reason=completed` 不代表业务成功（deny 或只读拒绝后仍是 `completed`），`ask` 在无本地应答者时使 `state().pendingInput=['approval']`、`wait()` 返回 `input-required`；只读沙箱会提示可 `sandbox_permissions` 提权，所以「只读审查不能写」必须同时去掉写工具。详见阶段 0 报告。
+4. **Gitea 事件能力**：webhook 支持范围（Issue/PR/评论/CI）与幂等键需在实现时逐项核对；CI 能力缺失时明确标为未验证，不能当通过（需求 §8）。
+5. **钉钉开放问题**（钉钉调研 §9）：`msgParam` 逐模板字段、单聊发送权限点名称、同应用是否只能一个机器人、Stream 同应用多客户端投递语义（随机还是广播，影响能否多实例）、企微回调幂等键。实现前在开发者后台确认；首版不依赖多实例。
+6. **钉钉月度配额**（标准版 3000 次/月）：设计上单连接、去重、限速、抑制回声；是否需要提醒升级配额待定。
+7. **需求 §4.2 的 PR 来源判定** 依赖 `CallIntent` 匹配；回执与事件的合并窗口、头 SHA 更新后的匹配（force-push）需补规则。

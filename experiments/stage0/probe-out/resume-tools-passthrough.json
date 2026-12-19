@@ -1,0 +1,23 @@
+{
+ "at": "2026-12-19T02:54:17.333Z",
+ "mode": "passthrough",
+ "id": "session-a0bc4d3e-34cc-4fd9-9e1d-6f94d5b5586e",
+ "toolCalls": [
+  "write"
+ ],
+ "toolResults": [
+  {
+   "isError": true,
+   "text": "Error: unknown tool \"write\""
+  }
+ ],
+ "turnEnd": [
+  {
+   "kind": "completed"
+  }
+ ],
+ "llmCalls": 2,
+ "firstRequestTools": [],
+ "firstRequestToolCount": 0,
+ "firstRequestHasBash": false
+}

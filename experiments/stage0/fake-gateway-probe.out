@@ -1,0 +1,17 @@
+[2026-12-19T02:50:05.826Z] connect success
+Disconnecting.
+{
+ "sdkVersion": "2.1.6-beta.1",
+ "wsConnected": true,
+ "inboundKeysOverWs": [
+  "ws-frame-001"
+ ],
+ "ackFramesFromClient": [
+  {
+   "code": 200,
+   "messageId": "ws-frame-001",
+   "data": "{\"response\":\"OK\"}"
+  }
+ ],
+ "note": "fake local gateway; getEndpoint stubbed; real SDK WebSocket/ACK path exercised, platform auth not exercised"
+}

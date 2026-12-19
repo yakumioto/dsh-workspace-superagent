@@ -1,0 +1,19 @@
+{
+ "at": "2026-12-19T03:04:05.838Z",
+ "wdBefore": "/tmp/e0-work/gone-dir",
+ "eventsBefore": 5,
+ "dirExistsAfterRm": false,
+ "afterEnsure": "/tmp/e0-work/main",
+ "wdAfter": "/tmp/e0-work/main",
+ "eventsAfter": 7,
+ "newEvents": [
+  {
+   "type": "workspace-root/change",
+   "data": "{\"cwd\":\"/tmp/e0-work/main\"}"
+  },
+  {
+   "type": "agent/inbox/spliced",
+   "data": "{\"target\":\"next-step\",\"start\":1,\"inserted\":[{\"content\":[{\"type\":\"text\",\"text\":\"The working directory \\\"/tmp/e0-work/gone-dir\\\" is unavailable. The working directory is now \\\"/tmp/e0-work/main\\\".\"}],\"s"
+  }
+ ]
+}
