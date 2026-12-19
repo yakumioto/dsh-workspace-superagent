@@ -1,0 +1,305 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRepo } from '../lib/store/repo.js'
+import { createRouter } from '../lib/core/router.js'
+import { createProcessedMarker, createReadinessWatcher } from '../lib/core/processed.js'
+import { evaluateAdmission } from '../lib/core/ticket-logic.js'
+
+function memoryDomain() {
+  const tables = new Map()
+  const table = name => {
+    if (!tables.has(name)) tables.set(name, new Map())
+    const m = tables.get(name)
+    return {
+      get: k => m.get(k), entries: () => m.entries(), keys: () => m.keys(), get size() { return m.size },
+      async put(k, v) { m.set(k, v) }, async delete(k) { return m.delete(k) },
+    }
+  }
+  return { name: 'test', table }
+}
+
+const policy = { triggerLabels: [], allowedIdentities: [], maxConcurrency: 2, retryLimit: 3, agentPreset: 'standard', worktreeDir: '.worktrees', baseBranch: 'main' }
+const binding = { workspaceId: 'w1', workspacePath: '/tmp/w1', project: { forge: 'github', host: 'github.com', repository: 'o/r' }, enabled: true, policy, createdAt: 't' }
+
+function fakeForge(pr) {
+  const calls = { comments: [], labels: [], views: [] }
+  return {
+    calls,
+    async viewPr(repo, number) { calls.views.push(number); return { number, ...pr } },
+    async comment(repo, number, body, opts) { calls.comments.push({ repo, number, body, opts }); return { id: 1, url: 'c1' } },
+    async addLabel(repo, number, label) { calls.labels.push({ repo, number, label }); return [{ name: label }] },
+  }
+}
+
+function seedTickets(repo) {
+  const issue = { ticketId: 'w1|o/r|issue|7', workspaceId: 'w1', objectType: 'issue', number: 7, repository: 'o/r', state: 'waiting_external', title: '导出 PDF', labels: [], source: { kind: 'im', actor: 'bot', inboundKey: 'dingtalk|b1|m1' }, links: [{ ticketId: 'w1|o/r|pr|9', relation: 'implemented-by' }], createdAt: 't', updatedAt: 't' }
+  const pr = { ticketId: 'w1|o/r|pr|9', workspaceId: 'w1', objectType: 'pr', number: 9, repository: 'o/r', state: 'waiting_external', title: 'PR', links: [{ ticketId: 'w1|o/r|issue|7', relation: 'implements' }], source: { kind: 'run', runId: 'r1' }, externalState: 'open', createdAt: 't', updatedAt: 't' }
+  return { issue, pr }
+}
+
+test('processed marker: ready Issue gets one comment, one label, one IM reply and state processed', async () => {
+  const repo = createRepo(memoryDomain())
+  const { issue, pr } = seedTickets(repo)
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'https://x/o/r/pull/9' })
+  const replies = []
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async (key, text) => { replies.push({ key, text }); return { ok: true } } })
+  const res = await marker.mark(binding, issue, pr, { number: 9, url: 'https://x/o/r/pull/9', ...await forge.viewPr('o/r', 9) })
+  assert.equal(res.done, true)
+  assert.equal(forge.calls.comments.length, 1)
+  assert.equal(forge.calls.comments[0].number, 7)
+  assert.equal(forge.calls.comments[0].opts.objectType, 'issue')
+  assert.equal(forge.calls.labels[0].label, '已处理')
+  assert.equal(replies.length, 1)
+  assert.equal(replies[0].key, 'dingtalk|b1|m1')
+  assert.match(replies[0].text, /导出 PDF/)
+  const after = repo.tickets.get(issue.ticketId)
+  assert.equal(after.state, 'processed')
+  assert.equal(after.processed.prNumber, 9)
+  assert.equal(after.processed.prUrl, 'https://x/o/r/pull/9')
+  assert.equal(after.processed.complete, true)
+  // second run does not repeat side effects
+  await marker.mark(binding, after, pr, { number: 9, url: 'https://x/o/r/pull/9' })
+  assert.equal(forge.calls.comments.length, 1)
+  assert.equal(forge.calls.labels.length, 1)
+  assert.equal(replies.length, 1)
+})
+
+test('processed marker: a developer-created Issue gets the comment and label but no IM reply', async () => {
+  const repo = createRepo(memoryDomain())
+  const { issue, pr } = seedTickets(repo)
+  issue.source = { kind: 'external', actor: 'alice' }
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' })
+  let replies = 0
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => { replies += 1; return { ok: true } } })
+  const res = await marker.mark(binding, issue, pr, { number: 9, url: 'u', state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass' })
+  assert.equal(res.done, true)
+  assert.equal(forge.calls.comments.length, 1)
+  assert.equal(forge.calls.labels.length, 1)
+  assert.equal(replies, 0)
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
+})
+
+test('processed marker: an interrupted marking resumes without repeating finished writes', async () => {
+  const repo = createRepo(memoryDomain())
+  const { issue, pr } = seedTickets(repo)
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  let failLabel = true
+  const forge = fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' })
+  const realAdd = forge.addLabel
+  forge.addLabel = async (...args) => { if (failLabel) throw new Error('label API down'); return realAdd(...args) }
+  const replies = []
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async (k, t) => { replies.push(t); return { ok: true } } })
+  const facts = { number: 9, url: 'u', state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass' }
+  const first = await marker.mark(binding, issue, pr, facts)
+  assert.equal(first.done, false)
+  assert.equal(first.reason, 'label-failed')
+  assert.equal(forge.calls.comments.length, 1)
+  assert.equal(replies.length, 0, 'reply waits until every write succeeded')
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
+  failLabel = false
+  const second = await marker.mark(binding, repo.tickets.get(issue.ticketId), pr, facts)
+  assert.equal(second.done, true)
+  assert.equal(forge.calls.comments.length, 1, 'comment is not posted again')
+  assert.equal(forge.calls.labels.length, 1)
+  assert.equal(replies.length, 1)
+})
+
+test('readiness watcher: polls open internal PRs and marks the linked Issue only when ready', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const states = [
+    { state: 'open', merged: false, draft: false, hasConflicts: true, ciState: 'pass', url: 'u' },
+    { state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pending', url: 'u' },
+    { state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' },
+  ]
+  let views = 0
+  const forge = { ...fakeForge(), async viewPr() { const next = states[Math.min(views, states.length - 1)]; views += 1; return { number: 9, ...next } } }
+  const replies = []
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async (k, t) => { replies.push(t); return { ok: true } } })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, log: () => {} })
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external')
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external')
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
+  assert.equal(forge.calls.labels.length, 1)
+  assert.equal(replies.length, 1)
+  // once processed the watcher stops looking at the PR
+  const before = views
+  await watcher.poll()
+  assert.equal(views, before)
+})
+
+test('readiness watcher: ignores external PRs and closed Issues', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.source = { kind: 'external' }
+  await repo.tickets.put(issue.ticketId, { ...issue, state: 'closed' })
+  await repo.tickets.put(pr.ticketId, pr)
+  let views = 0
+  const forge = { async viewPr() { views += 1; return { state: 'open', merged: false, hasConflicts: false, ciState: 'pass' } } }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker })
+  await watcher.poll()
+  assert.equal(views, 0)
+})
+
+test('admission: with no trigger labels an opened Issue starts once; its own echo and processed state never loop', async () => {
+  const base = { ticketId: 't1', objectType: 'issue', number: 42, repository: 'o/r', state: 'pending', labels: [] }
+  const opened = { kind: 'issue_opened', objectType: 'issue', number: 42, repository: 'o/r', actor: 'bot', labels: [] }
+  assert.equal(evaluateAdmission({ ticket: base, event: opened, policy, selfLogin: 'bot' }).admit, true)
+  // the plugin's own comment (commentId recorded in the CallIntent ledger)
+  const comment = { ...opened, kind: 'issue_commented', commentId: 3 }
+  assert.equal(evaluateAdmission({ ticket: base, event: comment, policy, externalIds: new Set(['comment:3']) }).reason, 'self-event')
+  // the bot label/comment that follow the `processed` marker arrive at a processed ticket
+  assert.equal(evaluateAdmission({ ticket: { ...base, state: 'processed' }, event: { ...opened, kind: 'issue_labeled' }, policy }).reason, 'ticket-not-pending')
+  assert.equal(evaluateAdmission({ ticket: { ...base, state: 'processed' }, event: { ...opened, kind: 'issue_commented' }, policy }).reason, 'ticket-not-pending')
+  // a configured trigger label still gates human labelling/opening
+  assert.equal(evaluateAdmission({ ticket: base, event: opened, policy: { ...policy, triggerLabels: ['ready-for-agent'] } }).reason, 'no-trigger-label')
+})
+
+test('router: an IM-created Issue ticket records its IM origin from the creation CallIntent', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  await repo.calls.put('issue:c1', {
+    callId: 'issue:c1', workspaceId: 'w1', runId: 'main', toolName: 'superagent_create_issue', argumentsDigest: 'x',
+    expectedExternal: { number: 42 }, status: 'confirmed', receipt: { issueNumber: 42 }, inboundKey: 'dingtalk|b1|m1', createdAt: 't',
+  })
+  const router = createRouter({ repo, createRun: async () => ({ runId: 'r1' }) })
+  await router.handleEvent(binding, { providerEventId: 'd1', repository: 'o/r', objectType: 'issue', number: 42, kind: 'issue_opened', actor: 'bot', version: 'v1', title: 't', state: 'open', labels: [] })
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 42)
+  assert.equal(ticket.source.kind, 'im')
+  assert.equal(ticket.source.inboundKey, 'dingtalk|b1|m1')
+})
+
+test('router: a developer-created Issue ticket is external', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const router = createRouter({ repo, createRun: async () => ({ runId: 'r1' }) })
+  await router.handleEvent(binding, { providerEventId: 'd1', repository: 'o/r', objectType: 'issue', number: 43, kind: 'issue_opened', actor: 'alice', version: 'v1', title: 't', state: 'open', labels: [] })
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 43).source.kind, 'external')
+})
+
+import { latestInboundKey, inboundKeyFromEvents } from '../lib/core/inbound-key.js'
+
+test('inbound key: the latest IM message the Main Session is answering is used', () => {
+  assert.equal(latestInboundKey([
+    { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k1' } },
+    { role: 'assistant', source: { kind: 'model' } },
+    { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k2' } },
+  ]), 'k2')
+  assert.equal(latestInboundKey([{ role: 'user', source: { kind: 'user' } }]), null)
+  assert.equal(latestInboundKey([]), null)
+  assert.equal(inboundKeyFromEvents([
+    { type: 'user/message', data: { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k3' } } },
+    { type: 'assistant/message', data: {} },
+  ]), 'k3')
+})
+
+test('processed marker: an unknown comment outcome stops for a human and never posts twice', async () => {
+  const repo = createRepo(memoryDomain())
+  const { issue, pr } = seedTickets(repo)
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  let attempts = 0
+  const forge = fakeForge({})
+  forge.comment = async () => { attempts += 1; throw new Error('connection reset after request') }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const facts = { number: 9, url: 'u', state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass' }
+  const first = await marker.mark(binding, issue, pr, facts)
+  assert.equal(first.reason, 'comment-outcome-unknown')
+  assert.equal(attempts, 1)
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'needs_human')
+  const second = await marker.mark(binding, repo.tickets.get(issue.ticketId), pr, facts)
+  assert.equal(second.reason, 'blocked')
+  assert.equal(attempts, 1)
+})
+
+test('processed marker: a PR that only references an Issue never marks it processed', async () => {
+  const repo = createRepo(memoryDomain())
+  const { issue, pr } = seedTickets(repo)
+  pr.links = [{ ticketId: issue.ticketId, relation: 'references' }]
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = fakeForge({})
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  assert.equal(marker.linkedIssueOf(pr), null)
+})
+
+test('processed marker: an Issue whose creation CallIntent arrived late still finds its IM conversation', async () => {
+  const repo = createRepo(memoryDomain())
+  const { issue, pr } = seedTickets(repo)
+  issue.source = { kind: 'external', actor: 'bot' }
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  await repo.calls.put('issue:c1', {
+    callId: 'issue:c1', workspaceId: 'w1', runId: 'main', toolName: 'superagent_create_issue', argumentsDigest: 'x',
+    expectedExternal: { number: 7 }, status: 'confirmed', receipt: { issueNumber: 7 }, inboundKey: 'dingtalk|b1|m1', createdAt: 't',
+  })
+  const forge = fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' })
+  const replies = []
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async (k, t) => { replies.push(k); return { ok: true } } })
+  const res = await marker.mark(binding, issue, pr, { number: 9, url: 'u', state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass' })
+  assert.equal(res.done, true)
+  assert.deepEqual(replies, ['dingtalk|b1|m1'])
+})
+
+test('inbound key: only the message currently being answered counts', () => {
+  assert.equal(latestInboundKey([
+    { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k1' } },
+    { role: 'user', source: { kind: 'user' } },
+  ]), null)
+  assert.equal(inboundKeyFromEvents([
+    { type: 'user/message', data: { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k1' } } },
+    { type: 'user/message', data: { role: 'user', source: { kind: 'user' } } },
+  ]), null)
+})
+
+test('router: an issue creation CallIntent for another repository does not attribute this Issue', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  await repo.calls.put('issue:c1', {
+    callId: 'issue:c1', workspaceId: 'w1', runId: 'main', toolName: 'superagent_create_issue', argumentsDigest: 'x',
+    expectedExternal: { number: 42, repository: 'other/repo' }, status: 'confirmed', receipt: { issueNumber: 42 },
+    inboundKey: 'dingtalk|b1|m1', createdAt: 't',
+  })
+  const router = createRouter({ repo, createRun: async () => ({ runId: 'r1' }) })
+  await router.handleEvent(binding, { providerEventId: 'd1', repository: 'o/r', objectType: 'issue', number: 42, kind: 'issue_opened', actor: 'bot', version: 'v1', title: 't', state: 'open', labels: [] })
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 42).source.kind, 'external')
+})
+
+test('readiness watcher: an empty CI result is not treated as "no CI" before the grace period', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.createdAt = new Date(1000).toISOString()
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  let views = 0
+  const forge = { async viewPr() { views += 1; return { number: 9, state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'none', url: 'u' } }, async comment() { return {} }, async addLabel() {} }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, now: () => 30_000 })
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external')
+  const late = createReadinessWatcher({ repo, forgeFor: () => forge, marker, now: () => 120_000 })
+  await late.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
+})
+
+test('afterRunEnd: a processed Issue stays processed even when an in-flight Run ends', async () => {
+  const { afterRunEnd } = await import('../lib/core/ticket-logic.js')
+  const ticket = { ticketId: 't', objectType: 'issue', state: 'processed' }
+  for (const run of [{ status: 'succeeded' }, { status: 'failed', error: 'x' }, { status: 'waiting' }, { status: 'interrupted' }]) {
+    assert.equal(afterRunEnd(ticket, run, { retryLimit: 3 }).state, 'processed')
+  }
+})

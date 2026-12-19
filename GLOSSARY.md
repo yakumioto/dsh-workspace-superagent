@@ -8,11 +8,13 @@
 
 **Main Session** — The resident Session for a workspace. It answers IM messages, clarifies, queries issues and PRs, and creates Issues. It never edits code, runs shell commands, starts Runs, approves, or merges.
 
-**Ticket** — The long-lived record of one Issue or one PR, unique per `(workspace, repository, objectType, number)`. Issue and PR tickets can be linked many-to-many. A Ticket has a follow-up state: `pending`, `tracking`, `waiting_external`, `needs_human`, `closed`.
+**Ticket** — The long-lived record of one Issue or one PR, unique per `(workspace, repository, objectType, number)`. Issue and PR tickets can be linked many-to-many. A Ticket has a follow-up state: `pending`, `tracking`, `waiting_external`, `needs_human`, `closed`, `processed`.
+
+**Processed** — An Issue whose linked PR satisfies the readiness rule: CI has passed (or the project runs no CI) and the code has no merge conflict. Marking it comments on the Issue, adds the `已处理` label, and (for an IM-created Issue) replies in the originating IM conversation. The plugin never closes the Issue itself; the PR body carries `Closes #<n>` so the platform closes it when a human merges. A reopened Issue leaves `processed` and may be processed again.
 
 **Event** — One normalized Git platform notification (webhook), stored once per `(workspace, providerEventId)`. A platform is GitHub, GitLab or Gitea; each has its own ForgePort adapter and webhook route.
 
-**ForgePort** — The plugin's platform-neutral Git interface (createIssue, searchIssues, getIssue, createPr, findPrForBranch, viewPr, comment). GitHub is served by `gh`; GitLab and Gitea by their REST APIs.
+**ForgePort** — The plugin's platform-neutral Git interface (createIssue, searchIssues, getIssue, createPr, findPrForBranch, viewPr, comment, addLabel). `viewPr` also reports the facts readiness needs: `hasConflicts`, `draft`, `ciState`. GitHub is served by `gh`; GitLab and Gitea by their REST APIs.
 
 **Run** — One model execution for a Ticket, with a fresh Worker Session. Run status: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted`, `unverified`. A Run without a Worker report is `unverified`. A Run has a purpose: `work` (Issue or internal PR) or `review` (external PR).
 
@@ -22,4 +24,4 @@
 
 **CallIntent** — The ledger entry recorded before an external action (issue creation, PR creation, comment). A confirmed CallIntent receipt matching the PR is the only proof that a PR is internal; an unconfirmed PR-creation intent for a branch is `provenance-unknown`.
 
-**Admission** — The decision, made by pure rules, whether an Event should start a new Run: trigger labels, allowed identities, ticket state, ticket/branch locks, PR provenance and retry limit. Concurrency does not deny admission: the Run is created queued.
+**Admission** — The decision, made by pure rules, whether an Event should start a new Run: trigger labels (empty = no gate: an opened Issue starts a Run), allowed identities, ticket state, ticket/branch locks, PR provenance and retry limit. The bot's own comment echoes are suppressed on Issues and PRs alike. Concurrency does not deny admission: the Run is created queued.

@@ -249,7 +249,7 @@ Event(Issue created/labeled/commented/reopened)
   → 归一化 → 幂等（providerEventId / 资源 version）
   → 找或建 Ticket
   → 更新 Ticket 外部状态
-  → 检查准入：policy.triggerLabels（如 ready-for-agent）+ 发起人权限 + 当前状态
+  → 检查准入：policy.triggerLabels（默认空 = 不设标签门槛；可配置如 ready-for-agent）+ 发起人权限 + 当前状态
   → 不满足：只更新 Ticket，不建 Run
   → 满足：建 Run(queued) → 拿 Ticket/分支锁 → RunRunner
 ```

@@ -48,6 +48,7 @@ profile's `cordis.patch.yml` (or on the row) as shown below.
 ```yaml
 - id: workspace-superagent
   config:
+    readinessPollMs: 60000                   # poll internal PRs for mergeability/CI
     webhookPath: /superagent/github
     giteaWebhookPath: /superagent/gitea
     gitlabWebhookPath: /superagent/gitlab
@@ -60,7 +61,7 @@ profile's `cordis.patch.yml` (or on the row) as shown below.
         tokenRef: GIT_TOKEN                    # gitlab/gitea API token credential ref (github uses gh login)
         webhookSecretRef: MY_GH_WEBHOOK_SECRET # credential ref (dsh credentials) or env var name
         webhookSigningTokenRef: WH_SECRET      # optional GitLab signing token (whsec_...)
-        triggerLabels: [ready-for-agent]
+        triggerLabels: []                      # empty = an opened Issue starts a Run
         allowedIdentities: []                  # empty = any actor
         maxConcurrency: 2
         retryLimit: 3
@@ -94,8 +95,14 @@ stored in tickets, logs or model context.
 - **Git webhooks** (`POST /superagent/github|gitea|gitlab`, each verified with its platform's
   signature/token): issues, comments, pull requests / merge requests, reviews, review comments
   and failed checks / pipelines are normalized and stored once per delivery id. Tickets update immediately; Runs only start when admission passes.
-- **Admission** (pure rules in `lib/core/ticket-logic.js`): trigger labels, allowed identities,
-  ticket state/lock, branch lock, workspace concurrency and retry limit.
+- **Admission** (pure rules in `lib/core/ticket-logic.js`): trigger labels (empty = no gate, so
+  an opened Issue starts a Run), allowed identities, ticket state/lock, branch lock, workspace
+  concurrency and retry limit.
+- **Processed marker**: an Issue whose linked PR passes CI and has no merge conflict is marked
+  `processed` — comment on the Issue, label `已处理`, and a reply to the IM conversation that
+  created the Issue (IM-created only; a developer-created Issue just gets comment + label). The
+  Issue is never closed by the plugin: the PR body carries `Closes #<n>`, so the platform closes
+  it when a human merges. Readiness is checked on PR webhooks and by a poll (`readinessPollMs`).
 - **Run / Worker**: every Run creates a brand-new Session through `ctx.agents.create` (the
   plugin holds the `AgentHandle` to `dispose()` it), moves it into `.worktrees/<slug>` with
   `workingDirectory.set`, sends the event/ticket/history prompt, and records `turn/end` +
@@ -145,9 +152,48 @@ The stage-1 integration harness is described in `experiments/stage1/README.md`.
 
 ## Known limitations (stage 1)
 
-- Gitea 1.22 has no CI-status webhook: failed CI on Gitea does not trigger a repair Run.
+- Gitea 1.22 has no CI-status webhook: failed CI on Gitea does not trigger a repair Run; its
+  combined commit status is read on the readiness poll.
+- Readiness needs a review approval where a project requires one; the plugin only checks CI and
+  merge conflicts.
 - GitLab core flow is verified on a real local GitLab CE 17.10.0; a stub harness remains for offline regression.
 - Comment-result reconciliation after a crash is conservative: an unconfirmed comment stays
   `unknown` (never posted twice) rather than being searched for on the platform.
 - Real GitHub API and real DingTalk gateway are not exercised by the integration harness
   (fake `gh`, injected IM; the gateway was verified in stage 0).
+
+## Configuration page
+
+The bundle also ships a browser half (`client.js`, declared as `dsh.client`). It
+registers the same **Workspace SuperAgent** page in three places, all under the
+id `workspace-superagent`:
+
+- as a global main panel with a sidebar entry (`main` key + `sidebar.panellist`
+  row, order 15) — the page then shows a tab bar, **Overview** (service status,
+  bound workspaces, IM bots) and **Configuration** (webhook paths and workspace
+  form); selecting the sidebar row opens it without binding a Session;
+- as a Settings section (`settings.section`, order 30, with a navigation icon),
+  showing status and configuration together without tabs;
+- on the bundle's page in Plugins, which reuses the Settings section entry.
+
+The page:
+
+- reads the effective config and the registered workspaces through the
+  authenticated Connection RPC channel `/workspace-superagent-admin`;
+- shows service status (bindings, active and queued runs) and whether each
+  credential reference resolves (never the secret value);
+- edits webhook paths and workspace rows (forge, repository, token/webhook
+  references, trigger labels, concurrency, agent preset, model override, IM
+  bot binding) as one complete draft and saves it through the Host's
+  `configEditor.edit`, which validates the Config schema, writes the profile
+  patch and restarts the plugin;
+- guards saves with a revision hash and surfaces schema/conflict errors.
+
+Removing a workspace row (or turning a bot off) disables that durable binding
+and bot at the next start, so its webhook events and IM messages stop; the
+ticket and run history stays. A field the page does not show (`ghCommand`, and
+a model's `reasoningEffort`) keeps the value the raw row carried.
+
+Saving a config restarts the plugin (the Config has no volatile fields); runs in
+progress go through the normal recovery path. The RPC channel requires an
+authenticated owner Peer — the existing anonymous webhook routes are unchanged.

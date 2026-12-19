@@ -1,0 +1,306 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createAdmin, createAdminRpc, normalizeDraft, revisionOf } from '../lib/admin.js'
+
+const baseConfig = {
+  webhookPath: '/superagent/github',
+  giteaWebhookPath: '/superagent/gitea',
+  gitlabWebhookPath: '/superagent/gitlab',
+  workspaces: [{
+    workspacePath: '/tmp/w1',
+    repository: 'o/r',
+    forge: 'github',
+    triggerLabels: ['ready-for-agent'],
+  }],
+}
+
+function makeAdmin(overrides = {}) {
+  let config = structuredClone(baseConfig)
+  let saves = 0
+  const admin = createAdmin({
+    config,
+    revision: () => revisionOf(config),
+    isWritable: () => true,
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 1, queuedRuns: 2 }),
+      repo: {
+        allBindings: () => [{ workspaceId: 'w1', workspacePath: '/tmp/w1', project: { repository: 'o/r', forge: 'github', host: 'github.com' }, mainSessionId: 's1' }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+      },
+    }),
+    saveConfig: async (change) => {
+      const next = change(config)
+      saves += 1
+      config = next
+    },
+    workspaces: () => [{ id: 'w1', path: '/tmp/w1', title: 'w1' }],
+    presets: async () => [{ id: 'standard' }],
+    credentials: async (ref) => ({ configured: ref === 'GH_TOKEN', source: 'file' }),
+    directoryExists: () => true,
+    ...overrides,
+  })
+  return { admin, saves: () => saves, current: () => config }
+}
+
+test('admin describe returns the effective config, revision, options and credential presence', async () => {
+  const { admin } = makeAdmin()
+  const result = await admin.handle('describe', {})
+  assert.equal(result.ok, true)
+  assert.equal(result.value.config.workspaces.length, 1)
+  assert.equal(result.value.revision, revisionOf(baseConfig))
+  assert.equal(result.value.writable, true)
+  assert.deepEqual(result.value.options.workspaces.map(item => item.id), ['w1'])
+  assert.deepEqual(result.value.options.presets.map(item => item.id), ['standard'])
+  assert.deepEqual(result.value.credentials, {})
+  assert.equal(result.value.status.ready, true)
+  assert.equal(result.value.status.activeRuns, 1)
+  assert.equal(result.value.status.queuedRuns, 2)
+  assert.equal(result.value.status.bindings[0].mainSessionId, 's1')
+})
+
+test('admin save validates a complete draft, drops defaults, and commits it once', async () => {
+  const { admin, saves, current } = makeAdmin()
+  const described = await admin.handle('describe', {})
+  const draft = {
+    webhookPath: '/superagent/github',
+    giteaWebhookPath: '/superagent/gitea',
+    gitlabWebhookPath: '/superagent/gitlab',
+    workspaces: [{
+      workspacePath: '/tmp/w1',
+      repository: 'o/r',
+      forge: 'github',
+      triggerLabels: ['ready-for-agent'],
+      maxConcurrency: '4',
+      allowedIdentities: [' alice ', 'bob', 'alice'],
+      bot: { botId: 'b1', platform: 'dingtalk', clientIdRef: 'CID', clientSecretRef: 'CSEC', allowedUsers: ['u1'], allowedGroups: [], enabled: true },
+    }],
+  }
+  const result = await admin.handle('save', { revision: described.value.revision, config: draft })
+  assert.equal(result.ok, true)
+  assert.equal(saves(), 1)
+  const saved = current().workspaces[0]
+  assert.equal(saved.maxConcurrency, 4)
+  assert.deepEqual(saved.allowedIdentities, ['alice', 'bob'])
+  assert.equal(saved.retryLimit, undefined)
+  assert.equal(saved.bot.botId, 'b1')
+  assert.equal(saved.bot.allowedGroups, undefined)
+})
+
+test('admin save rejects an invalid draft and writes nothing', async () => {
+  const { admin, saves } = makeAdmin()
+  const described = await admin.handle('describe', {})
+  const result = await admin.handle('save', {
+    revision: described.value.revision,
+    config: {
+      webhookPath: 'superagent/github',
+      giteaWebhookPath: '/superagent/gitea',
+      gitlabWebhookPath: '/superagent/gitlab',
+      workspaces: [
+        { workspacePath: 'relative/path', repository: '' },
+        { workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitea' },
+        { workspacePath: '/tmp/w1', repository: 'o/r', maxConcurrency: 0, model: { provider: 'p' } },
+      ],
+    },
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'superagent/invalid-config')
+  const paths = result.error.details.issues.map(issue => issue.path)
+  assert.ok(paths.includes('webhookPath'))
+  assert.ok(paths.includes('workspaces.0.workspacePath'))
+  assert.ok(paths.includes('workspaces.0.repository'))
+  assert.ok(paths.includes('workspaces.1.host'), 'gitea needs a host')
+  assert.ok(paths.includes('workspaces.2.workspacePath'))
+  assert.ok(paths.includes('workspaces.2.maxConcurrency'))
+  assert.ok(paths.includes('workspaces.2.model'))
+  assert.equal(saves(), 0)
+})
+
+test('admin save refuses a stale revision as a conflict', async () => {
+  let committed = 0
+  const { admin } = makeAdmin({
+    // The profile changed after the page read its revision: the editor hands
+    // the save the new raw config.
+    saveConfig: async (change) => {
+      change({ ...baseConfig, webhookPath: '/other' })
+      committed += 1
+    },
+  })
+  const described = await admin.handle('describe', {})
+  const result = await admin.handle('save', { revision: described.value.revision, config: described.value.config })
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'superagent/config-conflict')
+  assert.equal(committed, 0)
+})
+
+test('admin save reports a read-only profile without writing', async () => {
+  const { admin, saves } = makeAdmin({ isWritable: () => false })
+  const described = await admin.handle('describe', {})
+  assert.equal(described.value.writable, false)
+  const result = await admin.handle('save', { revision: described.value.revision, config: described.value.config })
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'superagent/not-writable')
+  assert.equal(saves(), 0)
+})
+
+test('admin save maps a config-editor rejection to a structured failure', async () => {
+  const { admin } = makeAdmin({ saveConfig: async () => { throw new Error('Configuration for "x" is overridden by a home patch') } })
+  const described = await admin.handle('describe', {})
+  const result = await admin.handle('save', { revision: described.value.revision, config: described.value.config })
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'superagent/save-failed')
+  assert.match(result.error.message, /overridden/)
+})
+
+test('admin rejects unknown endpoints and malformed requests', async () => {
+  const { admin } = makeAdmin()
+  assert.equal((await admin.handle('nope', {})).error.code, 'superagent/unknown-endpoint')
+  assert.equal((await admin.handle('save', 'x')).error.code, 'superagent/invalid-request')
+  assert.equal((await admin.handle('save', { revision: 'r', config: null })).error.code, 'superagent/invalid-request')
+  assert.equal((await admin.handle('save', { config: {} })).error.code, 'superagent/invalid-request')
+})
+
+test('admin status without a running service is a not-ready snapshot', async () => {
+  const { admin } = makeAdmin({ service: () => undefined })
+  const result = await admin.handle('status', {})
+  assert.equal(result.ok, true)
+  assert.equal(result.value.ready, false)
+})
+
+test('normalizeDraft keeps unknown top-level fields and reports a missing directory', () => {
+  const current = { ...baseConfig, custom: { keep: true } }
+  const next = normalizeDraft({
+    webhookPath: '/superagent/github',
+    giteaWebhookPath: '/superagent/gitea',
+    gitlabWebhookPath: '/superagent/gitlab',
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+  }, current, { directoryExists: path => path === '/tmp/w1' })
+  assert.deepEqual(next.custom, { keep: true })
+  assert.throws(
+    () => normalizeDraft({ workspaces: [{ workspacePath: '/tmp/missing', repository: 'o/r' }] }, current, { directoryExists: () => false }),
+    (error) => error.code === 'superagent/invalid-config' && error.details.issues.some(issue => issue.path === 'workspaces.0.workspacePath'),
+  )
+})
+
+test('revisionOf changes when the raw config changes', () => {
+  assert.equal(revisionOf({ a: 1 }), revisionOf({ a: 1 }))
+  assert.notEqual(revisionOf({ a: 1 }), revisionOf({ a: 2 }))
+})
+
+test('credential references named by a config are reported', async () => {
+  const seen = []
+  const config = {
+    ...baseConfig,
+    workspaces: [{
+      workspacePath: '/tmp/w1',
+      repository: 'o/r',
+      tokenRef: 'GH_TOKEN',
+      webhookSecretRef: 'WH_SECRET',
+      bot: { botId: 'b1', platform: 'dingtalk', clientIdRef: 'CID', clientSecretRef: 'CSEC' },
+    }],
+  }
+  const { admin } = makeAdmin({
+    config,
+    revision: () => revisionOf(config),
+    credentials: async (ref) => { seen.push(ref); return { configured: true } },
+  })
+  const result = await admin.handle('describe', {})
+  assert.equal(result.ok, true)
+  assert.deepEqual(Object.keys(result.value.credentials).sort(), ['CID', 'CSEC', 'GH_TOKEN', 'WH_SECRET'])
+  assert.deepEqual([...new Set(seen)].sort(), ['CID', 'CSEC', 'GH_TOKEN', 'WH_SECRET'])
+})
+
+
+test('admin save preserves fields the page does not show', async () => {
+  const config = {
+    ...baseConfig,
+    workspaces: [{
+      workspacePath: '/tmp/w1',
+      repository: 'o/r',
+      ghCommand: '/opt/gh',
+      model: { provider: 'p', model: 'm', reasoningEffort: 'high' },
+    }],
+  }
+  let saved
+  const { admin } = makeAdmin({
+    config,
+    revision: () => revisionOf(config),
+    saveConfig: async (change) => { saved = change(config) },
+  })
+  const described = await admin.handle('describe', {})
+  // The page echoes only the fields it shows.
+  const result = await admin.handle('save', {
+    revision: described.value.revision,
+    config: {
+      webhookPath: '/superagent/github',
+      giteaWebhookPath: '/superagent/gitea',
+      gitlabWebhookPath: '/superagent/gitlab',
+      workspaces: [{
+        workspacePath: '/tmp/w1',
+        repository: 'o/r',
+        forge: 'github',
+        triggerLabels: ['ready-for-agent'],
+        model: { provider: 'p', model: 'm' },
+      }],
+    },
+  })
+  assert.equal(result.ok, true)
+  assert.equal(saved.workspaces[0].ghCommand, '/opt/gh')
+  assert.deepEqual(saved.workspaces[0].model, { provider: 'p', model: 'm', reasoningEffort: 'high' })
+
+  // A different model pair drops the stale effort.
+  const next = normalizeDraft({
+    webhookPath: '/superagent/github',
+    giteaWebhookPath: '/superagent/gitea',
+    gitlabWebhookPath: '/superagent/gitlab',
+    workspaces: [{
+      workspacePath: '/tmp/w1',
+      repository: 'o/r',
+      model: { provider: 'p2', model: 'm2' },
+    }],
+  }, config)
+  assert.deepEqual(next.workspaces[0].model, { provider: 'p2', model: 'm2' })
+})
+
+test('admin save rejects a bot without botId and duplicate webhook paths', async () => {
+  const { admin, saves } = makeAdmin()
+  const described = await admin.handle('describe', {})
+  const result = await admin.handle('save', {
+    revision: described.value.revision,
+    config: {
+      webhookPath: '/same',
+      giteaWebhookPath: '/same',
+      gitlabWebhookPath: '/superagent/gitlab',
+      workspaces: [{
+        workspacePath: '/tmp/w1',
+        repository: 'o/r',
+        bot: { botId: '', platform: 'dingtalk', clientIdRef: 'CID', clientSecretRef: 'CSEC' },
+      }],
+    },
+  })
+  assert.equal(result.ok, false)
+  const paths = result.error.details.issues.map(issue => issue.path)
+  assert.ok(paths.includes('giteaWebhookPath'))
+  assert.ok(paths.includes('workspaces.0.bot.botId'))
+  assert.equal(saves(), 0)
+})
+
+test('admin rpc refuses a non-owner peer', async () => {
+  const { admin } = makeAdmin()
+  const rpc = createAdminRpc(admin)
+  const denied = await rpc('describe', {}, undefined, { principal: { kind: 'viewer' } })
+  assert.equal(denied.ok, false)
+  assert.equal(denied.error.code, 'superagent/forbidden')
+  const allowed = await rpc('describe', {}, undefined, { principal: { kind: 'owner' } })
+  assert.equal(allowed.ok, true)
+})
+
+test('admin save accepts gitlab without an explicit host (runtime default)', () => {
+  const next = normalizeDraft({
+    webhookPath: '/superagent/github',
+    giteaWebhookPath: '/superagent/gitea',
+    gitlabWebhookPath: '/superagent/gitlab',
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitlab' }],
+  }, baseConfig)
+  assert.equal(next.workspaces[0].forge, 'gitlab')
+})
