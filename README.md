@@ -114,8 +114,10 @@ same conversation with a one-time code:
   the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized
   target), and delivers an authorized message to the workspace Main Session.
 - **Main Session**: answers questions, searches/reads issues, creates issues
-  (`superagent_create_issue`, idempotent by title) and replies (`superagent_reply`). Tools
-  `write/edit/apply_patch/bash/subagent/...` are removed with `tools.restrict`.
+  (`superagent_create_issue`, idempotent by title) and replies (`superagent_reply`). It runs
+  with the complete tool set (`tools.restrict` is not used); the default `prompts.main` forbids
+  editing code or files and running development commands, and directs code-change requests to
+  an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`.
 - **Git polling** (`pollIntervalMs`, default 60 s): the plugin calls the platform API itself
   (`issues?since=/updated_after=`, comments, reviews of tracked PRs, CI of their head commits),
   diffs each Issue/PR against the last snapshot, and turns the changes into the same normalized
