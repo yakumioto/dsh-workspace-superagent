@@ -50,7 +50,7 @@ window.__ModuleLoader__.load({
       'poll.interval': '轮询间隔（毫秒）',
       'poll.intervalInvalid': '请填写不小于 0 的整数。',
       'prompts.title': '提示词',
-      'prompts.hint': '留空则使用插件内置默认提示词。可用占位符：{repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}；Main 另有 {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}。',
+      'prompts.hint': '页面显示当前生效的提示词（未配置时填入插件内置默认）。保存后生效；清空则回退到内置默认。可用占位符：{repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}；Main 另有 {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}。',
       'prompts.worker': 'Worker 提示词',
       'prompts.workerHint': '工作 Run（Issue / 内部 PR）的指令部分。',
       'prompts.review': 'Review 提示词',
@@ -58,6 +58,7 @@ window.__ModuleLoader__.load({
       'prompts.main': 'Main 提示词',
       'prompts.mainHint': 'Main Session 回复 IM 消息的指令部分。',
       'prompts.placeholder': '留空使用默认',
+      'prompts.reset': '恢复默认',
       'workspaces.title': '工作区',
       'workspaces.empty': '还没有绑定任何工作区。点击“添加工作区”开始。',
       'workspaces.add': '添加工作区',
@@ -167,7 +168,7 @@ window.__ModuleLoader__.load({
       'poll.interval': 'Poll interval (ms)',
       'poll.intervalInvalid': 'Enter a whole number >= 0.',
       'prompts.title': 'Prompts',
-      'prompts.hint': 'Empty uses the built-in default. Placeholders: {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}; Main also has {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}.',
+      'prompts.hint': 'The page shows the effective prompt (the built-in default is filled in when unset). Changes take effect on save; clearing it falls back to the built-in default. Placeholders: {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}; Main also has {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}.',
       'prompts.worker': 'Worker prompt',
       'prompts.workerHint': 'The instruction part for a work Run (Issue or internal PR).',
       'prompts.review': 'Review prompt',
@@ -175,6 +176,7 @@ window.__ModuleLoader__.load({
       'prompts.main': 'Main prompt',
       'prompts.mainHint': 'The instruction part for the Main Session answering an IM message.',
       'prompts.placeholder': 'Empty uses the default',
+      'prompts.reset': 'Restore default',
       'workspaces.title': 'Workspaces',
       'workspaces.empty': 'No workspace is bound yet. Add one to start.',
       'workspaces.add': 'Add workspace',
@@ -314,6 +316,7 @@ window.__ModuleLoader__.load({
       .wsa-dot-missing { background: var(--dsw-alias-state-error-primary); }
       .wsa-cref { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
       .wsa-fieldhead { display: flex; align-items: center; gap: 8px; }
+      .wsa-prompt-tools { display: flex; justify-content: flex-end; }
       .wsa-auth-row { display: flex; align-items: center; gap: 8px; }
       .wsa-auth-row .wsa-input { flex: 1 1 auto; width: auto; min-width: 0; }
       @media (max-width: 640px) { .wsa-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -360,14 +363,22 @@ window.__ModuleLoader__.load({
     }
 
     /** One workspace row in the form; every field is a string/bool so input changes are simple. */
-    function fromConfig(config) {
+    // A prompt that is unset or blank is shown with its built-in default so the
+    // operator can see and edit the effective text. A value equal to the
+    // default is not persisted as a custom override (see toConfig).
+    function fromConfig(config, defaultPrompts) {
       const rows = Array.isArray(config?.workspaces) ? config.workspaces : []
+      const promptOf = role => {
+        const value = config?.prompts?.[role]
+        if (typeof value === 'string' && value.trim() !== '') return value
+        return typeof defaultPrompts?.[role] === 'string' ? defaultPrompts[role] : ''
+      }
       return {
         pollIntervalMs: String(config?.pollIntervalMs ?? 60000),
         prompts: {
-          worker: typeof config?.prompts?.worker === 'string' ? config.prompts.worker : '',
-          review: typeof config?.prompts?.review === 'string' ? config.prompts.review : '',
-          main: typeof config?.prompts?.main === 'string' ? config.prompts.main : '',
+          worker: promptOf('worker'),
+          review: promptOf('review'),
+          main: promptOf('main'),
         },
         workspaces: rows.map(row => fromWorkspace(row)),
       }
@@ -403,11 +414,16 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function toConfig(form) {
+    function toConfig(form, defaultPrompts) {
       const prompts = {}
       for (const role of ['worker', 'review', 'main']) {
         const value = form.prompts?.[role]
-        if (typeof value === 'string' && value.trim() !== '') prompts[role] = value
+        if (typeof value !== 'string' || value.trim() === '') continue
+        // The displayed default is not a custom override; omit it (and a
+        // cleared prompt) so the runtime and future plugin versions keep using
+        // the built-in default.
+        if (value === defaultPrompts?.[role]) continue
+        prompts[role] = value
       }
       const out = {
         pollIntervalMs: form.pollIntervalMs.trim() === '' ? undefined : form.pollIntervalMs.trim(),
@@ -637,7 +653,7 @@ window.__ModuleLoader__.load({
             try {
               const value = await call('describe')
               if (!alive.current) return
-              const next = fromConfig(value.config)
+              const next = fromConfig(value.config, value.defaultPrompts)
               setState(value)
               setForm(next)
               setInitial(next)
@@ -701,7 +717,7 @@ window.__ModuleLoader__.load({
           setSaved(false)
           const sent = state.revision
           try {
-            await call('save', { revision: sent, config: toConfig(form) })
+            await call('save', { revision: sent, config: toConfig(form, state.defaultPrompts) })
           } catch (error) {
             // A business refusal (validation, conflict, read-only) is final.
             // Without a code the transport failed: saving restarts the plugin,
@@ -829,8 +845,17 @@ window.__ModuleLoader__.load({
             h('p', { className: 'wsa-hint' }, t('prompts.hint')),
             h('div', { className: 'wsa-card' }, ['worker', 'review', 'main'].map(role => {
               const id = makeId(prefix, 'prompt', role)
+              const defaultText = typeof state.defaultPrompts?.[role] === 'string' ? state.defaultPrompts[role] : ''
+              const value = form.prompts[role] ?? ''
               return h(Field, { key: role, id, label: t(`prompts.${role}`), hint: t(`prompts.${role}Hint`), wide: true },
-                textareaInput(id, form.prompts[role] ?? '', v => updatePrompt(role, v), { placeholder: t('prompts.placeholder'), rows: 5 }))
+                h('div', { className: 'wsa-prompt-tools' },
+                  h('button', {
+                    id: `${id}-reset`, type: 'button', className: 'wsa-btn',
+                    disabled: !writable || defaultText === '' || value === defaultText,
+                    onClick: () => updatePrompt(role, defaultText),
+                  }, t('prompts.reset')),
+                ),
+                textareaInput(id, value, v => updatePrompt(role, v), { placeholder: t('prompts.placeholder'), rows: 5 }))
             })),
           ))
         const workspacesSection = (          h('section', { className: 'wsa-section' },

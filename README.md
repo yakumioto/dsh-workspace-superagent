@@ -145,8 +145,10 @@ same conversation with a one-time code:
   Main Session run with `danger-full-access` and the complete tool set; `approval` policy is
   `never` so an unattended Run never blocks.
 - **Prompts are configuration**: `prompts.worker`, `prompts.review` and `prompts.main` in the
-  plugin Config override the built-in instruction text; the page edits them and an empty value
-  falls back to the default. Behaviour that used to be enforced by tool restrictions (merging
+  plugin Config override the built-in instruction text; the page shows the effective prompt
+  (the built-in default when unset), lets the operator edit it or restore the default, and an
+  empty value falls back to the default. Values equal to the current default are
+  not persisted. Behaviour that used to be enforced by tool restrictions (merging
   left to a human, PR conventions) lives only in these prompt texts.
 - **External PR review**: an external PR ticket is reviewed on a detached tree pinned to the
   reviewed commit, with the same full access and tools as any Worker; what the review should do

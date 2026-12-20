@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createAdmin, createAdminRpc, normalizeDraft, revisionOf } from '../lib/admin.js'
+import { DEFAULT_PROMPTS } from '../lib/core/worker-prompt.js'
 
 const baseConfig = {
   pollIntervalMs: 60000,
@@ -55,6 +56,9 @@ test('admin describe returns the effective config, revision, options and credent
   assert.equal(result.value.status.activeRuns, 1)
   assert.equal(result.value.status.queuedRuns, 2)
   assert.equal(result.value.status.bindings[0].mainSessionId, 's1')
+  assert.deepEqual(result.value.defaultPrompts, DEFAULT_PROMPTS)
+  assert.equal(typeof result.value.defaultPrompts.worker, 'string')
+  assert.ok(result.value.defaultPrompts.worker.length > 0)
 })
 
 test('admin save validates a complete draft, drops defaults, and commits it once', async () => {

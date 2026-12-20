@@ -593,13 +593,15 @@ test('model dropdown puts the DeepSeek routes first, names the account provider,
   assert.ok(findAll(tree, node => textOf(node.props?.children) === 'field.modelGroupFailed').length > 0)
 })
 
-test('configuration page edits the three prompts and saves only non-empty ones', async () => {
+test('configuration page shows built-in default prompts, saves overrides and resets to defaults', async () => {
   const react = makeReact()
   const mod = makeModule(react)
   const calls = []
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', main: 'DEFAULT M' }
   const state = {
     config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'W0' } },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+    defaultPrompts,
   }
   const ctx = makeCtx(async (_channel, endpoint, payload) => {
     calls.push({ endpoint, payload })
@@ -615,21 +617,72 @@ test('configuration page edits the three prompts and saves only non-empty ones',
   tree = await react.render(element)
 
   const idOf = role => id => typeof id === 'string' && id.endsWith(`-prompt-${role}`)
-  const worker = findAll(tree, node => idOf('worker')(node.props?.id))[0]
-  const review = findAll(tree, node => idOf('review')(node.props?.id))[0]
-  assert.equal(worker.props.value, 'W0')
-  assert.equal(review.props.value, '')
-  assert.equal(worker.type, 'textarea')
+  const promptOf = role => findAll(tree, node => idOf(role)(node.props?.id))[0]
+  // A configured prompt shows its custom text; unset ones show the built-in default.
+  assert.equal(promptOf('worker').props.value, 'W0')
+  assert.equal(promptOf('review').props.value, 'DEFAULT R')
+  assert.equal(promptOf('main').props.value, 'DEFAULT M')
+  assert.equal(promptOf('worker').type, 'textarea')
 
-  worker.props.onChange({ currentTarget: { value: 'W1 {runId}' } })
+  // Editing a default-filled prompt saves it as a custom prompt.
+  promptOf('review').props.onChange({ currentTarget: { value: 'R1 {branch}' } })
   tree = await react.render(element)
-  findAll(tree, node => idOf('main')(node.props?.id))[0].props.onChange({ currentTarget: { value: 'M1' } })
+  promptOf('worker').props.onChange({ currentTarget: { value: 'W1 {runId}' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  const save = calls.filter(call => call.endpoint === 'save').at(-1)
+  assert.deepEqual(save.payload.config.prompts, { worker: 'W1 {runId}', review: 'R1 {branch}' })
+
+  // Restore default puts the built-in text back in the textarea.
+  tree = await react.render(element)
+  const resetButton = findAll(tree, node => node.type === 'button' && node.props?.id === `${promptOf('worker').props.id}-reset`)[0] || findAll(tree, node => node.type === 'button' && textOf(node.props.children) === 'prompts.reset')[0]
+  assert.ok(resetButton)
+  resetButton.props.onClick()
+  tree = await react.render(element)
+  assert.equal(promptOf('worker').props.value, 'DEFAULT W')
+
+  // Clearing a prompt saves no override: it falls back to the built-in default at runtime.
+  promptOf('main').props.onChange({ currentTarget: { value: '' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  const save2 = calls.filter(call => call.endpoint === 'save').at(-1)
+  assert.equal('main' in (save2.payload.config.prompts ?? {}), false)
+})
+
+test('saving prompts that still equal the defaults stores no custom override', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const calls = []
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', main: 'DEFAULT M' }
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'DEFAULT W' } },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+    defaultPrompts,
+  }
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') return { ok: true, value: { saved: true } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  // Opening the page with default-valued prompts is not a pending edit.
+  assert.equal(button(tree, 'save.save').props.disabled, true)
+  const promptOf = role => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-prompt-${role}`))[0]
+  promptOf('main').props.onChange({ currentTarget: { value: 'M1' } })
   tree = await react.render(element)
   await button(tree, 'save.save').props.onClick()
   await settle()
   const save = calls.find(call => call.endpoint === 'save')
-  assert.deepEqual(save.payload.config.prompts, { worker: 'W1 {runId}', main: 'M1' })
-  assert.equal('review' in save.payload.config.prompts, false)
+  // worker equaled its default and main was edited: only main is persisted.
+  assert.deepEqual(save.payload.config.prompts, { main: 'M1' })
 })
 
 test('config page edits direct bot credentials and manages authorization codes and grants', async () => {
