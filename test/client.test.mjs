@@ -354,3 +354,42 @@ test('sidebar row and settings nav icon render an svg at the requested size', ()
   assert.equal(node.props['aria-hidden'], 'true')
   assert.equal(ctx.slots.find('settings.section.icon').comp, Icon)
 })
+
+test('configuration page edits the three prompts and saves only non-empty ones', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const calls = []
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'W0' } },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') return { ok: true, value: { saved: true } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  const idOf = role => id => typeof id === 'string' && id.endsWith(`-prompt-${role}`)
+  const worker = findAll(tree, node => idOf('worker')(node.props?.id))[0]
+  const review = findAll(tree, node => idOf('review')(node.props?.id))[0]
+  assert.equal(worker.props.value, 'W0')
+  assert.equal(review.props.value, '')
+  assert.equal(worker.type, 'textarea')
+
+  worker.props.onChange({ currentTarget: { value: 'W1 {runId}' } })
+  tree = await react.render(element)
+  findAll(tree, node => idOf('main')(node.props?.id))[0].props.onChange({ currentTarget: { value: 'M1' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  const save = calls.find(call => call.endpoint === 'save')
+  assert.deepEqual(save.payload.config.prompts, { worker: 'W1 {runId}', main: 'M1' })
+  assert.equal('review' in save.payload.config.prompts, false)
+})

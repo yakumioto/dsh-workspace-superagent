@@ -83,7 +83,7 @@ async function runOnce({ run, ticket }) {
 }
 
 test('work Run pins the new Worker session to danger-full-access, not workspace-write', async () => {
-  const { status, appended, presetCalls } = await runOnce({
+  const { status, appended, presetCalls, restricted } = await runOnce({
     run: {
       runId: 'run-1', workspaceId: 'w1', ticketId: 'w1|o/r|issue|1',
       status: 'queued', purpose: 'work', branch: 'agent/issue-1', startedAt: 't',
@@ -99,9 +99,10 @@ test('work Run pins the new Worker session to danger-full-access, not workspace-
   assert.ok(presetCalls.some(c => c.preset === 'danger-full-access'))
   // approval stays never; the worker must not block on approvals
   assert.equal(appended.find(e => e.type === 'approval/policy')?.data?.policy, 'never')
+  assert.equal(restricted, null)
 })
 
-test('review Run stays read-only with no shell/write tools', async () => {
+test('review Run also runs with full access and no tool restriction', async () => {
   const { appended, presetCalls, restricted } = await runOnce({
     run: {
       runId: 'run-2', workspaceId: 'w1', ticketId: 'w1|o/r|pr|9',
@@ -113,9 +114,8 @@ test('review Run stays read-only with no shell/write tools', async () => {
       headSha: 'head', headRef: 'eve/fix', source: { kind: 'external' },
     },
   })
-  assert.ok(presetCalls.some(c => c.preset === 'read-only'))
-  assert.ok(!presetCalls.some(c => c.preset === 'danger-full-access'))
-  assert.equal(appended.find(e => e.type === 'sandbox/mode'), undefined)
-  assert.ok(restricted.deny.includes('bash'))
-  assert.ok(restricted.deny.includes('write'))
+  assert.equal(appended.find(e => e.type === 'sandbox/mode')?.data?.mode, 'danger-full-access')
+  assert.ok(presetCalls.some(c => c.preset === 'danger-full-access'))
+  assert.ok(!presetCalls.some(c => c.preset === 'read-only'))
+  assert.equal(restricted, null)
 })

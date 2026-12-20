@@ -11,8 +11,7 @@ DingTalk Stream bot → Main Session creates issue → admission → Run → Wor
 GitHub PR → review triggers a new Worker on the same branch → human merge.
 
 Stage 2: **independent review and anomalies** —
-external PR read-only review (detached tree, read-only sandbox, no shell/write tools,
-trusted base-branch AGENTS.md), PR provenance strictly from the CallIntent ledger
+external PR review on a detached tree, PR provenance strictly from the CallIntent ledger
 (receipt-lost merge), event dedupe/stale-version filtering, per-Ticket and per-branch
 locks with a queued concurrency limit, pending-event merge into one next Run, crash
 recovery (interrupted + side-effect reconciliation + inbound replay), failure limit
@@ -49,6 +48,10 @@ profile's `cordis.patch.yml` (or on the row) as shown below.
   config:
     readinessPollMs: 60000                   # poll internal PRs for mergeability/CI
     pollIntervalMs: 60000                    # poll Git platforms for events (0 disables)
+    prompts:                                 # optional instruction overrides; empty = default
+      worker: '...'                          # {repository} {baseBranch} {worktreePath} {branch}
+      review: '...'                          # {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}
+      main: '...'                            # {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}
     workspaces:
       - workspacePath: /path/to/project        # existing directory, registered as a DSH Workspace
         forge: github                          # github (default) | gitlab | gitea
@@ -64,7 +67,7 @@ profile's `cordis.patch.yml` (or on the row) as shown below.
         baseBranch: main
         worktreeDir: .worktrees
         workerTimeoutMs: 1800000               # default 30 min
-        reviewExternalPr: true                 # read-only review of external PRs
+        reviewExternalPr: true                 # review external PRs (prompts.review)
         reclaimWorktrees: true                 # reclaim delivered, clean worktrees
         model: { provider: ..., model: ... }   # optional Worker/Main model override
         bot:
@@ -108,17 +111,20 @@ stored in tickets, logs or model context.
   plugin holds the `AgentHandle` to `dispose()` it), moves it into `.worktrees/<slug>` with
   `workingDirectory.set`, sends the event/ticket/history prompt, and records `turn/end` +
   `superagent_report` as the result. No report → `unverified`.
-- **Plugin tools for Workers**: `superagent_push` (push the Run branch), `superagent_create_pr`
-  (writes a CallIntent ledger entry first), `superagent_comment` (echo-suppressed comment),
-  `superagent_report`. A Worker may also open its PR with `gh pr create` (or `glab mr create` /
-  `tea pulls create`); a PR whose head branch is a work Run's branch is still internal
-  (`source.kind = 'run'`, linked to the Issue). Worker `bash` is denied `git push/merge/rebase`
-  and forge merge commands; `approval` policy is `never`, `ask_user_question` is removed, and a
-  work Run's Session is pinned to `danger-full-access` (a review Run stays `read-only`).
-- **External PR review**: an external PR ticket is reviewed read-only — detached tree pinned to
-  the reviewed commit, `read-only` permission preset, shell/write/subagent/plugin write tools
-  removed, and every `agent-instructions` message replaced with the base branch's AGENTS.md.
-  Its events never grant write access; `superagent_comment` is the only external action.
+- **Plugin tools for Workers**: `superagent_push`, `superagent_create_pr`, `superagent_comment`
+  (echo-suppressed comment) and `superagent_report` are available, but nothing is enforced:
+  a Worker may equally use `git push`, `gh pr create` (or `glab mr create` / `tea pulls create`)
+  and the rest of its shell. A PR whose head branch is a work Run's branch is internal
+  (`source.kind = 'run'`, linked to the Issue) even without a CallIntent. Every Worker and the
+  Main Session run with `danger-full-access` and the complete tool set; `approval` policy is
+  `never` so an unattended Run never blocks.
+- **Prompts are configuration**: `prompts.worker`, `prompts.review` and `prompts.main` in the
+  plugin Config override the built-in instruction text; the page edits them and an empty value
+  falls back to the default. Behaviour that used to be enforced by tool restrictions (merging
+  left to a human, PR conventions) lives only in these prompt texts.
+- **External PR review**: an external PR ticket is reviewed on a detached tree pinned to the
+  reviewed commit, with the same full access and tools as any Worker; what the review should do
+  and not do is stated by `prompts.review`. Its events never grant write access to the branch.
 - **Human merge**: a poll sees the merge/close and updates the PR ticket (`closed`/`merged`); a delivered,
   clean worktree with no live Session is reclaimed with `git worktree remove` (never `--force`);
   unmerged close, failed runs, dirty trees and missing directories keep the scene.
@@ -129,14 +135,14 @@ stored in tickets, logs or model context.
 ## Layout
 
 ```
-lib/index.js          plugin entry (apply/inject/Config), guards, surface
+lib/index.js          plugin entry (apply/inject/Config), surface
 lib/config.js         Config schema
 lib/store/            storage domain (zod) + repo access
 lib/im/               IM contract + DingTalk Stream adapter
 lib/forge/            GitHub/Gitea/GitLab ForgePorts + poll event synthesis
 lib/core/             service, router/admission, runner, worktrees, session host, prompts,
-                      provenance (CallIntent matching), review-guard (read-only stance)
-lib/tools/            plugin tool registration + pre-execute guards
+                      provenance (CallIntent matching)
+lib/tools/            plugin tool registration
 test/                 unit tests (node --test)
 experiments/stage1/   stage-1 isolated-DSH_HOME harness + fake gh
 experiments/stage2/   stage-2 harness: external review, anomalies, crash recovery (README.md)
@@ -150,7 +156,7 @@ npm test
 ```
 
 Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk
-adapter contract (ACK-first, frame messageId dedupe), guards, prompt assembly and the router.
+adapter contract (ACK-first, frame messageId dedupe), prompt assembly and the router.
 The stage-1 integration harness is described in `experiments/stage1/README.md`.
 
 ## Known limitations
@@ -186,7 +192,8 @@ The page:
   authenticated Connection RPC channel `/workspace-superagent-admin`;
 - shows service status (bindings, active and queued runs) and whether each
   credential reference resolves (never the secret value);
-- edits the poll interval and workspace rows (forge, repository, token
+- edits the poll interval, the three editable prompts (worker / review /
+  main) and workspace rows (forge, repository, token
   reference, trigger labels, concurrency, agent preset, model override, IM
   bot binding) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile

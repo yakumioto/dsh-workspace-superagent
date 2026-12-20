@@ -18,7 +18,7 @@
 
 **Run** — One model execution for a Ticket, with a fresh Worker Session. Run status: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted`, `unverified`. A Run without a Worker report is `unverified`. A Run has a purpose: `work` (Issue or internal PR) or `review` (external PR).
 
-**Worker** — The general-purpose agent of one Run. For a work Run it works only inside its worktree with full access (`danger-full-access`), commits on its branch, pushes through `superagent_push`, opens the PR with either `superagent_create_pr` or the platform CLI (`gh pr create`), and ends by calling `superagent_report`. A review Worker has no shell or write tools and is `read-only`: it reads a detached review tree and may post one `superagent_comment`.
+**Worker** — The general-purpose agent of one Run with full access (`danger-full-access`) and the complete tool set, for both a work Run and a review Run; the instructions it follows come from the configurable prompt (`prompts.worker` / `prompts.review`). It ends by calling `superagent_report`; a review Worker reads a detached review tree and may post one `superagent_comment`. The plugin enforces no command or tool restriction on a Worker or on the Main Session.
 
 **Worktree** — A plugin-managed git worktree under `<project>/.worktrees/<slug>`. A development worktree is bound to one branch; a review worktree (`.worktrees/pr-<n>`) is detached at the reviewed commit. A worktree is retained after the Run ends; it is reclaimed automatically only when delivered and safe (merged PR, no queued/running Run, no live Session, clean tree, no open dependent ticket), never with `--force`. Merges always remain with a human.
 

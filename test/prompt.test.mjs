@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildWorkerPrompt, buildMainPrompt } from '../lib/core/worker-prompt.js'
+import { buildWorkerPrompt, buildMainPrompt, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../lib/core/worker-prompt.js'
 
 const binding = { project: { repository: 'o/r' }, policy: { baseBranch: 'main' } }
 
-test('worker prompt carries event, ticket, branch, worktree, prior results and tool rules', () => {
-  const prompt = buildWorkerPrompt({
+function workerPrompt(extra = {}) {
+  return buildWorkerPrompt({
     ticket: { ticketId: 'w1|o/r|pr|1', objectType: 'pr', number: 1, state: 'tracking', title: 'Fix', body: 'PR body' },
     linkedTickets: [{ ticketId: 'w1|o/r|issue|2', objectType: 'issue', number: 2, state: 'waiting_external', title: 'Bug' }],
     event: { kind: 'pr_review_submitted', actor: 'bob', version: 'v2', body: 'please add tests' },
@@ -14,8 +14,12 @@ test('worker prompt carries event, ticket, branch, worktree, prior results and t
     binding,
     worktreePath: '/tmp/repo/.worktrees/issue-1',
     branch: 'agent/issue-1',
-    tools: { canCreatePr: true },
+    ...extra,
   })
+}
+
+test('worker prompt carries event, ticket, branch, worktree and prior results', () => {
+  const prompt = workerPrompt()
   assert.match(prompt, /Current event/)
   assert.match(prompt, /pr_review_submitted/)
   assert.match(prompt, /please add tests/)
@@ -24,12 +28,32 @@ test('worker prompt carries event, ticket, branch, worktree, prior results and t
   assert.match(prompt, /Prior runs/)
   assert.match(prompt, /opened PR/)
   assert.match(prompt, /superagent_report/)
-  assert.match(prompt, /superagent_create_pr/)
   assert.match(prompt, /superagent_push/)
-  assert.match(prompt, /gh pr create/)
-  assert.doesNotMatch(prompt, /never open PRs/)
-  assert.doesNotMatch(prompt, /Do not use `git push` or `gh pr create`/)
   assert.match(prompt, /\/tmp\/repo\/\.worktrees\/issue-1/)
+  // The default worker instructions no longer forbid any git command.
+  assert.doesNotMatch(prompt, /never use|Do not use|never open PRs/i)
+})
+
+test('worker prompt uses the configured template and renders placeholders', () => {
+  const prompt = workerPrompt({ prompts: { worker: 'CUSTOM {repository}@{baseBranch} run={runId} ticket={ticketNumber} event={eventKind} path={worktreePath}' } })
+  assert.match(prompt, /CUSTOM o\/r@main run=run-1 ticket=1 event=pr_review_submitted path=\/tmp\/repo\/\.worktrees\/issue-1/)
+  assert.match(prompt, /## Instructions/)
+  // The default rule text is gone once a custom prompt is set.
+  assert.doesNotMatch(prompt, /superagent_report/)
+})
+
+test('review prompt uses the configured review template; empty prompt falls back to the default', () => {
+  const custom = workerPrompt({ review: true, prompts: { review: 'REVIEW ONLY {branch}' } })
+  assert.match(custom, /REVIEW ONLY agent\/issue-1/)
+  const fallback = workerPrompt({ review: true, prompts: { review: '   ' } })
+  assert.match(fallback, /untrusted input/)
+  assert.equal(promptFor({}, 'worker'), DEFAULT_PROMPTS.worker)
+  assert.equal(renderTemplate('a {unknown} {known}', { known: 'k' }), 'a {unknown} k')
+})
+
+test('review prompt is not forced read-only: no shell/write prohibition in the text', () => {
+  const prompt = workerPrompt({ review: true })
+  assert.doesNotMatch(prompt, /no shell and no write tools|READ-ONLY/i)
 })
 
 test('main prompt includes the IM header and the reply tool instruction', () => {
@@ -39,5 +63,13 @@ test('main prompt includes the IM header and the reply tool instruction', () => 
   })
   assert.match(p, /^\[IM dingtalk dm cid from u1 \(Alice\)\]/)
   assert.match(p, /superagent_reply\(replyTargetRef="dingtalk\|bot\|frame-1"/)
-  assert.match(p, /cannot start development/)
+  assert.match(p, /answer questions, clarify, and create Issues/)
+})
+
+test('main prompt uses the configured template', () => {
+  const p = buildMainPrompt({
+    platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
+    sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
+  }, { main: 'REPLY {sender} in {conversationId} via {replyTargetRef}' })
+  assert.match(p, /REPLY u1 in cid via r1/)
 })
