@@ -17,13 +17,12 @@ trusted base-branch AGENTS.md), PR provenance strictly from the CallIntent ledge
 locks with a queued concurrency limit, pending-event merge into one next Run, crash
 recovery (interrupted + side-effect reconciliation + inbound replay), failure limit
 and waiting-without-retries, and safe worktree reclamation (never `--force`).
-Stage 3 (this repo's current state): **three Git platforms** — the same core flow on
-GitHub (`gh`), GitLab (REST v4) and Gitea (REST v1), each with its own signed/token webhook
-route (`/superagent/github`, `/superagent/gitlab`, `/superagent/gitea`) and event normalizer.
-Verified on a real local Gitea 1.22.6 and a real local GitLab CE 17.10.0 (real REST and
-Issue/MR/Note webhooks), plus an in-process GitLab REST v4 stub for offline regression;
-GitHub as in stages 1/2. Limits (no Gitea CI-status webhook; no event polling; no CI query
-on the ForgePort) are recorded in `docs/research/stage3-git-platforms.md`.
+Stage 3: **three Git platforms** — the same core flow on GitHub (`gh`), GitLab (REST v4)
+and Gitea (REST v1), each with its own ForgePort.
+Stage 4 (this repo's current state): **outbound polling only** — the plugin polls each
+platform's API (`lib/core/poller.js`, `lib/forge/poll-events.js`); there is no inbound webhook
+route and no webhook secret. The per-platform endpoints, limits and rationale are in
+`docs/research/polling-git-platforms.md` and `docs/adr/0005-poll-git-platforms.md`.
 
 See `docs/design/workspace-superagent-design.md` for the full design,
 `docs/adr/0002-stage2-review-and-recovery.md` and `docs/adr/0003-three-git-platforms.md`
@@ -49,9 +48,7 @@ profile's `cordis.patch.yml` (or on the row) as shown below.
 - id: workspace-superagent
   config:
     readinessPollMs: 60000                   # poll internal PRs for mergeability/CI
-    webhookPath: /superagent/github
-    giteaWebhookPath: /superagent/gitea
-    gitlabWebhookPath: /superagent/gitlab
+    pollIntervalMs: 60000                    # poll Git platforms for events (0 disables)
     workspaces:
       - workspacePath: /path/to/project        # existing directory, registered as a DSH Workspace
         forge: github                          # github (default) | gitlab | gitea
@@ -59,8 +56,6 @@ profile's `cordis.patch.yml` (or on the row) as shown below.
         apiUrl: https://git.example/api/v4     # optional; defaults to https://<host>/api/v4 or /api/v1
         repository: owner/name                 # repository path (GitLab: namespace/project)
         tokenRef: GIT_TOKEN                    # gitlab/gitea API token credential ref (github uses gh login)
-        webhookSecretRef: MY_GH_WEBHOOK_SECRET # credential ref (dsh credentials) or env var name
-        webhookSigningTokenRef: WH_SECRET      # optional GitLab signing token (whsec_...)
         triggerLabels: []                      # empty = an opened Issue starts a Run
         allowedIdentities: []                  # empty = any actor
         maxConcurrency: 2
@@ -92,9 +87,15 @@ stored in tickets, logs or model context.
 - **Main Session**: answers questions, searches/reads issues, creates issues
   (`superagent_create_issue`, idempotent by title) and replies (`superagent_reply`). Tools
   `write/edit/apply_patch/bash/subagent/...` are removed with `tools.restrict`.
-- **Git webhooks** (`POST /superagent/github|gitea|gitlab`, each verified with its platform's
-  signature/token): issues, comments, pull requests / merge requests, reviews, review comments
-  and failed checks / pipelines are normalized and stored once per delivery id. Tickets update immediately; Runs only start when admission passes.
+- **Git polling** (`pollIntervalMs`, default 60 s): the plugin calls the platform API itself
+  (`issues?since=/updated_after=`, comments, reviews of tracked PRs, CI of their head commits),
+  diffs each Issue/PR against the last snapshot, and turns the changes into the same normalized
+  events as before, stored once per stable event id. Tickets update on the next poll; Runs only
+  start when admission passes. The first poll records a baseline of open Issues/PRs instead of
+  replaying old activity; failures keep the cursor and back off (2× per failure, capped at 15 min).
+  No inbound route is registered and no webhook secret is needed. GitHub uses the `gh` login
+  (classic token / App token; check runs are not available to fine-grained PATs), GitLab needs
+  `api` (write) scope, Gitea needs `read:issue` + `read:repository` (and write scopes).
 - **Admission** (pure rules in `lib/core/ticket-logic.js`): trigger labels (empty = no gate, so
   an opened Issue starts a Run), allowed identities, ticket state/lock, branch lock, workspace
   concurrency and retry limit.
@@ -102,7 +103,7 @@ stored in tickets, logs or model context.
   `processed` — comment on the Issue, label `已处理`, and a reply to the IM conversation that
   created the Issue (IM-created only; a developer-created Issue just gets comment + label). The
   Issue is never closed by the plugin: the PR body carries `Closes #<n>`, so the platform closes
-  it when a human merges. Readiness is checked on PR webhooks and by a poll (`readinessPollMs`).
+  it when a human merges. Readiness is checked on PR events and by a poll (`readinessPollMs`).
 - **Run / Worker**: every Run creates a brand-new Session through `ctx.agents.create` (the
   plugin holds the `AgentHandle` to `dispose()` it), moves it into `.worktrees/<slug>` with
   `workingDirectory.set`, sends the event/ticket/history prompt, and records `turn/end` +
@@ -118,7 +119,7 @@ stored in tickets, logs or model context.
   the reviewed commit, `read-only` permission preset, shell/write/subagent/plugin write tools
   removed, and every `agent-instructions` message replaced with the base branch's AGENTS.md.
   Its events never grant write access; `superagent_comment` is the only external action.
-- **Human merge**: merge/close webhooks update the PR ticket (`closed`/`merged`); a delivered,
+- **Human merge**: a poll sees the merge/close and updates the PR ticket (`closed`/`merged`); a delivered,
   clean worktree with no live Session is reclaimed with `git worktree remove` (never `--force`);
   unmerged close, failed runs, dirty trees and missing directories keep the scene.
 - **Recovery**: on start, a Run left `running` becomes `interrupted` (ticket `needs_human`) after
@@ -128,11 +129,11 @@ stored in tickets, logs or model context.
 ## Layout
 
 ```
-lib/index.js          plugin entry (apply/inject/Config), webhook route, guards, surface
+lib/index.js          plugin entry (apply/inject/Config), guards, surface
 lib/config.js         Config schema
 lib/store/            storage domain (zod) + repo access
 lib/im/               IM contract + DingTalk Stream adapter
-lib/forge/            GitHub/Gitea/GitLab ForgePorts + webhook verification/normalization
+lib/forge/            GitHub/Gitea/GitLab ForgePorts + poll event synthesis
 lib/core/             service, router/admission, runner, worktrees, session host, prompts,
                       provenance (CallIntent matching), review-guard (read-only stance)
 lib/tools/            plugin tool registration + pre-execute guards
@@ -152,9 +153,10 @@ Unit tests cover GitHub event normalization, admission rules and ticket state, t
 adapter contract (ACK-first, frame messageId dedupe), guards, prompt assembly and the router.
 The stage-1 integration harness is described in `experiments/stage1/README.md`.
 
-## Known limitations (stage 1)
+## Known limitations
 
-- Gitea 1.22 has no CI-status webhook: failed CI on Gitea does not trigger a repair Run; its
+- Gitea 1.22 has no CI-status webhook, which no longer matters: CI is read via the commit
+  status API on every poll; failed CI on Gitea does trigger a repair Run now. Its
   combined commit status is read on the readiness poll.
 - Readiness needs a review approval where a project requires one; the plugin only checks CI and
   merge conflicts.
@@ -172,7 +174,7 @@ id `workspace-superagent`:
 
 - as a global main panel with a sidebar entry (`main` key + `sidebar.panellist`
   row, order 15) — the page then shows a tab bar, **Overview** (service status,
-  bound workspaces, IM bots) and **Configuration** (webhook paths and workspace
+  bound workspaces, IM bots) and **Configuration** (poll interval and workspace
   form); selecting the sidebar row opens it without binding a Session;
 - as a Settings section (`settings.section`, order 30, with a navigation icon),
   showing status and configuration together without tabs;
@@ -184,18 +186,18 @@ The page:
   authenticated Connection RPC channel `/workspace-superagent-admin`;
 - shows service status (bindings, active and queued runs) and whether each
   credential reference resolves (never the secret value);
-- edits webhook paths and workspace rows (forge, repository, token/webhook
-  references, trigger labels, concurrency, agent preset, model override, IM
+- edits the poll interval and workspace rows (forge, repository, token
+  reference, trigger labels, concurrency, agent preset, model override, IM
   bot binding) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile
   patch and restarts the plugin;
 - guards saves with a revision hash and surfaces schema/conflict errors.
 
 Removing a workspace row (or turning a bot off) disables that durable binding
-and bot at the next start, so its webhook events and IM messages stop; the
+and bot at the next start, so its polled events and IM messages stop; the
 ticket and run history stays. A field the page does not show (`ghCommand`, and
 a model's `reasoningEffort`) keeps the value the raw row carried.
 
 Saving a config restarts the plugin (the Config has no volatile fields); runs in
 progress go through the normal recovery path. The RPC channel requires an
-authenticated owner Peer — the existing anonymous webhook routes are unchanged.
+authenticated owner Peer.

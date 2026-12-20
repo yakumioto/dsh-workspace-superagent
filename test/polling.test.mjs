@@ -1,0 +1,333 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { buildPollEvents, snapshotId } from '../lib/forge/poll-events.js'
+import { createEventPoller, POLL_OVERLAP_MS } from '../lib/core/poller.js'
+import { createRepo } from '../lib/store/repo.js'
+
+const BASE = '2026-12-19T00:00:00.000Z'
+
+function issue(extra = {}) {
+  return {
+    objectType: 'issue', number: 4, title: 'fix', body: 'body', state: 'open',
+    labels: [], actor: 'alice', createdAt: '2026-12-18T00:00:00.000Z',
+    updatedAt: '2026-12-18T01:00:00.000Z', ...extra,
+  }
+}
+function pr(extra = {}) {
+  return {
+    objectType: 'pr', number: 6, title: 'pr', body: 'body', state: 'open',
+    labels: [], actor: 'alice', createdAt: '2026-12-18T00:00:00.000Z',
+    updatedAt: '2026-12-18T01:00:00.000Z', headSha: 'sha-1', headRef: 'feature', baseRef: 'main', ...extra,
+  }
+}
+function snapshotOf(object) {
+  return new Map([[snapshotId(object.objectType, object.number), { ...object }]])
+}
+
+test('poll events: a new issue/PR created after the baseline is opened once', () => {
+  const opened = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: new Map(),
+    observations: { objects: [issue({ createdAt: '2026-12-19T00:00:01.000Z' })] },
+  })
+  assert.equal(opened.events.length, 1)
+  assert.equal(opened.events[0].kind, 'issue_opened')
+  assert.equal(opened.events[0].providerEventId, 'poll:github:issue:4:issue_opened:2026-12-18T01:00:00.000Z')
+  assert.equal(opened.snapshots.length, 1)
+
+  const prOpened = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: new Map(),
+    observations: { objects: [pr({ createdAt: '2026-12-19T00:00:01.000Z' })] },
+  })
+  assert.equal(prOpened.events[0].kind, 'pr_opened')
+  assert.equal(prOpened.events[0].headSha, 'sha-1')
+
+  // A pre-baseline object with no snapshot is only recorded as a baseline
+  // snapshot: it never emits an event on its own.
+  const old = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: new Map(),
+    observations: { objects: [issue({ state: 'closed' })] },
+  })
+  assert.equal(old.events.length, 0)
+  assert.equal(old.snapshots.length, 1)
+})
+
+test('poll events: snapshot diff derives closed/reopened/label/edited/sync/merged kinds', () => {
+  const labeled = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: snapshotOf(issue()),
+    observations: { objects: [issue({ labels: ['ready-for-agent'], updatedAt: '2026-12-19T00:01:00.000Z' })] },
+  })
+  assert.equal(labeled.events.length, 1)
+  assert.equal(labeled.events[0].kind, 'issue_labeled')
+  assert.deepEqual(labeled.events[0].labels, ['ready-for-agent'])
+
+  const unlabeled = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: snapshotOf(issue({ labels: ['ready-for-agent'] })),
+    observations: { objects: [issue({ updatedAt: '2026-12-19T00:02:00.000Z' })] },
+  })
+  assert.equal(unlabeled.events[0].kind, 'issue_unlabeled')
+
+  const closed = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: snapshotOf(issue()),
+    observations: { objects: [issue({ state: 'closed', updatedAt: '2026-12-19T00:03:00.000Z' })] },
+  })
+  assert.equal(closed.events[0].kind, 'issue_closed')
+
+  const reopened = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: snapshotOf(issue({ state: 'closed' })),
+    observations: { objects: [issue({ updatedAt: '2026-12-19T00:04:00.000Z' })] },
+  })
+  assert.equal(reopened.events[0].kind, 'issue_reopened')
+
+  const edited = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: snapshotOf(issue()),
+    observations: { objects: [issue({ title: 'new title', updatedAt: '2026-12-19T00:05:00.000Z' })] },
+  })
+  assert.equal(edited.events[0].kind, 'issue_edited')
+
+  const synced = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: snapshotOf(pr()),
+    observations: { objects: [pr({ headSha: 'sha-2', updatedAt: '2026-12-19T00:06:00.000Z' })] },
+  })
+  assert.equal(synced.events[0].kind, 'pr_synchronized')
+  assert.equal(synced.events[0].headSha, 'sha-2')
+
+  const merged = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: snapshotOf(pr()),
+    observations: { objects: [pr({ state: 'closed', merged: true, mergedBy: 'owner', updatedAt: '2026-12-19T00:07:00.000Z' })] },
+  })
+  assert.equal(merged.events[0].kind, 'pr_merged')
+  assert.equal(merged.events[0].mergedBy, 'owner')
+
+  const unchanged = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: snapshotOf(issue()),
+    observations: { objects: [issue()] },
+  })
+  assert.equal(unchanged.events.length, 0)
+})
+
+test('poll events: comments/reviews/checks carry the snapshot fields and stable ids', () => {
+  const prev = snapshotOf(pr())
+  const observations = {
+    objects: [],
+    comments: [
+      { objectType: 'issue', number: 4, id: 11, body: 'hello', actor: 'bob', version: '2026-12-19T00:10:00.000Z' },
+      { objectType: 'pr', number: 6, id: 12, body: 'inline', actor: 'bob', review: true, version: '2026-12-19T00:11:00.000Z' },
+    ],
+    reviews: [{ number: 6, reviewId: 9, reviewState: 'approved', actor: 'carol', body: '', version: '2026-12-19T00:12:00.000Z' }],
+    checks: [{ number: 6, headSha: 'sha-1', checkId: '77', checkName: 'ci', conclusion: 'failure', version: '2026-12-19T00:13:00.000Z' }],
+  }
+  const first = buildPollEvents({ forge: 'github', repository: 'o/r', baselineAt: BASE, previous: prev, observations })
+  const kinds = first.events.map(e => e.kind).sort()
+  assert.deepEqual(kinds, ['issue_commented', 'pr_check_failed', 'pr_review_comment', 'pr_review_submitted'])
+  const review = first.events.find(e => e.kind === 'pr_review_submitted')
+  assert.equal(review.reviewState, 'approved')
+  assert.equal(review.commentId, undefined)
+  const fail = first.events.find(e => e.kind === 'pr_check_failed')
+  assert.equal(fail.checkId, '77')
+  assert.equal(fail.headSha, 'sha-1')
+  const inline = first.events.find(e => e.kind === 'pr_review_comment')
+  assert.equal(inline.commentId, 12)
+  assert.equal(inline.title, 'pr')
+  assert.equal(inline.headSha, 'sha-1')
+
+  // Re-scanning the same window produces the same ids, so the router dedupes.
+  const again = buildPollEvents({ forge: 'github', repository: 'o/r', baselineAt: BASE, previous: prev, observations })
+  assert.deepEqual(again.events.map(e => e.providerEventId), first.events.map(e => e.providerEventId))
+})
+
+test('poll events: GitLab approvals emit only newly added approvers', () => {
+  const prev = snapshotOf(pr())
+  const baseline = buildPollEvents({
+    forge: 'gitlab', repository: 'g/p', baselineAt: BASE, previous: prev,
+    observations: { objects: [], approvals: [{ number: 6, approvedBy: ['alice'] }] },
+  })
+  assert.equal(baseline.events.length, 0)
+  const recorded = new Map(baseline.snapshots.map(s => [snapshotId(s.objectType, s.number), s]))
+  assert.deepEqual(recorded.get('pr:6').approvedBy, ['alice'])
+  const next = buildPollEvents({
+    forge: 'gitlab', repository: 'g/p', baselineAt: BASE, previous: recorded,
+    observations: { objects: [], approvals: [{ number: 6, approvedBy: ['alice', 'bob'] }] },
+  })
+  assert.equal(next.events.length, 1)
+  assert.equal(next.events[0].kind, 'pr_review_submitted')
+  assert.equal(next.events[0].reviewState, 'approved')
+  assert.equal(next.events[0].actor, 'bob')
+  assert.equal(next.events[0].providerEventId, 'poll:gitlab:review:6:approval:bob:2026-12-18T01:00:00.000Z')
+})
+
+function memoryDomain() {
+  const tables = new Map()
+  const table = name => {
+    if (!tables.has(name)) tables.set(name, new Map())
+    const m = tables.get(name)
+    return {
+      get: k => m.get(k),
+      entries: () => m.entries(),
+      keys: () => m.keys(),
+      get size() { return m.size },
+      async put(k, v) { m.set(k, v) },
+      async delete(k) { return m.delete(k) },
+    }
+  }
+  return { name: 'test', table }
+}
+
+async function fakeRepo(binding, initial = {}) {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put(binding.workspaceId, binding)
+  for (const [key, value] of Object.entries(initial.tickets ?? {})) await repo.tickets.put(key, value)
+  for (const state of initial.poll_state ?? []) await repo.poll_state.put(state.workspaceId, state)
+  return repo
+}
+
+test('poller: first poll records a baseline, later polls ingest changes and advance the cursor', async () => {
+  const binding = { workspaceId: 'w1', enabled: true, project: { forge: 'github', repository: 'o/r' }, policy: {} }
+  const repo = await fakeRepo(binding)
+  const calls = []
+  const forge = {
+    async pollOpenObjects(repository) {
+      calls.push(['open', repository])
+      return { objects: [issue()] }
+    },
+    async pollChanges(repository, options) {
+      calls.push(['changes', repository, options])
+      return {
+        objects: [issue({ labels: ['ready-for-agent'], updatedAt: '2026-12-19T00:06:00.000Z' })],
+        comments: [],
+        reviews: [],
+        checks: [],
+      }
+    },
+  }
+  const events = []
+  const poller = createEventPoller({
+    repo,
+    forgeFor: () => forge,
+    ingest: async (b, event) => { events.push([b.workspaceId, event]) },
+    now: () => Date.parse('2026-12-19T00:05:00.000Z'),
+    intervalMs: 60000,
+  })
+  await poller.poll()
+  assert.equal(calls[0][0], 'open')
+  assert.equal(events.length, 0)
+  assert.equal(repo.poll_state.get('w1').since, '2026-12-19T00:05:00.000Z')
+  assert.equal(repo.snapshotsOfWorkspace('w1').length, 1)
+
+  await poller.poll()
+  assert.equal(calls[1][0], 'changes')
+  assert.equal(calls[1][2].since, new Date(Date.parse('2026-12-19T00:05:00.000Z') - POLL_OVERLAP_MS).toISOString())
+  assert.equal(events.length, 1)
+  assert.equal(events[0][1].kind, 'issue_labeled')
+  assert.equal(repo.poll_state.get('w1').since, '2026-12-19T00:05:00.000Z')
+})
+
+test('poller: failures keep the cursor and back off until the next attempt', async () => {
+  const binding = { workspaceId: 'w1', enabled: true, project: { forge: 'github', repository: 'o/r' }, policy: {} }
+  const repo = await fakeRepo(binding)
+  let clock = Date.parse('2026-12-19T00:05:00.000Z')
+  let fail = false
+  const forge = {
+    async pollOpenObjects() { return { objects: [] } },
+    async pollChanges() {
+      if (fail) throw new Error('boom')
+      return { objects: [], comments: [], reviews: [], checks: [] }
+    },
+  }
+  const poller = createEventPoller({
+    repo, forgeFor: () => forge, ingest: async () => {}, now: () => clock, intervalMs: 60000,
+  })
+  await poller.poll()
+  const before = repo.poll_state.get('w1').since
+  fail = true
+  clock += 60000
+  await poller.poll()
+  const failed = repo.poll_state.get('w1')
+  assert.equal(failed.since, before)
+  assert.equal(failed.failures, 1)
+  assert.match(failed.lastError, /boom/)
+  assert.equal(Date.parse(failed.skipUntil), clock + 120000)
+
+  // Inside the backoff window the platform is not called.
+  let called = 0
+  forge.pollChanges = async () => { called += 1; return { objects: [], comments: [], reviews: [], checks: [] } }
+  clock += 30000
+  await poller.poll()
+  assert.equal(called, 0)
+  clock += 100000
+  await poller.poll()
+  assert.equal(called, 1)
+  assert.equal(repo.poll_state.get('w1').failures, 0)
+})
+
+test('poller: tracked PRs are passed to the forge for reviews/checks', async () => {
+  const binding = { workspaceId: 'w1', enabled: true, project: { forge: 'github', repository: 'o/r' }, policy: {} }
+  const repo = await fakeRepo(binding, {
+    tickets: {
+      'w1|o/r|pr|6': { ticketId: 't6', workspaceId: 'w1', objectType: 'pr', number: 6, repository: 'o/r', source: { kind: 'run' }, headSha: 'sha-1', externalState: 'open', state: 'waiting_external' },
+      'w1|o/r|pr|7': { ticketId: 't7', workspaceId: 'w1', objectType: 'pr', number: 7, repository: 'o/r', source: { kind: 'external' }, externalState: 'open', state: 'tracking' },
+    },
+    poll_state: [{ workspaceId: 'w1', since: '2026-12-19T00:05:00.000Z', bootstrappedAt: BASE, updatedAt: BASE }],
+  })
+  let seen
+  const forge = {
+    async pollChanges(repository, options) {
+      seen = options
+      return { objects: [], comments: [], reviews: [], checks: [] }
+    },
+  }
+  const poller = createEventPoller({ repo, forgeFor: () => forge, ingest: async () => {}, now: () => Date.parse('2026-12-19T00:06:00.000Z') })
+  await poller.poll()
+  assert.deepEqual(seen.tracked.prs, [
+    { number: 6, headSha: 'sha-1', internal: true },
+    { number: 7, headSha: '', internal: false },
+  ])
+})
+
+test('poll events: label order alone is not a change; an approval in the same poll as a push is not lost', () => {
+  const sameOrderChanged = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE,
+    previous: snapshotOf(issue({ labels: ['a', 'b'] })),
+    observations: { objects: [issue({ labels: ['b', 'a'], updatedAt: '2026-12-19T00:20:00.000Z' })] },
+  })
+  assert.equal(sameOrderChanged.events.length, 0)
+
+  const prev = snapshotOf(pr({ approvedBy: [] }))
+  const result = buildPollEvents({
+    forge: 'gitlab', repository: 'g/p', baselineAt: BASE, previous: prev,
+    observations: {
+      objects: [pr({ headSha: 'sha-2', updatedAt: '2026-12-19T00:21:00.000Z' })],
+      approvals: [{ number: 6, approvedBy: ['bob'] }],
+    },
+  })
+  const kinds = result.events.map(e => e.kind).sort()
+  assert.deepEqual(kinds, ['pr_review_submitted', 'pr_synchronized'])
+  const approval = result.events.find(e => e.kind === 'pr_review_submitted')
+  assert.equal(approval.actor, 'bob')
+  assert.equal(approval.reviewState, 'approved')
+})
+
+test('poll events: history older than the baseline is not replayed as a comment/review/check', () => {
+  const prev = snapshotOf(pr())
+  const observations = {
+    objects: [],
+    comments: [
+      { objectType: 'pr', number: 6, id: 1, body: 'old', actor: 'bob', version: '2026-12-18T23:59:00.000Z' },
+      { objectType: 'pr', number: 6, id: 2, body: 'new', actor: 'bob', version: '2026-12-19T00:01:00.000Z' },
+    ],
+    reviews: [
+      { number: 6, reviewId: 1, reviewState: 'approved', actor: 'carol', version: '2026-12-18T23:00:00.000Z' },
+    ],
+    checks: [
+      { number: 6, headSha: 'sha-1', checkId: '1', checkName: 'ci', conclusion: 'failure', version: '2026-12-18T22:00:00.000Z' },
+    ],
+  }
+  const result = buildPollEvents({ forge: 'github', repository: 'o/r', baselineAt: BASE, previous: prev, observations })
+  assert.deepEqual(result.events.map(e => [e.kind, e.commentId]), [['pr_comment', 2]])
+})
+
+test('storage domain: every table name satisfies the backend naming rule', async () => {
+  const { superagentDomain } = await import('../lib/store/domain.js')
+  for (const name of Object.keys(superagentDomain.tables)) {
+    assert.match(name, /^[a-z][a-z0-9_]*$/, `table ${name} must match the storage backend UNIT_NAME_RE`)
+  }
+})

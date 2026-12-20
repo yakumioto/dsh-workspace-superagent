@@ -20,6 +20,6 @@ Stage 1 ran one internal flow end to end. Stage 2 adds requirement §8 stage 3: 
 ## Consequences
 
 - External PRs are tracked and reviewed but can never be written to; only `superagent_comment` is allowed.
-- The plugin never merges; the merge/close webhook is the only trigger for reclamation.
+- The plugin never merges; an observed merge/close event is the only trigger for reclamation.
 - Review runs are pinned to a commit; force-pushes before completion make the review `unverified`.
 - Stage 3 can add GitLab/Gitea adapters behind the same ForgePort without touching the core model.
