@@ -87,9 +87,18 @@ window.__ModuleLoader__.load({
       'field.workerTimeoutMs': 'Worker 超时（毫秒）',
       'field.reviewExternalPr': '只读审查外部 PR',
       'field.reclaimWorktrees': '自动回收 worktree',
-      'field.modelProvider': 'Provider',
-      'field.modelModel': '模型',
-      'field.modelHint': '留空则使用主机默认模型；两者需同时填写。',
+      'field.model': '模型',
+      'field.modelHint': '留空则跟随主机默认模型。',
+      'field.modelFollow': '跟随主机默认',
+      'field.modelStale': '{model}（不在模型目录中）',
+      'field.modelStaleHint': '当前选择的模型已不在 DSH 模型目录中，原值会保留；可以重新选择，或改为跟随主机默认。',
+      'field.modelEffort': '推理强度',
+      'field.modelEffortDefault': '默认',
+      'field.modelCatalogLoading': '正在读取模型目录…',
+      'field.modelCatalogFailed': '读取模型目录失败：{message}',
+      'field.modelCatalogEmpty': '模型目录中没有可用模型。',
+      'field.modelProviderAccount': 'DeepSeek 账号',
+      'field.modelGroupFailed': '{name} 的模型目录读取失败：{message}',
       'bot.enable': '绑定 DingTalk 机器人',
       'bot.hint': '一个机器人只服务一个工作区。',
       'field.botId': '机器人 ID',
@@ -195,9 +204,18 @@ window.__ModuleLoader__.load({
       'field.workerTimeoutMs': 'Worker timeout (ms)',
       'field.reviewExternalPr': 'Read-only review of external PRs',
       'field.reclaimWorktrees': 'Reclaim worktrees automatically',
-      'field.modelProvider': 'Provider',
-      'field.modelModel': 'Model',
-      'field.modelHint': 'Empty uses the host default; fill both or neither.',
+      'field.model': 'Model',
+      'field.modelHint': 'Empty follows the host default model.',
+      'field.modelFollow': 'Follow the host default',
+      'field.modelStale': '{model} (not in the model catalog)',
+      'field.modelStaleHint': 'The chosen model is not in the DSH model catalog right now; its value is kept. Pick another model or follow the host default.',
+      'field.modelEffort': 'Reasoning effort',
+      'field.modelEffortDefault': 'Default',
+      'field.modelCatalogLoading': 'Reading the model catalog…',
+      'field.modelCatalogFailed': 'Could not read the model catalog: {message}',
+      'field.modelCatalogEmpty': 'The model catalog lists no models.',
+      'field.modelProviderAccount': 'DeepSeek Account',
+      'field.modelGroupFailed': 'Could not read the models of {name}: {message}',
       'bot.enable': 'Bind a DingTalk bot',
       'bot.hint': 'One bot serves exactly one workspace.',
       'field.botId': 'Bot ID',
@@ -306,6 +324,39 @@ window.__ModuleLoader__.load({
     const listText = (value) => (Array.isArray(value) ? value.join(', ') : '')
     const parseList = (text) => String(text ?? '').split(',').map(item => item.trim()).filter(item => item !== '')
 
+    // One option value carries both ids, like the DSH model selector, so a
+    // provider or model id may contain anything but NUL.
+    const MODEL_KEY_SEP = '\u0000'
+    const modelKeyOf = (provider, model) => {
+      const p = String(provider ?? '').trim()
+      const m = String(model ?? '').trim()
+      // A partial pair is kept as-is so a save still reports the Host's
+      // "model requires both provider and model" instead of dropping it.
+      return p === '' && m === '' ? '' : `${p}${MODEL_KEY_SEP}${m}`
+    }
+    const splitModelKey = (key) => {
+      const at = String(key).indexOf(MODEL_KEY_SEP)
+      return at === -1 ? ['', ''] : [key.slice(0, at), key.slice(at + 1)]
+    }
+
+    /** The catalog entry for one provider/model pair, or undefined when it is stale. */
+    function findCatalogModel(catalog, provider, model) {
+      for (const group of catalog?.groups ?? []) {
+        if (group.id !== provider) continue
+        const hit = (group.models ?? []).find(candidate => candidate.id === model)
+        if (hit) return { group, model: hit }
+      }
+      return undefined
+    }
+
+    // Same provider order as DSH's own model selector: the two DeepSeek routes
+    // first, the rest in catalog order.
+    const PROVIDER_ORDER = ['deepseek-account', 'deepseek-official']
+    function orderedGroups(catalog) {
+      const rank = id => { const at = PROVIDER_ORDER.indexOf(id); return at === -1 ? PROVIDER_ORDER.length : at }
+      return [...(catalog?.groups ?? [])].sort((a, b) => rank(a.id) - rank(b.id))
+    }
+
     /** One workspace row in the form; every field is a string/bool so input changes are simple. */
     function fromConfig(config) {
       const rows = Array.isArray(config?.workspaces) ? config.workspaces : []
@@ -339,8 +390,8 @@ window.__ModuleLoader__.load({
         workerTimeoutMs: String(row.workerTimeoutMs ?? 1800000),
         reviewExternalPr: row.reviewExternalPr !== false,
         reclaimWorktrees: row.reclaimWorktrees !== false,
-        modelProvider: row.model?.provider ?? '',
-        modelModel: row.model?.model ?? '',
+        modelKey: modelKeyOf(row.model?.provider, row.model?.model),
+        modelEffort: typeof row.model?.reasoningEffort === 'string' ? row.model.reasoningEffort : '',
         bot: bot !== null,
         botId: bot?.botId ?? '',
         botPlatform: bot?.platform ?? 'dingtalk',
@@ -378,8 +429,11 @@ window.__ModuleLoader__.load({
             reviewExternalPr: row.reviewExternalPr,
             reclaimWorktrees: row.reclaimWorktrees,
           }
-          if (row.modelProvider.trim() !== '' || row.modelModel.trim() !== '') {
-            next.model = { provider: row.modelProvider.trim(), model: row.modelModel.trim() }
+          if (row.modelKey !== '') {
+            const [provider, model] = splitModelKey(row.modelKey)
+            // The effort field is always sent: an empty value means the
+            // model's default, which must clear a previously saved effort.
+            next.model = { provider, model, reasoningEffort: row.modelEffort.trim() }
           }
           if (row.bot) {
             next.bot = {
@@ -437,12 +491,15 @@ window.__ModuleLoader__.load({
     }
 
     function selectInput(id, value, options, onChange) {
+      const option = item => h('option', { key: item.value, value: item.value }, item.label)
       return h('select', {
         id,
         className: 'wsa-select',
         value,
         onChange: (event) => onChange(event.currentTarget.value),
-      }, options.map(option => h('option', { key: option.value, value: option.value }, option.label)))
+      }, options.map(item => (Array.isArray(item.options)
+        ? h('optgroup', { key: item.key ?? item.label, label: item.label }, item.options.map(option))
+        : option(item))))
     }
 
     function checkboxInput(id, checked, onChange, label) {
@@ -530,6 +587,8 @@ window.__ModuleLoader__.load({
     }
 
     function makePage(ctx) {
+      // Catalog text (badges) is LocalizedText; literal strings pass through.
+      const resolveText = text => (text == null ? '' : ctx.locale.resolveText(text))
       const call = async (endpoint, payload) => {
         const result = await ctx.connection.rpc.call(CHANNEL, endpoint, payload ?? {})
         if (!result.ok) throw result.error
@@ -550,8 +609,27 @@ window.__ModuleLoader__.load({
         const [requeueError, setRequeueError] = useState(null)
         const [requeueing, setRequeueing] = useState(null)
         const [tab, setTab] = useState('overview')
+        const [catalogPhase, setCatalogPhase] = useState('loading')
+        const [catalog, setCatalog] = useState(null)
+        const [catalogError, setCatalogError] = useState(null)
         const alive = useRef(true)
         useEffect(() => () => { alive.current = false }, [])
+
+        const loadCatalog = useCallback(async () => {
+          setCatalogPhase('loading')
+          setCatalogError(null)
+          try {
+            const result = await ctx.remote.models.catalog()
+            if (!result.ok) throw result.error
+            if (!alive.current) return
+            setCatalog(result.value ?? { groups: [] })
+            setCatalogPhase('ready')
+          } catch (error) {
+            if (!alive.current) return
+            setCatalogError(messageOf(error))
+            setCatalogPhase('failed')
+          }
+        }, [])
 
         const load = useCallback(async (attempts = 1) => {
           setLoadError(null)
@@ -577,7 +655,7 @@ window.__ModuleLoader__.load({
           }
         }, [])
 
-        useEffect(() => { void load() }, [load])
+        useEffect(() => { void load(); void loadCatalog() }, [load, loadCatalog])
 
         const dirty = useMemo(() => form !== null && initial !== null && JSON.stringify(form) !== JSON.stringify(initial), [form, initial])
 
@@ -586,6 +664,10 @@ window.__ModuleLoader__.load({
         const updateRow = (index, field, value) => setForm(current => ({
           ...current,
           workspaces: current.workspaces.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
+        }))
+        const patchRow = (index, patch) => setForm(current => ({
+          ...current,
+          workspaces: current.workspaces.map((row, i) => (i === index ? { ...row, ...patch } : row)),
         }))
         const addRow = () => setForm(current => ({
           ...current,
@@ -672,6 +754,12 @@ window.__ModuleLoader__.load({
         const presetItems = Array.isArray(state.options?.presets) ? state.options.presets : []
         const presetOptions = [...new Set(['standard', ...presetItems.map(item => item.id).filter(Boolean), ...form.workspaces.map(row => row.agentPreset).filter(Boolean)])]
         const credentials = state.credentials ?? {}
+        const catalogGroups = orderedGroups(catalog)
+        const catalogFailures = Array.isArray(catalog?.failures) ? catalog.failures : []
+        const failedProviders = new Set(catalogFailures.map(failure => failure.id))
+        const providerName = group => (group.id === 'deepseek-account' ? t('field.modelProviderAccount') : group.name)
+        const providerNameOfId = id => (id === 'deepseek-account' ? t('field.modelProviderAccount')
+          : catalogGroups.find(group => group.id === id)?.name ?? id)
         const issues = saveError?.details?.issues ?? []
         const issueMessages = issues.map(issue => issue.message).filter(Boolean)
 
@@ -748,6 +836,12 @@ window.__ModuleLoader__.load({
         const workspacesSection = (          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('workspaces.title')),
             h('p', { className: 'wsa-hint' }, t('general.pathHint')),
+            catalogPhase === 'loading' ? h('p', { className: 'wsa-hint' }, t('field.modelCatalogLoading')) : null,
+            catalogPhase === 'failed' ? h('p', { className: 'wsa-error', role: 'alert' }, t('field.modelCatalogFailed', { message: catalogError ?? '' })) : null,
+            catalogPhase === 'ready' && catalogGroups.length === 0 && catalogFailures.length === 0
+              ? h('p', { className: 'wsa-hint' }, t('field.modelCatalogEmpty')) : null,
+            ...catalogFailures.map(failure => h('p', { key: failure.id, className: 'wsa-error', role: 'status' },
+              t('field.modelGroupFailed', { name: providerNameOfId(failure.id), message: failure.message ?? '' }))),
             form.workspaces.length === 0 ? h('p', { className: 'wsa-hint' }, t('workspaces.empty')) : null,
             form.workspaces.map((row, index) => {
               const rowPrefix = makeId(prefix, 'w', index)
@@ -765,6 +859,56 @@ window.__ModuleLoader__.load({
                   textInput(id, value, v => updateRow(index, name, v), { placeholder: opts.placeholder, type: opts.kind === 'secret' ? 'password' : undefined }))
               }
               const presetChoices = presetOptions.includes(row.agentPreset) ? presetOptions : [...presetOptions, row.agentPreset]
+
+              const [modelProvider, modelName] = splitModelKey(row.modelKey)
+              const catalogReady = catalogPhase === 'ready'
+              const hit = catalogReady && row.modelKey !== '' ? findCatalogModel(catalog, modelProvider, modelName) : undefined
+              // A provider whose group lookup failed is absent from groups, so
+              // its saved model is unknown rather than stale.
+              const stale = catalogReady && row.modelKey !== '' && hit === undefined && !failedProviders.has(modelProvider)
+              const efforts = hit?.model?.reasoning?.efforts ?? []
+              const modelId = makeId(rowPrefix, 'model')
+              const effortId = makeId(rowPrefix, 'modelEffort')
+              const modelOptions = [{ value: '', label: t('field.modelFollow') }]
+              const savedLabel = `${providerNameOfId(modelProvider)} · ${modelName}`
+              if (stale) {
+                modelOptions.push({ value: row.modelKey, label: t('field.modelStale', { model: savedLabel }) })
+              } else if (row.modelKey !== '' && (stale || hit === undefined)) {
+                // The catalog is still loading, failed, or lacks this provider:
+                // show the saved value as-is so the dropdown never clears it.
+                modelOptions.push({ value: row.modelKey, label: savedLabel })
+              }
+              for (const group of catalogGroups) {
+                modelOptions.push({
+                  key: group.id,
+                  label: providerName(group),
+                  options: (group.models ?? []).map(model => ({
+                    value: modelKeyOf(group.id, model.id),
+                    label: model.name + (model.badge === undefined ? '' : ` · ${resolveText(model.badge.text)}`),
+                  })),
+                })
+              }
+              const effortOptions = [{ value: '', label: t('field.modelEffortDefault') }, ...efforts.map(effort => ({ value: effort.id, label: effort.name }))]
+              if (row.modelEffort !== '' && !efforts.some(effort => effort.id === row.modelEffort)) {
+                effortOptions.push({ value: row.modelEffort, label: row.modelEffort })
+              }
+              const modelHint = stale ? t('field.modelStaleHint') : t('field.modelHint')
+              const modelFields = h('div', { className: 'wsa-grid' },
+                h(Field, { id: modelId, label: t('field.model'), hint: modelHint },
+                  selectInput(modelId, row.modelKey, modelOptions, (value) => {
+                    if (value === '') {
+                      patchRow(index, { modelKey: '', modelEffort: '' })
+                      return
+                    }
+                    const [provider, model] = splitModelKey(value)
+                    const chosen = findCatalogModel(catalog, provider, model)
+                    patchRow(index, { modelKey: value, modelEffort: chosen?.model?.reasoning?.defaultEffort ?? '' })
+                  }),
+                ),
+                efforts.length === 0 ? null : h(Field, { id: effortId, label: t('field.modelEffort') },
+                  selectInput(effortId, row.modelEffort, effortOptions, value => updateRow(index, 'modelEffort', value)),
+                ),
+              )
               return h('div', { key: index, className: 'wsa-card' },
                 h('div', { className: 'wsa-rowhead' },
                   h('h4', { className: 'wsa-rowname' }, row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${row.workspacePath || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })),
@@ -790,10 +934,7 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reviewExternalPr'), row.reviewExternalPr, v => updateRow(index, 'reviewExternalPr', v), t('field.reviewExternalPr'))),
                   h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reclaimWorktrees'), row.reclaimWorktrees, v => updateRow(index, 'reclaimWorktrees', v), t('field.reclaimWorktrees'))),
                 ),
-                h('div', { className: 'wsa-grid' },
-                  field('modelProvider', t('field.modelProvider'), { hint: t('field.modelHint') }),
-                  field('modelModel', t('field.modelModel'), {}),
-                ),
+                modelFields,
                 h('div', { className: 'wsa-section' },
                   h('div', { className: 'wsa-rowhead' },
                     h('div', { style: { flex: '1 1 auto' } }, checkboxInput(makeId(rowPrefix, 'bot'), row.bot, v => updateRow(index, 'bot', v), t('bot.enable'))),
@@ -838,7 +979,7 @@ window.__ModuleLoader__.load({
               h('p', { className: 'wsa-intro' }, t('intro')),
             ),
             h('div', { className: 'wsa-toolbar' },
-              h('button', { type: 'button', className: 'wsa-btn', disabled: saving, onClick: () => { void load() } }, t('refresh')),
+              h('button', { type: 'button', className: 'wsa-btn', disabled: saving, onClick: () => { void load(); void loadCatalog() } }, t('refresh')),
             ),
           ),
           !writable ? h('p', { className: 'wsa-notice', role: 'status' }, t('readOnly')) : null,
@@ -923,7 +1064,7 @@ window.__ModuleLoader__.load({
 
     return {
       name: 'workspace-superagent',
-      inject: ['slots', 'locale', 'connection'],
+      inject: ['slots', 'locale', 'connection', 'remote', 'remote.models'],
       apply,
     }
   },

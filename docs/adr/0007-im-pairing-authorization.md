@@ -1,4 +1,4 @@
-# ADR 0005 — Pairing-code authorization, direct bot credentials and bot deletion
+# ADR 0007 — Pairing-code authorization, direct bot credentials and bot deletion
 
 Date: 2026-12-20 · Status: accepted · Stage: IM bot configuration
 

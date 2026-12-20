@@ -253,6 +253,32 @@ test('admin save preserves fields the page does not show', async () => {
     }],
   }, config)
   assert.deepEqual(next.workspaces[0].model, { provider: 'p2', model: 'm2' })
+
+  // The page sends the effort field; an empty one clears it to the model default.
+  const cleared = normalizeDraft({
+    webhookPath: '/superagent/github',
+    giteaWebhookPath: '/superagent/gitea',
+    gitlabWebhookPath: '/superagent/gitlab',
+    workspaces: [{
+      workspacePath: '/tmp/w1',
+      repository: 'o/r',
+      model: { provider: 'p', model: 'm', reasoningEffort: '' },
+    }],
+  }, config)
+  assert.deepEqual(cleared.workspaces[0].model, { provider: 'p', model: 'm' })
+
+  // A chosen effort is saved as given.
+  const chosen = normalizeDraft({
+    webhookPath: '/superagent/github',
+    giteaWebhookPath: '/superagent/gitea',
+    gitlabWebhookPath: '/superagent/gitlab',
+    workspaces: [{
+      workspacePath: '/tmp/w1',
+      repository: 'o/r',
+      model: { provider: 'p', model: 'm', reasoningEffort: 'low' },
+    }],
+  }, config)
+  assert.deepEqual(chosen.workspaces[0].model, { provider: 'p', model: 'm', reasoningEffort: 'low' })
 })
 
 test('admin save rejects a bot without botId and a negative poll interval', async () => {

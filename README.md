@@ -228,6 +228,15 @@ The page:
 - manages IM authorization: an authorization-code input plus **Add
   authorization** button (calls the owner-only admin RPC `authorize`) and the
   list of authorized users and groups, each removable (`revokeGrant`);
+- picks the model override from the DSH model catalog
+  (`ctx.remote.models.catalog()`, the same catalog as DSH's own model
+  selector): one dropdown grouped by provider, an empty "follow the host
+  default" choice that removes the `model` key, and a reasoning-effort dropdown
+  when the chosen model offers efforts (choosing "default" clears
+  `reasoningEffort` to the model's default). A saved provider/model that is no
+  longer in the catalog stays selected and is kept on save, with a warning;
+  when the catalog, or one provider's part of it, cannot be read the page says
+  so and keeps the saved value;
 - guards saves with a revision hash and surfaces schema/conflict errors.
 
 The IM bot block has an explicit **Remove bot** button (and the bind checkbox)
