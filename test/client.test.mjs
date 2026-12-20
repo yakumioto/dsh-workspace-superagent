@@ -1155,3 +1155,125 @@ test('prompt collapse labels exist in both locales', () => {
   assert.notEqual(zh['prompts.expand'], en['prompts.expand'])
   assert.notEqual(zh['prompts.collapse'], en['prompts.collapse'])
 })
+
+const UPDATE_INFO = {
+  supported: true,
+  repository: 'yakumioto/dsh-workspace-superagent',
+  current: 'c60b24b75554cafb0c64d1f2c80e51af4455025e',
+  latest: '5aa34bad5cbf096e64f681bc67ce024cdb500601',
+  available: true,
+  checkedAt: '2026-12-21T00:00:00Z',
+  error: null,
+}
+
+function makeUpdateCtx(update, overrides = {}) {
+  const state = {
+    config: { pollIntervalMs: 60000, workspaces: [] },
+    revision: 'r1',
+    writable: true,
+    options: {},
+    credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+    update,
+  }
+  const calls = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'checkUpdate') {
+      const next = { ...state.update, latest: '9999999999999999999999999999999999999999', available: true }
+      state.update = next
+      return { ok: true, value: next }
+    }
+    if (endpoint === 'updatePlugin') {
+      if (overrides.updateError) return { ok: false, error: overrides.updateError }
+      const next = { ...state.update, current: state.update.latest, available: false, checkedAt: '2026-12-21T00:05:00Z' }
+      state.update = next
+      return { ok: true, value: { updated: true, current: next.current, latest: next.latest, reload: { reloaded: true }, status: next } }
+    }
+    return { ok: true, value: {} }
+  })
+  return { ctx, calls, state }
+}
+
+async function renderUpdatePage(react, ctx) {
+  const mod = makeModule(react)
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  return { tree, element }
+}
+
+test('update section compares commits, checks for updates and applies the upgrade', async () => {
+  const react = makeReact()
+  const { ctx, calls } = makeUpdateCtx(structuredClone(UPDATE_INFO))
+  const { tree: first, element } = await renderUpdatePage(react, ctx)
+  const pageText = node => JSON.stringify(node)
+  assert.ok(pageText(first).includes('c60b24b75554'), 'shows the installed commit')
+  assert.ok(pageText(first).includes('5aa34bad5cbf'), 'shows the latest commit')
+  assert.ok(findAll(first, node => textOf(node.props?.children) === 'update.available').length > 0)
+  assert.ok(button(first, 'update.apply'), 'update button is present')
+
+  await button(first, 'update.check').props.onClick()
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  assert.ok(calls.some(call => call.endpoint === 'checkUpdate'))
+  assert.ok(pageText(tree).includes('999999999999'))
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.available').length > 0)
+
+  await button(tree, 'update.apply').props.onClick()
+  tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  assert.ok(calls.some(call => call.endpoint === 'updatePlugin'))
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.applied').length > 0)
+})
+
+test('update apply is disabled while the form has unsaved changes', async () => {
+  const react = makeReact()
+  const { ctx } = makeUpdateCtx(structuredClone(UPDATE_INFO))
+  const { tree, element } = await renderUpdatePage(react, ctx)
+  const poll = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs'))[0]
+  poll.props.onChange({ currentTarget: { value: '30000' } })
+  const dirtyTree = await react.render(element)
+  assert.equal(button(dirtyTree, 'update.apply').props.disabled, true)
+  assert.equal(button(dirtyTree, 'update.apply').props.title, 'update.dirty')
+})
+
+test('update section reports unsupported installs and failed updates', async () => {
+  const react = makeReact()
+  const { ctx } = makeUpdateCtx({ supported: false, available: false })
+  const { tree } = await renderUpdatePage(react, ctx)
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.unsupported').length > 0)
+  assert.equal(button(tree, 'update.apply'), undefined)
+
+  const react2 = makeReact()
+  const failing = makeUpdateCtx(structuredClone(UPDATE_INFO), { updateError: { code: 'superagent/update-failed', message: 'ERR_PNPM_FETCH_404' } })
+  const { tree: failedTree, element } = await renderUpdatePage(react2, failing.ctx)
+  await button(failedTree, 'update.apply').props.onClick()
+  let next = await react2.render(element)
+  await settle()
+  next = await react2.render(element)
+  const alert = findAll(next, node => node.props?.role === 'alert' && String(node.props?.className).includes('wsa-notice'))[0]
+  assert.ok(alert)
+  assert.match(textOf(alert.props.children), /update\.failed/)
+})
+
+test('update locale strings exist in both languages', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    for (const key of ['update.title', 'update.hint', 'update.current', 'update.latest', 'update.available', 'update.upToDate', 'update.unknown', 'update.unsupported', 'update.check', 'update.checking', 'update.apply', 'update.applying', 'update.applied', 'update.failed', 'update.checkFailed', 'update.dirty', 'update.checkedAt']) {
+      assert.equal(typeof dict[key], 'string', key)
+      assert.notEqual(dict[key], '', key)
+    }
+  }
+  assert.notEqual(zh['update.apply'], en['update.apply'])
+})

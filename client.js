@@ -41,6 +41,25 @@ window.__ModuleLoader__.load({
       'refresh': '刷新',
       'tab.overview': '总览',
       'tab.config': '配置',
+      'update.title': '插件更新',
+      'update.hint': '从安装来源的 Git 仓库检查是否有新提交；升级会更新 profile 中的插件并重新加载。',
+      'update.current': '当前提交',
+      'update.latest': '最新提交',
+      'update.available': '发现新版本。',
+      'update.upToDate': '已是最新版本。',
+      'update.unknown': '尚未检查更新。',
+      'update.currentUnknown': '无法确定当前安装的提交（lockfile 中没有记录）。',
+      'update.unsupported': '该安装不是 Git 来源（例如本地链接），无法在此升级。',
+      'update.check': '检查更新',
+      'update.checking': '正在检查…',
+      'update.apply': '立即升级',
+      'update.applying': '正在升级并重新加载…',
+      'update.applied': '已升级，插件正在重新加载，页面稍后刷新。',
+      'update.restartRequired': '已升级，需要重启 DSH 才能加载新版本。',
+      'update.failed': '升级失败：{message}',
+      'update.checkFailed': '检查更新失败：{message}',
+      'update.dirty': '请先保存或放弃未保存的修改，再升级插件。',
+      'update.checkedAt': '上次检查：{time}',
       'loading': '正在读取配置…',
       'loadFailed': '读取配置失败：{message}',
       'retry': '重试',
@@ -167,6 +186,25 @@ window.__ModuleLoader__.load({
       'refresh': 'Refresh',
       'tab.overview': 'Overview',
       'tab.config': 'Configuration',
+      'update.title': 'Plugin update',
+      'update.hint': 'Checks the Git repository this plugin was installed from for a newer commit; updating refreshes the plugin in the profile and reloads it.',
+      'update.current': 'Current commit',
+      'update.latest': 'Latest commit',
+      'update.available': 'A newer version is available.',
+      'update.upToDate': 'Up to date.',
+      'update.unknown': 'Not checked yet.',
+      'update.currentUnknown': 'Could not determine the installed commit (no record in the lockfile).',
+      'update.unsupported': 'This install is not from Git (for example a local link) and cannot update from here.',
+      'update.check': 'Check for updates',
+      'update.checking': 'Checking…',
+      'update.apply': 'Update now',
+      'update.applying': 'Updating and reloading…',
+      'update.applied': 'Updated. The plugin is reloading; the page refreshes shortly.',
+      'update.restartRequired': 'Updated. Restart DSH to load the new version.',
+      'update.failed': 'Update failed: {message}',
+      'update.checkFailed': 'Update check failed: {message}',
+      'update.dirty': 'Save or discard your unsaved changes before updating the plugin.',
+      'update.checkedAt': 'Last checked: {time}',
       'loading': 'Reading configuration…',
       'loadFailed': 'Could not read the configuration: {message}',
       'retry': 'Try again',
@@ -667,6 +705,9 @@ window.__ModuleLoader__.load({
         const [saved, setSaved] = useState(false)
         const [requeueError, setRequeueError] = useState(null)
         const [requeueing, setRequeueing] = useState(null)
+        const [updating, setUpdating] = useState(null)
+        const [updateError, setUpdateError] = useState(null)
+        const [updateNotice, setUpdateNotice] = useState(null)
         const [tab, setTab] = useState('overview')
         const [rowKeys, setRowKeys] = useState([])
         const [expandedRows, setExpandedRows] = useState(() => new Set())
@@ -709,6 +750,7 @@ window.__ModuleLoader__.load({
               setState(value)
               setForm(next)
               setInitial(next)
+              setUpdating(null)
               setRowKeys(next.workspaces.map(() => nextRowKey()))
               setExpandedRows(new Set())
               setExpandedAuth(new Set())
@@ -804,6 +846,75 @@ window.__ModuleLoader__.load({
             if (alive.current) setRequeueError(messageOf(error))
           } finally {
             if (alive.current) setRequeueing(null)
+          }
+        }
+
+        const updateInfo = state?.update ?? { supported: false, available: false }
+
+        const checkUpdate = async () => {
+          if (updating !== null) return
+          setUpdating('checking')
+          setUpdateError(null)
+          setUpdateNotice(null)
+          try {
+            const value = await call('checkUpdate')
+            if (!alive.current) return
+            setState(current => (current === null ? current : { ...current, update: value }))
+            setUpdateNotice(t(value?.available ? 'update.available' : 'update.upToDate'))
+          } catch (error) {
+            if (!alive.current) return
+            setUpdateError(t('update.checkFailed', { message: messageOf(error) }))
+          } finally {
+            if (alive.current) setUpdating(null)
+          }
+        }
+
+        const applyUpdate = async () => {
+          if (updating !== null || dirty) return
+          setUpdating('applying')
+          setUpdateError(null)
+          setUpdateNotice(null)
+          const appliedNotice = (reload) => {
+            if (reload && reload.reloaded === false && reload.restartRequired === true) return t('update.restartRequired')
+            return t('update.applied')
+          }
+          try {
+            const value = await call('updatePlugin')
+            if (!alive.current) return
+            setState(current => (current === null ? current : { ...current, update: value?.status ?? current.update }))
+            if (value?.updated === true) {
+              setUpdateNotice(appliedNotice(value.reload))
+              await load(8)
+            } else {
+              setUpdateNotice(t('update.upToDate'))
+            }
+          } catch (error) {
+            // The update reloads this plugin, so the response can be lost while
+            // the old instance unloads. Confirm against the new instance's commit.
+            if (error && typeof error === 'object' && typeof error.code === 'string') {
+              if (!alive.current) return
+              setUpdateError(t('update.failed', { message: messageOf(error) }))
+              return
+            }
+            let confirmed = false
+            for (let i = 0; i < 8 && !confirmed; i += 1) {
+              try {
+                const value = await call('describe')
+                if (value?.update?.current === updateInfo.latest) confirmed = true
+                else await new Promise(resolve => setTimeout(resolve, 500))
+              } catch {
+                await new Promise(resolve => setTimeout(resolve, 500))
+              }
+            }
+            if (!alive.current) return
+            if (confirmed) {
+              setUpdateNotice(t('update.applied'))
+              await load(8)
+            } else {
+              setUpdateError(t('update.failed', { message: messageOf(error) }))
+            }
+          } finally {
+            if (alive.current) setUpdating(null)
           }
         }
 
@@ -944,6 +1055,43 @@ window.__ModuleLoader__.load({
                 )
               })(),
             )),
+          ))
+        const updateSection = (          h('section', { className: 'wsa-section' },
+            h('h3', { className: 'wsa-heading' }, t('update.title')),
+            h('p', { className: 'wsa-hint' }, t('update.hint')),
+            h('div', { className: 'wsa-card' },
+              !updateInfo.supported
+                ? h('p', { className: 'wsa-hint' }, t('update.unsupported'))
+                : h(React.Fragment, null,
+                  h('div', { className: 'wsa-rowsub' },
+                    `${t('update.current')}: ${updateInfo.current ? updateInfo.current.slice(0, 12) : '—'}`
+                    + (updateInfo.latest ? ` · ${t('update.latest')}: ${updateInfo.latest.slice(0, 12)}` : '')),
+                  h('p', { className: 'wsa-hint' }, updateInfo.error
+                    ? t(updateInfo.error === 'installed-commit-unknown' ? 'update.currentUnknown' : 'update.checkFailed', { message: updateInfo.error })
+                    : updateInfo.available
+                      ? t('update.available')
+                      : updateInfo.checkedAt
+                        ? t('update.upToDate')
+                        : t('update.unknown')),
+                  updateInfo.checkedAt
+                    ? h('p', { className: 'wsa-hint' }, t('update.checkedAt', { time: updateInfo.checkedAt }))
+                    : null,
+                  h('div', { className: 'wsa-rowhead' },
+                    h('button', {
+                      type: 'button', className: 'wsa-btn', disabled: updating !== null,
+                      onClick: () => { void checkUpdate() },
+                    }, updating === 'checking' ? t('update.checking') : t('update.check')),
+                    h('button', {
+                      type: 'button', className: 'wsa-btn wsa-btn-primary',
+                      disabled: updating !== null || !updateInfo.available || dirty,
+                      title: dirty ? t('update.dirty') : undefined,
+                      onClick: () => { void applyUpdate() },
+                    }, updating === 'applying' ? t('update.applying') : t('update.apply')),
+                  ),
+                ),
+              updateNotice ? h('p', { className: 'wsa-notice', role: 'status' }, updateNotice) : null,
+              updateError ? h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, updateError) : null,
+            ),
           ))
         const promptsSection = (          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('prompts.title')),
@@ -1172,9 +1320,9 @@ window.__ModuleLoader__.load({
               : null,
           ) : null,
           tabBar,
-          props.tabs === true && tab === 'overview' ? statusSection : null,
+          props.tabs === true && tab === 'overview' ? h(React.Fragment, null, statusSection, updateSection) : null,
           props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, promptsSection, workspacesSection) : null,
-          props.tabs === true ? null : h(React.Fragment, null, statusSection, pollSection, promptsSection, workspacesSection),
+          props.tabs === true ? null : h(React.Fragment, null, statusSection, updateSection, pollSection, promptsSection, workspacesSection),
           h('div', { className: 'wsa-savebar' },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
             h('button', { type: 'button', className: 'wsa-btn', disabled: !dirty || saving, onClick: discard }, t('save.discard')),
