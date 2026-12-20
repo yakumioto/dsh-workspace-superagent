@@ -87,13 +87,25 @@ window.__ModuleLoader__.load({
       'bot.hint': '一个机器人只服务一个工作区。',
       'field.botId': '机器人 ID',
       'field.botPlatform': '平台',
-      'field.clientIdRef': 'Client ID 引用',
-      'field.clientSecretRef': 'Client Secret 引用',
-      'field.allowedUsers': '允许的用户',
-      'field.allowedGroups': '允许的群',
-      'field.allowedUsersHint': '逗号分隔的平台用户 ID。',
-      'field.allowedGroupsHint': '逗号分隔；留空表示不限群。',
+      'field.clientId': 'Client ID（AppKey）',
+      'field.clientSecret': 'Client Secret（AppSecret）',
       'field.botEnabled': '启用该机器人',
+      'field.botRemove': '移除机器人',
+      'auth.title': '授权',
+      'auth.hint': '未授权的会话会收到一次性授权码；在下方输入授权码即可授权该用户或该群。',
+      'auth.code': '授权码',
+      'auth.codePlaceholder': 'XXXXXX',
+      'auth.add': '添加授权',
+      'auth.adding': '正在添加…',
+      'auth.added': '已授权。',
+      'auth.failed': '授权失败：{message}',
+      'auth.grants': '已授权的用户与群',
+      'auth.noGrants': '还没有授权任何用户或群。',
+      'auth.type.user': '用户',
+      'auth.type.group': '群',
+      'auth.remove': '移除',
+      'auth.removed': '已移除授权。',
+      'auth.removeFailed': '移除授权失败：{message}',
       'credential.configured': '已配置',
       'credential.missing': '未配置',
       'credential.source': '来源：{source}',
@@ -176,13 +188,25 @@ window.__ModuleLoader__.load({
       'bot.hint': 'One bot serves exactly one workspace.',
       'field.botId': 'Bot ID',
       'field.botPlatform': 'Platform',
-      'field.clientIdRef': 'Client ID reference',
-      'field.clientSecretRef': 'Client Secret reference',
-      'field.allowedUsers': 'Allowed users',
-      'field.allowedGroups': 'Allowed groups',
-      'field.allowedUsersHint': 'Comma separated platform user ids.',
-      'field.allowedGroupsHint': 'Comma separated; empty means any group.',
+      'field.clientId': 'Client ID (AppKey)',
+      'field.clientSecret': 'Client Secret (AppSecret)',
       'field.botEnabled': 'Bot enabled',
+      'field.botRemove': 'Remove bot',
+      'auth.title': 'Authorization',
+      'auth.hint': 'Unauthorized conversations receive a one-time authorization code; enter it below to authorize that user or group.',
+      'auth.code': 'Authorization code',
+      'auth.codePlaceholder': 'XXXXXX',
+      'auth.add': 'Add authorization',
+      'auth.adding': 'Adding…',
+      'auth.added': 'Authorized.',
+      'auth.failed': 'Authorization failed: {message}',
+      'auth.grants': 'Authorized users and groups',
+      'auth.noGrants': 'No user or group is authorized yet.',
+      'auth.type.user': 'User',
+      'auth.type.group': 'Group',
+      'auth.remove': 'Remove',
+      'auth.removed': 'Authorization removed.',
+      'auth.removeFailed': 'Could not remove the authorization: {message}',
       'credential.configured': 'Configured',
       'credential.missing': 'Not configured',
       'credential.source': 'Source: {source}',
@@ -304,10 +328,8 @@ window.__ModuleLoader__.load({
         bot: bot !== null,
         botId: bot?.botId ?? '',
         botPlatform: bot?.platform ?? 'dingtalk',
-        clientIdRef: bot?.clientIdRef ?? '',
-        clientSecretRef: bot?.clientSecretRef ?? '',
-        botAllowedUsers: listText(bot?.allowedUsers ?? []),
-        botAllowedGroups: listText(bot?.allowedGroups ?? []),
+        clientId: bot?.clientId ?? bot?.clientIdRef ?? '',
+        clientSecret: bot?.clientSecret ?? bot?.clientSecretRef ?? '',
         botEnabled: bot?.enabled !== false,
       }
     }
@@ -345,10 +367,8 @@ window.__ModuleLoader__.load({
             next.bot = {
               botId: row.botId.trim(),
               platform: row.botPlatform,
-              clientIdRef: row.clientIdRef.trim(),
-              clientSecretRef: row.clientSecretRef.trim(),
-              allowedUsers: parseList(row.botAllowedUsers),
-              allowedGroups: parseList(row.botAllowedGroups),
+              clientId: row.clientId.trim(),
+              clientSecret: row.clientSecret.trim(),
               enabled: row.botEnabled,
             }
           }
@@ -409,6 +429,75 @@ window.__ModuleLoader__.load({
       return h('span', { className: 'wsa-cref', title: info.source ? t('credential.source', { source: info.source }) : undefined },
         h('span', { className: `wsa-dot ${ok ? 'wsa-dot-ok' : 'wsa-dot-missing'}` }),
         ok ? t('credential.configured') : t('credential.missing'))
+    }
+
+    function AuthorizationSection({ state, authState, call, t, alive }) {
+      const [code, setCode] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState(null)
+      const [notice, setNotice] = useState(null)
+      const authKey = authState.map(g => g.grantId).join('|')
+      const [local, setLocal] = useState({ key: authKey, grants: authState })
+      // Derive from the fresh describe result unless local edits match its key.
+      const grants = local.key === authKey ? local.grants : authState
+      const update = (next) => setLocal({ key: authKey, grants: next })
+
+      const add = async () => {
+        if (busy || code.trim() === '') return
+        setBusy(true); setError(null); setNotice(null)
+        try {
+          const value = await call('authorize', { code: code.trim() })
+          if (!alive.current) return
+          const grant = value?.grant
+          if (grant) update([...grants.filter(g => g.grantId !== grant.grantId), grant])
+          setCode('')
+          setNotice(t('auth.added'))
+        } catch (err) {
+          if (!alive.current) return
+          setError(t('auth.failed', { message: messageOf(err) }))
+        } finally {
+          if (alive.current) setBusy(false)
+        }
+      }
+      const remove = async (grantId) => {
+        setError(null); setNotice(null)
+        try {
+          await call('revokeGrant', { grantId })
+          if (!alive.current) return
+          update(grants.filter(g => g.grantId !== grantId))
+          setNotice(t('auth.removed'))
+        } catch (err) {
+          if (!alive.current) return
+          setError(t('auth.removeFailed', { message: messageOf(err) }))
+        }
+      }
+      const canManage = state.writable === true
+      return h('section', { className: 'wsa-section' },
+        h('h3', { className: 'wsa-heading' }, t('auth.title')),
+        h('p', { className: 'wsa-hint' }, t('auth.hint')),
+        h('div', { className: 'wsa-card' },
+          h('div', { className: 'wsa-grid' },
+            h(Field, { id: 'wsa-auth-code', label: t('auth.code') },
+              textInput('wsa-auth-code', code, setCode, { placeholder: t('auth.codePlaceholder') }),
+            ),
+            h('div', { className: 'wsa-field' },
+              h('label', { className: 'wsa-label', htmlFor: 'wsa-auth-add' }, ' '),
+              h('button', { id: 'wsa-auth-add', type: 'button', className: 'wsa-btn wsa-btn-primary', disabled: !canManage || busy || code.trim() === '', onClick: () => { void add() } },
+                busy ? t('auth.adding') : t('auth.add')),
+            ),
+          ),
+          notice ? h('p', { className: 'wsa-notice', role: 'status' }, notice) : null,
+          error ? h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, error) : null,
+          h('h4', { className: 'wsa-heading' }, t('auth.grants')),
+          grants.length === 0
+            ? h('p', { className: 'wsa-hint' }, t('auth.noGrants'))
+            : grants.map(grant => h('div', { key: grant.grantId, className: 'wsa-rowhead' },
+              h('span', { className: 'wsa-rowsub' },
+                `${t(grant.type === 'group' ? 'auth.type.group' : 'auth.type.user')} · ${grant.label && grant.label !== grant.targetId ? `${grant.label} (${grant.targetId})` : grant.targetId}`),
+              h('button', { type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: !canManage, onClick: () => { void remove(grant.grantId) } }, t('auth.remove')),
+            )),
+        ),
+      )
     }
 
     function makePage(ctx) {
@@ -607,7 +696,7 @@ window.__ModuleLoader__.load({
                     selectInput(id, value, opts.options, v => updateRow(index, name, v)))
                 }
                 return h(Field, { key: name, id, label, hint, error, wide: opts.wide, credential },
-                  textInput(id, value, v => updateRow(index, name, v), { placeholder: opts.placeholder }))
+                  textInput(id, value, v => updateRow(index, name, v), { placeholder: opts.placeholder, type: opts.kind === 'secret' ? 'password' : undefined }))
               }
               const presetChoices = presetOptions.includes(row.agentPreset) ? presetOptions : [...presetOptions, row.agentPreset]
               return h('div', { key: index, className: 'wsa-card' },
@@ -642,15 +731,16 @@ window.__ModuleLoader__.load({
                   field('modelModel', t('field.modelModel'), {}),
                 ),
                 h('div', { className: 'wsa-section' },
-                  checkboxInput(makeId(rowPrefix, 'bot'), row.bot, v => updateRow(index, 'bot', v), t('bot.enable')),
+                  h('div', { className: 'wsa-rowhead' },
+                    h('div', { style: { flex: '1 1 auto' } }, checkboxInput(makeId(rowPrefix, 'bot'), row.bot, v => updateRow(index, 'bot', v), t('bot.enable'))),
+                    row.bot ? h('button', { type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: !writable, onClick: () => updateRow(index, 'bot', false) }, t('field.botRemove')) : null,
+                  ),
                   h('p', { className: 'wsa-hint' }, t('bot.hint')),
                   row.bot ? h('div', { className: 'wsa-grid' },
                     field('botId', t('field.botId'), { placeholder: 'my-dingtalk-bot' }),
                     field('botPlatform', t('field.botPlatform'), { kind: 'select', options: PLATFORMS.map(p => ({ value: p, label: p })) }),
-                    field('clientIdRef', t('field.clientIdRef'), { credentialKey: 'clientIdRef' }),
-                    field('clientSecretRef', t('field.clientSecretRef'), { credentialKey: 'clientSecretRef' }),
-                    field('botAllowedUsers', t('field.allowedUsers'), { hint: t('field.allowedUsersHint') }),
-                    field('botAllowedGroups', t('field.allowedGroups'), { hint: t('field.allowedGroupsHint') }),
+                    field('clientId', t('field.clientId'), {}),
+                    field('clientSecret', t('field.clientSecret'), { kind: 'secret' }),
                     h('div', { className: 'wsa-field wsa-field-wide' }, checkboxInput(makeId(rowPrefix, 'botEnabled'), row.botEnabled, v => updateRow(index, 'botEnabled', v), t('field.botEnabled'))),
                   ) : null,
                 ),
@@ -660,6 +750,9 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'wsa-btn', onClick: addRow, disabled: !writable }, t('workspaces.add')),
             ),
           ))
+
+        const authStateOf = () => state.grants ?? state.status?.grants ?? []
+        const authSection = h(AuthorizationSection, { state, authState: authStateOf(), call, t, alive })
 
         const tabBar = props.tabs === true
           ? h('div', { className: 'wsa-tabs', role: 'tablist', 'aria-label': t('title') },
@@ -695,8 +788,8 @@ window.__ModuleLoader__.load({
           ) : null,
           tabBar,
           props.tabs === true && tab === 'overview' ? statusSection : null,
-          props.tabs === true && tab === 'config' ? h(React.Fragment, null, webhooksSection, workspacesSection) : null,
-          props.tabs === true ? null : h(React.Fragment, null, statusSection, webhooksSection, workspacesSection),
+          props.tabs === true && tab === 'config' ? h(React.Fragment, null, webhooksSection, workspacesSection, authSection) : null,
+          props.tabs === true ? null : h(React.Fragment, null, statusSection, webhooksSection, workspacesSection, authSection),
           h('div', { className: 'wsa-savebar' },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
             h('button', { type: 'button', className: 'wsa-btn', disabled: !dirty || saving, onClick: discard }, t('save.discard')),

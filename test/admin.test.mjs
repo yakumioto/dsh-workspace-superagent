@@ -73,7 +73,7 @@ test('admin save validates a complete draft, drops defaults, and commits it once
       triggerLabels: ['ready-for-agent'],
       maxConcurrency: '4',
       allowedIdentities: [' alice ', 'bob', 'alice'],
-      bot: { botId: 'b1', platform: 'dingtalk', clientIdRef: 'CID', clientSecretRef: 'CSEC', allowedUsers: ['u1'], allowedGroups: [], enabled: true },
+      bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', allowedUsers: ['u1'], allowedGroups: [], enabled: true },
     }],
   }
   const result = await admin.handle('save', { revision: described.value.revision, config: draft })
@@ -84,7 +84,11 @@ test('admin save validates a complete draft, drops defaults, and commits it once
   assert.deepEqual(saved.allowedIdentities, ['alice', 'bob'])
   assert.equal(saved.retryLimit, undefined)
   assert.equal(saved.bot.botId, 'b1')
+  assert.equal(saved.bot.clientId, 'APPKEY')
+  assert.equal(saved.bot.clientSecret, 'APPSECRET')
   assert.equal(saved.bot.allowedGroups, undefined)
+  assert.equal(saved.bot.allowedUsers, undefined)
+  assert.equal(saved.bot.clientIdRef, undefined)
 })
 
 test('admin save rejects an invalid draft and writes nothing', async () => {
@@ -187,7 +191,7 @@ test('revisionOf changes when the raw config changes', () => {
   assert.notEqual(revisionOf({ a: 1 }), revisionOf({ a: 2 }))
 })
 
-test('credential references named by a config are reported', async () => {
+test('credential references named by a config are reported; bot credentials are direct values, not references', async () => {
   const seen = []
   const config = {
     ...baseConfig,
@@ -196,7 +200,7 @@ test('credential references named by a config are reported', async () => {
       repository: 'o/r',
       tokenRef: 'GH_TOKEN',
       webhookSecretRef: 'WH_SECRET',
-      bot: { botId: 'b1', platform: 'dingtalk', clientIdRef: 'CID', clientSecretRef: 'CSEC' },
+      bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET' },
     }],
   }
   const { admin } = makeAdmin({
@@ -206,8 +210,8 @@ test('credential references named by a config are reported', async () => {
   })
   const result = await admin.handle('describe', {})
   assert.equal(result.ok, true)
-  assert.deepEqual(Object.keys(result.value.credentials).sort(), ['CID', 'CSEC', 'GH_TOKEN', 'WH_SECRET'])
-  assert.deepEqual([...new Set(seen)].sort(), ['CID', 'CSEC', 'GH_TOKEN', 'WH_SECRET'])
+  assert.deepEqual(Object.keys(result.value.credentials).sort(), ['GH_TOKEN', 'WH_SECRET'])
+  assert.deepEqual([...new Set(seen)].sort(), ['GH_TOKEN', 'WH_SECRET'])
 })
 
 
@@ -274,7 +278,7 @@ test('admin save rejects a bot without botId and duplicate webhook paths', async
       workspaces: [{
         workspacePath: '/tmp/w1',
         repository: 'o/r',
-        bot: { botId: '', platform: 'dingtalk', clientIdRef: 'CID', clientSecretRef: 'CSEC' },
+        bot: { botId: '', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET' },
       }],
     },
   })

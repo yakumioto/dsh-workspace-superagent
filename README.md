@@ -75,20 +75,46 @@ profile's `cordis.patch.yml` (or on the row) as shown below.
         bot:
           botId: my-dingtalk-bot
           platform: dingtalk
-          clientIdRef: DINGTALK_CLIENT_ID      # credential ref or env var
-          clientSecretRef: DINGTALK_CLIENT_SECRET
-          allowedUsers: [user-id]
+          clientId: APPKEY                       # DingTalk AppKey, the actual value
+          clientSecret: APPSECRET                # DingTalk AppSecret, the actual value (password input on the page)
           enabled: true
 ```
 
-Secrets are resolved through `ctx.credentials` (falling back to environment variables), never
-stored in tickets, logs or model context.
+One workspace has at most one bot. Bot credentials are stored directly in the bot config (the
+`clientId` / `clientSecret` fields). Existing configs that still store the same values under the
+legacy `clientIdRef` / `clientSecretRef` names are read as the actual values; no migration is
+required. Bot credentials never go to tickets, logs or model context (they pass through `redact`
+on the way out). Git/forge credential references (`tokenRef`, `webhookSecretRef`,
+`webhookSigningTokenRef`) are still resolved through `ctx.credentials` (falling back to
+environment variables).
+
+IM access is controlled by **pairing-code authorization**, not a whitelist. A message from a user
+or group with no grant is stored but not delivered to the Main Session; the bot replies in the
+same conversation with a one-time code:
+
+```
+你还没有权限，请在 DSH「工作区 SuperAgent」配置页输入授权码 XXXXXX，10 分钟内有效。
+```
+
+- A direct message (`conversationType === '1'`) authorizes its sender (`senderStaffId`).
+- A group message (`conversationType === '2'`) authorizes the whole group (`conversationId`,
+  labelled with `conversationTitle`).
+- Codes are short-lived (10 minutes), single-use, persisted in the storage domain, and reused
+  for the same target while unexpired.
+- An operator enters the code on the configuration page (owner-only admin RPC `authorize`);
+  grants are stored per workspace, so renaming the bot keeps them, and can be removed one by one
+  (`revokeGrant`). The next message from an authorized user or group enters the Main Session
+  immediately.
+- Removing the bot from the config (unbinding or removing the workspace row) deletes its durable
+  bot record together with that workspace's grants and codes; renaming `botId` replaces the
+  record and keeps the grants.
 
 ## What it does
 
 - **IM inbound (DingTalk Stream)**: each enabled bot connects with `dingtalk-stream`, ACKs the
   Stream frame synchronously with its `headers.messageId`, dedupes by that key durably, checks
-  `allowedUsers`/`allowedGroups`, and delivers the message to the workspace Main Session.
+  the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized
+  target), and delivers an authorized message to the workspace Main Session.
 - **Main Session**: answers questions, searches/reads issues, creates issues
   (`superagent_create_issue`, idempotent by title) and replies (`superagent_reply`). Tools
   `write/edit/apply_patch/bash/subagent/...` are removed with `tools.restrict`.
@@ -180,20 +206,29 @@ The page:
 
 - reads the effective config and the registered workspaces through the
   authenticated Connection RPC channel `/workspace-superagent-admin`;
-- shows service status (bindings, active and queued runs) and whether each
-  credential reference resolves (never the secret value);
+- shows service status (bindings, active and queued runs, configured IM bots)
+  and whether each credential reference resolves (never the secret value);
 - edits webhook paths and workspace rows (forge, repository, token/webhook
   references, trigger labels, concurrency, agent preset, model override, IM
-  bot binding) as one complete draft and saves it through the Host's
+  bot binding with direct `clientId`/`clientSecret` fields, the secret shown as
+  a password input) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile
   patch and restarts the plugin;
+- manages IM authorization: an authorization-code input plus **Add
+  authorization** button (calls the owner-only admin RPC `authorize`) and the
+  list of authorized users and groups, each removable (`revokeGrant`);
 - guards saves with a revision hash and surfaces schema/conflict errors.
 
-Removing a workspace row (or turning a bot off) disables that durable binding
-and bot at the next start, so its webhook events and IM messages stop; the
-ticket and run history stays. A field the page does not show (`ghCommand`, and
+The IM bot block has an explicit **Remove bot** button (and the bind checkbox)
+to unbind it. Removing a workspace row disables its durable binding at the next
+start (tickets and run history stay); removing the bot deletes its durable bot
+record and that workspace's grants and codes, so it disappears from the
+overview immediately. Renaming a workspace's `botId` replaces the old bot
+record and keeps the grants. Binding the same platform + `botId` in two
+workspaces is still refused. A field the page does not show (`ghCommand`, and
 a model's `reasoningEffort`) keeps the value the raw row carried.
 
 Saving a config restarts the plugin (the Config has no volatile fields); runs in
 progress go through the normal recovery path. The RPC channel requires an
 authenticated owner Peer — the existing anonymous webhook routes are unchanged.
+Admin RPC endpoints: `describe`, `status`, `save`, `authorize`, `revokeGrant`.

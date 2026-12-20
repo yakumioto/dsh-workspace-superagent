@@ -4,7 +4,7 @@ import { normalizeGithubEvent, verifyGithubSignature } from '../lib/forge/github
 import { evaluateAdmission, stateAfterEvent, isNewerVersion, afterRunEnd } from '../lib/core/ticket-logic.js'
 import { guardDecision } from '../lib/tools/guards.js'
 import { normalizeDingtalkFrame } from '../lib/im/dingtalk.js'
-import { isAllowedSender } from '../lib/im/types.js'
+import { authorizationTarget, isAuthorizedByGrants } from '../lib/im/types.js'
 import { redact } from '../lib/util/redact.js'
 
 const delivery = 'd-1'
@@ -171,15 +171,18 @@ test('dingtalk frame normalization uses frame messageId, senderStaffId and sessi
   assert.equal(msg.sender.platformUserId, 'u1')
   assert.equal(msg.replyTarget.expiresAt, 123)
   assert.equal(msg.replyTarget.url, 'https://hook')
+  assert.equal(msg.conversation.title, undefined)
 })
 
-test('allowed sender: empty allowedUsers rejects everyone; group whitelist applies only to groups', () => {
-  const bot = { allowedUsers: ['u1'], allowedGroups: ['g1'] }
-  assert.equal(isAllowedSender(bot, { sender: { platformUserId: 'u1' }, conversation: { type: 'dm', id: 'c' } }), true)
-  assert.equal(isAllowedSender({ allowedUsers: [] }, { sender: { platformUserId: 'u1' }, conversation: { type: 'dm', id: 'c' } }), false)
-  assert.equal(isAllowedSender(bot, { sender: { platformUserId: 'u2' }, conversation: { type: 'dm', id: 'c' } }), false)
-  assert.equal(isAllowedSender(bot, { sender: { platformUserId: 'u1' }, conversation: { type: 'group', id: 'g2' } }), false)
-  assert.equal(isAllowedSender(bot, { sender: { platformUserId: 'u1' }, conversation: { type: 'group', id: 'g1' } }), true)
+test('authorization: dm authorizes the sender, group authorizes the group; grants match by type and target', () => {
+  assert.deepEqual(authorizationTarget({ sender: { platformUserId: 'u1' }, conversation: { type: 'dm', id: 'c' } }), { type: 'user', targetId: 'u1', label: '' })
+  assert.deepEqual(authorizationTarget({ sender: { platformUserId: 'u1' }, conversation: { type: 'group', id: 'g1', title: 'T' } }), { type: 'group', targetId: 'g1', label: 'T' })
+  const grants = [{ type: 'user', targetId: 'u1' }, { type: 'group', targetId: 'g1' }]
+  assert.equal(isAuthorizedByGrants([], { sender: { platformUserId: 'u1' }, conversation: { type: 'dm', id: 'c' } }), false)
+  assert.equal(isAuthorizedByGrants(grants, { sender: { platformUserId: 'u1' }, conversation: { type: 'dm', id: 'c' } }), true)
+  assert.equal(isAuthorizedByGrants(grants, { sender: { platformUserId: 'u2' }, conversation: { type: 'dm', id: 'c' } }), false)
+  assert.equal(isAuthorizedByGrants(grants, { sender: { platformUserId: 'u1' }, conversation: { type: 'group', id: 'g2' } }), false)
+  assert.equal(isAuthorizedByGrants(grants, { sender: { platformUserId: 'u1' }, conversation: { type: 'group', id: 'g1' } }), true)
 })
 
 test('redact masks tokens and secrets', () => {
