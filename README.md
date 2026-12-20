@@ -71,6 +71,15 @@ for the evidence. Update with one of:
 DSH's plugin-page update action covers registry packages and commit-pinned Git copies only;
 a floating `github:` dependency such as this one has no update button.
 
+The plugin itself also offers an update: on the configuration page, a **Plugin update**
+section checks the remote repository every 30 minutes (`git ls-remote` HEAD against the
+commit recorded in the profile's `pnpm-lock.yaml`) and, when a newer commit exists,
+**Update now** runs `dsh plugin --profile <profile> update @local/dsh-workspace-superagent`
+and reloads the plugin through HMR. Only a floating Git install can update this way; a
+local `link:` or commit-pinned install shows "unsupported". The page shows the installed
+and latest commits, the last check time and any failure; the update is disabled while the
+configuration form has unsaved changes.
+
 ## Configuration
 
 ```yaml
@@ -204,6 +213,8 @@ same conversation with a one-time code:
 ```
 lib/index.js          plugin entry (apply/inject/Config), surface
 lib/config.js         Config schema
+lib/admin.js          operator RPC (config, grants, requeue)
+lib/update.js         plugin self-update (remote HEAD vs lockfile, dsh plugin update)
 lib/store/            storage domain (zod) + repo access
 lib/im/               IM contract + DingTalk Stream adapter
 lib/forge/            GitHub/Gitea/GitLab ForgePorts + poll event synthesis
@@ -284,6 +295,9 @@ The page:
   when the catalog, or one provider's part of it, cannot be read the page says
   so and keeps the saved value;
 - guards saves with a revision hash and surfaces schema/conflict errors.
+- shows a **Plugin update** section on the overview: the installed and latest Git
+  commits, the last check time, **Check for updates** and **Update now** (see
+  [Update](#update)).
 
 The IM bot block has an explicit **Remove bot** button (and the bind checkbox)
 to unbind it. Removing a workspace row disables its durable binding at the next
@@ -297,7 +311,11 @@ a model's `reasoningEffort`) keeps the value the raw row carried.
 Saving a config restarts the plugin (the Config has no volatile fields); runs in
 progress go through the normal recovery path. The RPC channel requires an
 authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`,
-`requeue`, `authorize`, `revokeGrant`. `describe` and `status` report grants per binding
+`requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`. `describe`
+includes the plugin update snapshot (`update`: supported, current, latest, available, checkedAt, error)
+and `checkUpdate` / `updatePlugin` return the same snapshot; `updatePlugin` rejects with
+`superagent/update-unsupported` for a non-Git install and `superagent/update-failed` when the
+update command fails. `describe` and `status` report grants per binding
 (`status.bindings[].grants`) rather than as one global list; `authorize` and `revokeGrant` accept
 an optional `workspaceId` that scopes the operation to that workspace (a code from another
 workspace is refused with `superagent/code-workspace-mismatch`, and a grant not in that workspace

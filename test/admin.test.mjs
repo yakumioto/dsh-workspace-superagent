@@ -386,3 +386,59 @@ test('admin status lists waiting tickets that an operator can requeue', async ()
   assert.deepEqual(result.value.waitingTickets.map(t => t.ticketId), ['w1|o/r|issue|2'])
   assert.equal(result.value.waitingTickets[0].waitReason, 'need info')
 })
+
+test('admin describe includes the updater snapshot and defaults when no updater is wired', async () => {
+  const { admin } = makeAdmin()
+  const described = await admin.handle('describe', {})
+  assert.equal(described.value.update.supported, false)
+  assert.equal(described.value.update.available, false)
+  assert.equal((await admin.handle('checkUpdate', {})).error.code, 'superagent/update-unsupported')
+  assert.equal((await admin.handle('updatePlugin', {})).error.code, 'superagent/update-unsupported')
+})
+
+test('admin checkUpdate and updatePlugin delegate to the updater and report its result', async () => {
+  const seen = []
+  let available = true
+  const updater = {
+    status: () => ({ supported: true, repository: 'yakumioto/dsh-workspace-superagent', current: 'old', latest: 'new', available }),
+    check: async () => { seen.push('check'); return updater.status() },
+    update: async () => {
+      seen.push('update')
+      available = false
+      return { updated: true, current: 'new', latest: 'new', reload: { reloaded: true }, status: updater.status() }
+    },
+  }
+  const { admin } = makeAdmin({ updater: () => updater })
+  const described = await admin.handle('describe', {})
+  assert.equal(described.value.update.supported, true)
+  assert.equal(described.value.update.available, true)
+
+  const checked = await admin.handle('checkUpdate', {})
+  assert.equal(checked.ok, true)
+  assert.equal(checked.value.latest, 'new')
+
+  const updated = await admin.handle('updatePlugin', {})
+  assert.equal(updated.ok, true)
+  assert.equal(updated.value.updated, true)
+  assert.equal(updated.value.current, 'new')
+  assert.equal(updated.value.reload.reloaded, true)
+  assert.equal(updated.value.status.available, false)
+  assert.deepEqual(seen, ['check', 'update'])
+})
+
+test('admin updatePlugin reports up-to-date, refused and failed updates', async () => {
+  const { admin: upToDate } = makeAdmin({ updater: () => ({ status: () => ({ supported: true, available: false }), check: async () => ({}), update: async () => ({ updated: false, reason: 'up-to-date' }) }) })
+  const current = await upToDate.handle('updatePlugin', {})
+  assert.equal(current.ok, true)
+  assert.equal(current.value.updated, false)
+  assert.equal(current.value.reason, 'up-to-date')
+
+  const { admin: unsupported } = makeAdmin({ updater: () => ({ status: () => ({ supported: false, available: false }), update: async () => ({ updated: false, reason: 'unsupported' }) }) })
+  assert.equal((await unsupported.handle('updatePlugin', {})).error.code, 'superagent/update-unsupported')
+
+  const { admin: failing } = makeAdmin({ updater: () => ({ status: () => ({ supported: true, available: true }), update: async () => ({ updated: false, reason: 'command-failed', message: 'ERR_PNPM_FETCH_404' }) }) })
+  const failed = await failing.handle('updatePlugin', {})
+  assert.equal(failed.ok, false)
+  assert.equal(failed.error.code, 'superagent/update-failed')
+  assert.match(failed.error.message, /ERR_PNPM_FETCH_404/)
+})
