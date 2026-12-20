@@ -276,9 +276,12 @@ function recorder(respond) {
   return { fetchImpl, calls }
 }
 
-test('worker guard denies platform CLIs and merge API calls, not ordinary commands', () => {
-  for (const command of ['glab mr merge 1', 'tea pulls merge 1', 'tea pr create --title x', 'glab mr create --title x', 'curl -X PUT https://git/api/v4/projects/1/merge_requests/2/merge', 'curl -X POST https://gitea/api/v1/repos/o/r/pulls/2/merge']) {
+test('worker guard denies platform merge CLIs and merge API calls; PR creation and ordinary commands pass', () => {
+  for (const command of ['glab mr merge 1', 'tea pulls merge 1', 'curl -X PUT https://git/api/v4/projects/1/merge_requests/2/merge', 'curl -X POST https://gitea/api/v1/repos/o/r/pulls/2/merge']) {
     assert.equal(guardDecision('bash', { command }, 'worker')?.kind, 'deny', command)
+  }
+  for (const command of ['tea pr create --title x', 'glab mr create --title x', 'gh pr create --title x']) {
+    assert.equal(guardDecision('bash', { command }, 'worker'), null, command)
   }
   assert.equal(guardDecision('bash', { command: 'npm test' }, 'worker'), null)
   assert.equal(guardDecision('bash', { command: 'glab mr view 1' }, 'worker'), null)

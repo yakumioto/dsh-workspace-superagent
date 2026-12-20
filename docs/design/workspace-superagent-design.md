@@ -268,14 +268,15 @@ RunRunner：
 
 ### 5.3 PR 跟进与来源判定
 
-- Worker 通过插件工具 `superagent_create_pr(ticketId, runId, branch, base, title, body)` 开 PR：插件先落 `CallIntent { runId, expectedExternal: { branch, headSha, base } }`，再调 ForgePort；成功记录 `prNumber` 与创建来源 Run。`CallIntent` 是来源判定的唯一依据，**不能**仅凭作者/分支名/正文引用判定内部 PR（需求 §4.2）。
-- 事件与回执谁先到都合并到同一张 PR Ticket：以 `(forge, repository, prNumber)` 定位；回执丢失时先查平台。
+- Worker 可以用插件工具 `superagent_create_pr(ticketId, runId, branch, base, title, body)` 开 PR（插件先落 `CallIntent { runId, expectedExternal: { branch, headSha, base } }`，再调 ForgePort，成功记录 `prNumber` 与创建来源 Run），也可以直接用平台 CLI（`gh pr create` / `glab mr create` / `tea pulls create`）。
+- 来源判定：PR 的 `headRef` 匹配插件工具已确认的 `CallIntent`，**或**匹配本工作区某个 work Run 的 `branch`（例如 `agent/issue-N`），即判定内部 PR。**不能**仅凭作者或正文引用判定；分支匹配只认本插件创建的 Run 分支。
+- 事件与回执谁先到都合并到同一张 PR Ticket：以 `(forge, repository, prNumber)` 定位；回执丢失时先查平台。已存在的 external PR Ticket 会在后续事件到达时按上述规则升级为内部；分支匹配的 PR 补写 `branch`/`worktreeId` 并与对应 Issue Ticket 建立 `implements`/`implemented-by` 双向链接。
 - 三类 PR：
-  - 内部（有 `CallIntent` 匹配）→ 关联 Issue Ticket；Review/CI 失败触发新 Worker 在原分支修复。
+  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败触发新 Worker 在原分支修复。
   - 外部（无匹配，确认由插件外提交者创建）→ 独立建票，可启动只读审查 Worker（无写权限、不沿用内部目录）。
   - 外部引用 Issue → 关联两票据，提示已有实现并核对是否重复开发；保留外部权限，不能写入其分支。
 - Review / CI 事件触发新 Run 前先读最新讨论与提交，避免重复处理已解决意见或过期 CI 结果（需求 §4.3）。
-- 合并**永远**由人完成：插件不提供 merge 工具，并在 `tools/pre-execute` 对 Worker 的 `bash` deny `git merge` / 合并 API；仅观察合并/关闭事件更新 Ticket（需求 §7.3）。
+- 合并**永远**由人完成：插件不提供 merge 工具，并在 `tools/pre-execute` 对 Worker 的 `bash` deny `git merge` / 平台 CLI merge / 合并 API；`git push` 与 `git rebase` 仍被拒（推送走 `superagent_push`）。`gh pr create` 等开 PR 命令不再拦截。仅观察合并/关闭事件更新 Ticket（需求 §7.3）。
 
 ### 5.4 外部 PR 审查隔离
 
@@ -330,6 +331,7 @@ RunRunner：
 - **身份与权限分离校验**：IM 用户（`allowedUsers`/`allowedGroups`，按平台稳定 ID）与 Git 事件来源各自校验；项目配置决定是否允许创建 Issue、执行开发、推送指定开发分支、创建 PR、发表审查意见（需求 §7.3）。
 - **主分支保护**：插件、Worker、Main Session 均无合并/自动合并/批准合并/发布/部署能力。工具层：Worker 的 `tools.restrict` 不留合并类工具；`tools/pre-execute` 对 `bash` 的 `git merge`/`git push` 到受保护分支 deny（`bash` 可能在插件工具外被用于推送到任意分支，因此推送必须走插件工具）。
 - **最小可行工具集**：Worker 默认用宿主 fs/bash 在 worktree 内读写 + 插件工具；外部 PR Worker 用 `read-only` 沙箱 + 无写工具。
+- **work Run 的沙箱**：work Run 在 `setup` 中显式写入 `sandbox/mode = danger-full-access` 并（可用时）`permissionPresets.set(session, 'danger-full-access')`，不依赖宿主 `defaultPreset` 自动生效（`approval/policy` 被钉为 `never` 后宿主不会再走「全新会话套默认预设」分支）。`review` Run 仍由 `permissionPresets.set(session, 'read-only')` 与工具拒绝两道隔离。
 - **凭据**：Bot ClientSecret、Git token 存 `credentialsRef`，不进模型上下文、票据摘要、普通日志（需求 §7.3）；向平台发布内容前过滤私聊敏感细节。
 - **沙箱**：Worker 的 `workspaceRoot` 随 `workingDirectory.set` 变为 worktree；插件自定义工具（JS 在 Host 内运行）不在沙箱内，需要受限时通过 `ctx.subprocess`/`ctx.sandbox` 并传入 `sandboxPolicy.resolve()` 结果（宿主调研 §5.1）。
 
@@ -411,7 +413,7 @@ RunRunner：
 
 钉钉 Bot → Main Session 建 Issue → 准入 → Run → Worker 开 PR（GitHub）→ Review 触发新 Run 在原分支修复 → 人手动合并。对应需求阶段 2，AT-01/02/03/05/09 覆盖。
 
-> **状态（2026-12-19）**：**已实现并跑通**。bundle 源码在本仓库（`package.json` + `cordis.patch.yml` + `lib/`），隔离 DSH_HOME 集成验证（mock LLM + 假 `gh` + 本地 webhook，`experiments/stage1/`）通过：IM 建 Issue、标签准入建 Run、Worker 在 `.worktrees/issue-1` 提交并 `superagent_push`/`superagent_create_pr` 开 PR（CallIntent 记来源）、Review 期间事件挂起并在 Run 结束后重评、新 Worker 同一分支修复、人工合并更新 PR Ticket；Main Session 工具面去 `bash`/写工具，Worker 的 `git push`/`merge`/`gh pr create` 被 `tools/pre-execute` 拒绝，重启后恢复同一 Main Session（不新建）。未覆盖：真实钉钉网关（阶段 0 已验）、真实 GitHub API、外部 PR 审查、目录回收与崩溃恢复（阶段 2）。
+> **状态（2026-12-19）**：**已实现并跑通**。bundle 源码在本仓库（`package.json` + `cordis.patch.yml` + `lib/`），隔离 DSH_HOME 集成验证（mock LLM + 假 `gh` + 本地 webhook，`experiments/stage1/`）通过：IM 建 Issue、标签准入建 Run、Worker 在 `.worktrees/issue-1` 提交并 `superagent_push`/`superagent_create_pr` 开 PR（CallIntent 记来源）、Review 期间事件挂起并在 Run 结束后重评、新 Worker 同一分支修复、人工合并更新 PR Ticket；Main Session 工具面去 `bash`/写工具，Worker 的 `git push`/`merge` 被 `tools/pre-execute` 拒绝（2026-12-20 起 `gh pr create` 等开 PR 命令放行，见 §5.3），重启后恢复同一 Main Session（不新建）。未覆盖：真实钉钉网关（阶段 0 已验）、真实 GitHub API、外部 PR 审查、目录回收与崩溃恢复（阶段 2）。
 
 ### 阶段 2 · 独立审查与异常
 
@@ -419,7 +421,7 @@ RunRunner：
 
 > **状态（2026-12-19）**：**已实现并通过隔离集成验证**。决策见 `docs/adr/0002-stage2-review-and-recovery.md`；证据见 `experiments/stage2/README.md`（mock LLM + 假 `gh` + 本地签名 webhook，隔离 `DSH_HOME`）与 `test/stage2.test.mjs`：
 > - 外部 PR 审查：detached `.worktrees/pr-<n>` 固定待审提交、`read-only` 预设 + 去掉 `bash`/写工具/`subagent`/插件写工具、`agent/pre-step` 把 `agent-instructions` 全部替换为base 分支 `AGENTS.md`；审查 Worker 只经 `superagent_comment` 发一条评论，自己不能推分支或开 PR。
-> - 来源判定：只有已确认的 `superagent_create_pr` CallIntent 回执使 PR Ticket `source.kind='run'`；事件先到、回执未落时标 `provenance-unknown` 挂起而不误开审查；回执到达后归并同一 Ticket；正文 Issue 引用只建上下文链接。
+> - 来源判定：已确认的 `superagent_create_pr` CallIntent 回执，**或** PR `headRef` 等于本工作区某个 work Run 的 `branch`（Worker 直接用 `gh pr create` 开 PR 的情形），使 PR Ticket `source.kind='run'`；事件先到、回执未落时标 `provenance-unknown` 挂起而不误开审查；回执到达后归并同一 Ticket；正文 Issue 引用只建上下文链接。
 > - 事件：delivery 重放为 duplicate；ISO 时间戳按同类比较，旧提交的 CI 失败与同 head 的 synchronize 被识别为过时；自身评论按 CallIntent `commentId` 抑制。
 > - 锁与并发：Ticket/分支锁覆盖 `queued`+`running`，`maxConcurrency` 改为排队而非拒绝（观测到 2 并发）；Run 结束时该 Ticket 的挂起事件合并为下一轮 Run。
 > - 重启：`running` Run 置 `interrupted`（Ticket `needs_human`），未确认的 PR 创建 intent 先查平台（确认则关联，否则 `unknown`）；未投递 IM 消息重启后重放；`queued` Run 继续排队。

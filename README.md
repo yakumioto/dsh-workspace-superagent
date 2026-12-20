@@ -108,10 +108,12 @@ stored in tickets, logs or model context.
   `workingDirectory.set`, sends the event/ticket/history prompt, and records `turn/end` +
   `superagent_report` as the result. No report → `unverified`.
 - **Plugin tools for Workers**: `superagent_push` (push the Run branch), `superagent_create_pr`
-  (writes a CallIntent ledger entry first; the PR ticket's `source.kind = 'run'` comes from
-  that record), `superagent_comment` (echo-suppressed comment), `superagent_report`.
-  Worker `bash` is denied `git push/merge/rebase` and `gh pr create`; `approval` policy is `never`
-  and `ask_user_question` is removed.
+  (writes a CallIntent ledger entry first), `superagent_comment` (echo-suppressed comment),
+  `superagent_report`. A Worker may also open its PR with `gh pr create` (or `glab mr create` /
+  `tea pulls create`); a PR whose head branch is a work Run's branch is still internal
+  (`source.kind = 'run'`, linked to the Issue). Worker `bash` is denied `git push/merge/rebase`
+  and forge merge commands; `approval` policy is `never`, `ask_user_question` is removed, and a
+  work Run's Session is pinned to `danger-full-access` (a review Run stays `read-only`).
 - **External PR review**: an external PR ticket is reviewed read-only — detached tree pinned to
   the reviewed commit, `read-only` permission preset, shell/write/subagent/plugin write tools
   removed, and every `agent-instructions` message replaced with the base branch's AGENTS.md.

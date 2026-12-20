@@ -147,12 +147,21 @@ test('old event version never overwrites newer state (same version does not rais
   assert.equal(isNewerVersion(undefined, 'x'), false)
 })
 
-test('worker guard denies merge, push, rebase, gh pr create; non-git commands and the main role pass', () => {
+test('worker guard denies merge, push, rebase and forge merges; gh pr create and non-git commands pass', () => {
   assert.equal(guardDecision('bash', { command: 'git merge main' }, 'worker').kind, 'deny')
   assert.equal(guardDecision('bash', { command: 'git push --force origin agent/x' }, 'worker').kind, 'deny')
   assert.equal(guardDecision('bash', { command: 'git push origin agent/issue-42' }, 'worker').kind, 'deny')
   assert.equal(guardDecision('bash', { command: 'git rebase main' }, 'worker').kind, 'deny')
-  assert.equal(guardDecision('bash', { command: 'gh pr create --title x' }, 'worker').kind, 'deny')
+  assert.equal(guardDecision('bash', { command: 'gh pr merge 8 --squash' }, 'worker').kind, 'deny')
+  assert.equal(guardDecision('bash', { command: 'glab mr merge 8' }, 'worker').kind, 'deny')
+  assert.equal(guardDecision('bash', { command: 'tea pulls merge 8' }, 'worker').kind, 'deny')
+  assert.equal(guardDecision('bash', { command: 'curl -X PUT https://api.github.com/repos/o/r/pulls/8/merge' }, 'worker').kind, 'deny')
+  // A Worker may open its PR with the platform CLI; provenance falls back to
+  // the Run branch instead of requiring a superagent_create_pr CallIntent.
+  assert.equal(guardDecision('bash', { command: 'gh pr create --title x' }, 'worker'), null)
+  assert.equal(guardDecision('bash', { command: 'gh pr create --title x --body y' }, 'worker'), null)
+  assert.equal(guardDecision('bash', { command: 'glab mr create --title x' }, 'worker'), null)
+  assert.equal(guardDecision('bash', { command: 'tea pulls create --title x' }, 'worker'), null)
   assert.equal(guardDecision('bash', { command: 'npm test' }, 'worker'), null)
   assert.equal(guardDecision('bash', { command: 'git merge main' }, 'main'), null)
 })

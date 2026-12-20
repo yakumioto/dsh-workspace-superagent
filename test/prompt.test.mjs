@@ -26,6 +26,9 @@ test('worker prompt carries event, ticket, branch, worktree, prior results and t
   assert.match(prompt, /superagent_report/)
   assert.match(prompt, /superagent_create_pr/)
   assert.match(prompt, /superagent_push/)
+  assert.match(prompt, /gh pr create/)
+  assert.doesNotMatch(prompt, /never open PRs/)
+  assert.doesNotMatch(prompt, /Do not use `git push` or `gh pr create`/)
   assert.match(prompt, /\/tmp\/repo\/\.worktrees\/issue-1/)
 })
 
