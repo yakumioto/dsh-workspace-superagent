@@ -314,6 +314,8 @@ window.__ModuleLoader__.load({
       .wsa-dot-missing { background: var(--dsw-alias-state-error-primary); }
       .wsa-cref { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
       .wsa-fieldhead { display: flex; align-items: center; gap: 8px; }
+      .wsa-auth-row { display: flex; align-items: center; gap: 8px; }
+      .wsa-auth-row .wsa-input { flex: 1 1 auto; width: auto; min-width: 0; }
       @media (max-width: 640px) { .wsa-grid { grid-template-columns: minmax(0, 1fr); } }
     `
 
@@ -562,12 +564,10 @@ window.__ModuleLoader__.load({
         h('h3', { className: 'wsa-heading' }, t('auth.title')),
         h('p', { className: 'wsa-hint' }, t('auth.hint')),
         h('div', { className: 'wsa-card' },
-          h('div', { className: 'wsa-grid' },
-            h(Field, { id: 'wsa-auth-code', label: t('auth.code') },
+          h('div', { className: 'wsa-field' },
+            h('label', { className: 'wsa-label', htmlFor: 'wsa-auth-code' }, t('auth.code')),
+            h('div', { className: 'wsa-auth-row' },
               textInput('wsa-auth-code', code, setCode, { placeholder: t('auth.codePlaceholder') }),
-            ),
-            h('div', { className: 'wsa-field' },
-              h('label', { className: 'wsa-label', htmlFor: 'wsa-auth-add' }, ' '),
               h('button', { id: 'wsa-auth-add', type: 'button', className: 'wsa-btn wsa-btn-primary', disabled: !canManage || busy || code.trim() === '', onClick: () => { void add() } },
                 busy ? t('auth.adding') : t('auth.add')),
             ),

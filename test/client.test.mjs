@@ -683,6 +683,12 @@ test('config page edits direct bot credentials and manages authorization codes a
   assert.equal(field(tree, 0, 'clientSecretRef'), undefined)
   assert.ok(findAll(tree, node => textOf(node.props?.children).includes('Alice')).length > 0, 'existing grant is listed')
 
+  // The code input and the add button share one row, so they line up.
+  const authRow = findAll(tree, node => node.props?.className === 'wsa-auth-row')[0]
+  assert.ok(authRow, 'authorization input and button are in one row')
+  assert.ok(findAll(authRow, node => node.props?.id === 'wsa-auth-code').length === 1)
+  assert.ok(findAll(authRow, node => node.props?.id === 'wsa-auth-add').length === 1)
+
   // Enter a code and add it.
   byId(tree, 'wsa-auth-code').props.onChange({ currentTarget: { value: 'ABC234' } })
   tree = await react.render(element)
