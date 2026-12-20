@@ -393,3 +393,126 @@ test('configuration page edits the three prompts and saves only non-empty ones',
   assert.deepEqual(save.payload.config.prompts, { worker: 'W1 {runId}', main: 'M1' })
   assert.equal('review' in save.payload.config.prompts, false)
 })
+
+test('config page edits direct bot credentials and manages authorization codes and grants', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const calls = []
+  let state = {
+    config: {
+      webhookPath: '/superagent/github',
+      giteaWebhookPath: '/superagent/gitea',
+      gitlabWebhookPath: '/superagent/gitlab',
+      workspaces: [{
+        workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', triggerLabels: [],
+        bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', enabled: true },
+      }],
+    },
+    revision: 'r1',
+    writable: true,
+    options: {},
+    credentials: {},
+    grants: [{ grantId: 'grant:u1', workspaceId: 'w1', type: 'user', targetId: 'u1', label: 'Alice' }],
+    status: { ready: true, bindings: [], bots: [], grants: [], activeRuns: 0, queuedRuns: 0 },
+  }
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'describe') return { ok: true, value: structuredClone(state) }
+    if (endpoint === 'authorize') {
+      const grant = { grantId: 'grant:g1', workspaceId: 'w1', type: 'group', targetId: 'g1', label: '测试群' }
+      state = { ...state, grants: [...state.grants, grant] }
+      return { ok: true, value: { grant } }
+    }
+    if (endpoint === 'revokeGrant') {
+      state = { ...state, grants: state.grants.filter(g => g.grantId !== payload.grantId) }
+      return { ok: true, value: { removed: true } }
+    }
+    if (endpoint === 'save') return { ok: true, value: { saved: true } }
+    return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
+  })
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  // Direct credential fields, with the secret as a password input; no whitelist fields.
+  assert.equal(field(tree, 0, 'clientId').props.value, 'APPKEY')
+  assert.equal(field(tree, 0, 'clientSecret').props.type, 'password')
+  assert.equal(field(tree, 0, 'botAllowedUsers'), undefined)
+  assert.equal(field(tree, 0, 'clientSecretRef'), undefined)
+  assert.ok(findAll(tree, node => textOf(node.props?.children).includes('Alice')).length > 0, 'existing grant is listed')
+
+  // Enter a code and add it.
+  byId(tree, 'wsa-auth-code').props.onChange({ currentTarget: { value: 'ABC234' } })
+  tree = await react.render(element)
+  await byId(tree, 'wsa-auth-add').props.onClick()
+  await settle()
+  tree = await react.render(element)
+  const authCall = calls.find(call => call.endpoint === 'authorize')
+  assert.deepEqual(authCall.payload, { code: 'ABC234' })
+  assert.ok(findAll(tree, node => textOf(node.props?.children).includes('测试群')).length > 0)
+
+  // Remove the user grant.
+  const removeUser = findAll(tree, node => node.type === 'button' && textOf(node.props.children) === 'auth.remove')[0]
+  await removeUser.props.onClick()
+  await settle()
+  tree = await react.render(element)
+  assert.equal(calls.find(call => call.endpoint === 'revokeGrant').payload.grantId, 'grant:u1')
+  assert.ok(findAll(tree, node => textOf(node.props?.children).includes('Alice')).length === 0)
+
+  // Editing credentials saves the direct values.
+  field(tree, 0, 'clientSecret').props.onChange({ currentTarget: { value: 'NEWSECRET' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  tree = await react.render(element)
+  const saved = calls.find(call => call.endpoint === 'save').payload.config.workspaces[0].bot
+  assert.equal(saved.clientId, 'APPKEY')
+  assert.equal(saved.clientSecret, 'NEWSECRET')
+  assert.equal(saved.clientIdRef, undefined)
+  assert.equal(saved.allowedUsers, undefined)
+})
+
+test('removing the bot from a workspace row drops its bot block from the saved draft', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const calls = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'describe') {
+      return {
+        ok: true,
+        value: {
+          config: {
+            webhookPath: '/superagent/github', giteaWebhookPath: '/superagent/gitea', gitlabWebhookPath: '/superagent/gitlab',
+            workspaces: [{
+              workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', triggerLabels: [],
+              bot: { botId: 'b1', platform: 'dingtalk', clientId: 'A', clientSecret: 'B', enabled: true },
+            }],
+          },
+          revision: 'r1', writable: true, options: {}, credentials: {}, grants: [], status: { ready: false },
+        },
+      }
+    }
+    if (endpoint === 'save') return { ok: true, value: { saved: true } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  const remove = button(tree, 'field.botRemove')
+  assert.ok(remove, 'the bot block has an explicit remove button')
+  remove.props.onClick()
+  tree = await react.render(element)
+  assert.equal(field(tree, 0, 'botId'), undefined)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  const saved = calls.find(call => call.endpoint === 'save').payload.config.workspaces[0]
+  assert.equal(saved.bot, undefined)
+})

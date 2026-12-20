@@ -21,9 +21,8 @@
             bot:
               botId: bot-1
               platform: dingtalk
-              clientIdRef: ""
-              clientSecretRef: ""
-              allowedUsers: [u1]
+              clientId: ""
+              clientSecret: ""
               enabled: true
 - insert:
     - id: sa3-gitea
