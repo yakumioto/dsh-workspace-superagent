@@ -16,7 +16,7 @@
 
 1. **形态**：一个本地 DSH plugin bundle（`@local/dsh-workspace-superagent`，源码在 `~/.local/share/dsh-bundles/dsh-workspace-superagent/`），以 Host 插件形式 `apply(ctx, config)`；不新增常驻进程（IM 长连接在插件内建立，长连接组件跑在 Host 进程里）。
 2. **状态按 Workspace 分片**：`WorkspaceSupervisor` 以 `workspaceId` 为键保存绑定、Ticket、Run、目录登记、事件游标。一 Workspace 一 Project，互不共享。
-3. **Main Session 用宿主自己的会话**：经 `sessionController.create({ cwd: workspace.path })` 创建（不传 `workspaceId`，不进入 Workspace 会话账本）并持久化 `sessionId`，同时 `workspace.detachSession(id)` 兜底；收到 IM 消息后用 `sessionController.prompt` 或 `agent.followup` 投递。Main Session 不进入 Workspace 成员列表，所以 GUI 的「新会话」不会把它当空白 Session 复用。能力集为完整工具集（见 ADR 0006）。
+3. **Main Session 用宿主自己的会话**：经 `sessionController.create({ cwd: workspace.path })` 创建（不传 `workspaceId`，不进入 Workspace 会话账本）并持久化 `sessionId`，同时 `workspace.detachSession(id)` 兜底；收到 IM 消息后用 `sessionController.prompt` 或 `agent.followup` 投递。Main Session 不进入 Workspace 成员列表，所以 GUI 的「新会话」不会把它当空白 Session 复用。Main Session 使用完整工具集（2026-12-20 起不再限制工具），不修改代码、只建 Issue 的职责由 `prompts.main` 约束。
 4. **Worker 用 `ctx.agents.create` 自建并持有 `AgentHandle`**：这是唯一能拿到 `dispose()` 的路径（宿主调研 §1.4、§9-1）。Runner 用新的 `sessionId` 创建会话，再 `ctx.workingDirectory.set(agent, worktreePath)` 迁移到 worktree——沿用 `sessionController.create({ workspaceId })` 会复用空白会话，不能保证「每 Run 全新 Session」（宿主调研 §1.4）。
 5. **「完成」不由空闲推断**：以 `turn/end.reason` + Worker 主动调用的 `superagent_report` 工具返回的结构化摘要为准；未收到报告即进入「待核对」（需求 §3.2、AT-12）。`agent/status idle` 与 `whenIdle()` 不作为业务成功依据（宿主调研 §3.1-3.2）。
 6. **IM 抽象**：`ImAdapter` 接口只暴露「入站归一化消息 → 出队回调」「按 replyTarget 发送」「停止」。平台差异（Stream/Webhook、ACK 语义、幂等键、回复上下文、身份字段）全部封装在适配器里；上层只认 `InboundMessage` 的稳定字段（钉钉调研 §8）。
@@ -241,7 +241,7 @@ export interface ImAdapter {
    - `superagent_search_issues(project, query)` / `superagent_get_ticket(...)`：只读查询（经 ForgePort）。
    - `superagent_create_issue(project, kind: 'feature'|'bug', title, body, acceptance?)`：插件做幂等（同标题/同描述重复请求返回已有 Issue 链接，需求 §2.3「已有同一需求时优先返回原链接」）、做权限校验、记录来源用户。
    - `superagent_reply(replyTargetRef, text)`：经 Outbox 发回 IM。
-3. Main Session 自 2026-12-20 起使用完整工具集（不再 `tools.restrict`）；它做什么由可配置的 `prompts.main` 说明。
+3. Main Session 自 2026-12-20 起使用完整工具集（不再 `tools.restrict`）；它做什么由可配置的 `prompts.main` 说明。默认 `prompts.main` 明确禁止 Main Session 修改代码或文件、执行开发命令；需要改代码的请求由它调用 `superagent_create_issue` 建单，再用 `superagent_reply` 把 Issue 链接回复给用户。
 4. 创建成功返回真实 Issue 编号和链接；失败/结果不明先经 ForgePort 查询核对，不因重试重复建单（需求 §2.3）。
 5. IM 创建的 Issue 与平台上直接创建的 Issue 进入同一准入流程；Bot 身份不替代原请求人的权限（需求 §2.3、§7.3）。
 

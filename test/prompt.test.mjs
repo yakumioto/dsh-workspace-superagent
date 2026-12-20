@@ -66,6 +66,18 @@ test('main prompt includes the IM header and the reply tool instruction', () => 
   assert.match(p, /answer questions, clarify, and create Issues/)
 })
 
+test('default main prompt forbids editing code and requires creating an Issue instead', () => {
+  const p = buildMainPrompt({
+    platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
+    sender: { platformUserId: 'u1' }, text: 'change the config page', ref: 'r1',
+  })
+  assert.match(DEFAULT_PROMPTS.main, /must not edit code or files/i)
+  assert.match(DEFAULT_PROMPTS.main, /must not run development commands/i)
+  assert.match(DEFAULT_PROMPTS.main, /superagent_create_issue/)
+  assert.match(DEFAULT_PROMPTS.main, /superagent_reply/)
+  assert.match(p, /superagent_create_issue/)
+})
+
 test('main prompt uses the configured template', () => {
   const p = buildMainPrompt({
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
