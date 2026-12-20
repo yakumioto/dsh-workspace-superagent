@@ -835,7 +835,7 @@ test('workspace cards are collapsible, collapsed by default, with accessible con
   tree = await react.render(element)
 
   // Every workspace starts collapsed, with the title row visible and fields hidden.
-  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined && String(node.props['aria-controls']).includes('-w-'))
   assert.equal(toggles.length, 2, 'one collapse toggle per workspace')
   for (const toggle of toggles) {
     assert.equal(toggle.props['aria-expanded'], 'false')
@@ -852,7 +852,7 @@ test('workspace cards are collapsible, collapsed by default, with accessible con
   // Expanding one workspace shows its fields but keeps the other one collapsed.
   toggles[0].props.onClick()
   tree = await react.render(element)
-  const after = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  const after = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined && String(node.props['aria-controls']).includes('-w-'))
   assert.equal(after[0].props['aria-expanded'], 'true')
   assert.equal(after[1].props['aria-expanded'], 'false')
   const panel0 = byId(tree, after[0].props['aria-controls'])
@@ -865,18 +865,18 @@ test('workspace cards are collapsible, collapsed by default, with accessible con
   tree = await react.render(element)
   after[0].props.onClick()
   tree = await react.render(element)
-  const collapsedAgain = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  const collapsedAgain = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined && String(node.props['aria-controls']).includes('-w-'))
   assert.equal(collapsedAgain[0].props['aria-expanded'], 'false')
   collapsedAgain[0].props.onClick()
   tree = await react.render(element)
   assert.equal(field(tree, 0, 'repository').props.value, 'o/r1-edited', 'value survives collapsing')
-  const reExpanded = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  const reExpanded = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined && String(node.props['aria-controls']).includes('-w-'))
   assert.equal(byId(tree, reExpanded[1].props['aria-controls']).props.hidden, true, 'other card stays collapsed')
 
   // Removing the first workspace drops its UI state cleanly.
   button(tree, 'workspaces.remove').props.onClick()
   tree = await react.render(element)
-  const afterRemove = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  const afterRemove = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined && String(node.props['aria-controls']).includes('-w-'))
   assert.equal(afterRemove.length, 1)
   assert.equal(afterRemove[0].props['aria-expanded'], 'false', 'remaining card keeps its collapsed state')
   assert.equal(byId(tree, afterRemove[0].props['aria-controls']).props.hidden, true)
@@ -908,12 +908,12 @@ test('discarding edits keeps workspace cards expandable and stops a stale expand
   discard.props.onClick()
   tree = await react.render(element)
 
-  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined && String(node.props['aria-controls']).includes('-w-'))
   assert.equal(toggles.length, 2)
   assert.equal(toggles[0].props['aria-expanded'], 'false', 'restored cards start collapsed')
   toggles[1].props.onClick()
   tree = await react.render(element)
-  const after = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  const after = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined && String(node.props['aria-controls']).includes('-w-'))
   assert.equal(after[1].props['aria-expanded'], 'true', 'restored card can expand')
   assert.equal(field(tree, 1, 'repository').props.value, 'o/r2')
 })
@@ -935,7 +935,7 @@ test('a newly added workspace expands by default without losing collapsed ones',
 
   button(tree, 'workspaces.add').props.onClick()
   tree = await react.render(element)
-  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined && String(node.props['aria-controls']).includes('-w-'))
   assert.equal(toggles.length, 2)
   assert.equal(toggles[0].props['aria-expanded'], 'false')
   assert.equal(toggles[1].props['aria-expanded'], 'true')
@@ -959,4 +959,75 @@ test('collapse labels exist in both locales', () => {
   }
   assert.notEqual(zh['workspaces.expand'], en['workspaces.expand'])
   assert.notEqual(zh['workspaces.collapse'], en['workspaces.collapse'])
+})
+
+test('prompt editors are collapsible, collapsed by default, with accessible controls', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', main: 'DEFAULT M' }
+  const state = {
+    config: { workspaces: [], prompts: { worker: 'W0' } },
+    revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
+    defaultPrompts,
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  const togglesOf = t => findAll(t, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  const promptOf = (t, role) => findAll(t, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-prompt-${role}`))[0]
+
+  // Every prompt starts collapsed, with the role title visible and its editor hidden.
+  let toggles = togglesOf(tree)
+  assert.equal(toggles.length, 3, 'one collapse toggle per prompt role')
+  for (const toggle of toggles) {
+    assert.equal(toggle.props['aria-expanded'], 'false')
+    assert.ok(toggle.props['aria-controls'], 'toggle points at its panel')
+    const panel = byId(tree, toggle.props['aria-controls'])
+    assert.ok(panel, 'aria-controls resolves to a rendered panel')
+    assert.equal(panel.props.hidden, true, 'collapsed prompt panel is hidden')
+  }
+  assert.equal(promptOf(tree, 'worker').props.value, 'W0')
+
+  // Expanding one prompt reveals only its editor and its restore-default button.
+  toggles[0].props.onClick()
+  tree = await react.render(element)
+  toggles = togglesOf(tree)
+  assert.equal(toggles[0].props['aria-expanded'], 'true')
+  assert.equal(toggles[1].props['aria-expanded'], 'false')
+  const panel0 = byId(tree, toggles[0].props['aria-controls'])
+  assert.equal(panel0.props.hidden, false)
+  assert.equal(byId(tree, toggles[1].props['aria-controls']).props.hidden, true)
+  assert.ok(findAll(panel0, node => node.type === 'textarea')[0])
+  assert.ok(findAll(panel0, node => node.type === 'button').some(node => textOf(node.props.children) === 'prompts.reset'))
+
+  // Editing, collapsing and re-expanding keeps the edited value.
+  promptOf(tree, 'worker').props.onChange({ currentTarget: { value: 'W1 {runId}' } })
+  tree = await react.render(element)
+  togglesOf(tree)[0].props.onClick()
+  tree = await react.render(element)
+  assert.equal(togglesOf(tree)[0].props['aria-expanded'], 'false')
+  togglesOf(tree)[0].props.onClick()
+  tree = await react.render(element)
+  assert.equal(promptOf(tree, 'worker').props.value, 'W1 {runId}', 'value survives collapsing')
+})
+
+test('prompt collapse labels exist in both locales', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    for (const key of ['prompts.expand', 'prompts.collapse']) {
+      assert.equal(typeof dict[key], 'string')
+      assert.notEqual(dict[key], '')
+    }
+  }
+  assert.notEqual(zh['prompts.expand'], en['prompts.expand'])
+  assert.notEqual(zh['prompts.collapse'], en['prompts.collapse'])
 })
