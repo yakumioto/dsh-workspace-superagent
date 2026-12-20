@@ -18,11 +18,11 @@
 
 **Run** — One model execution for a Ticket, with a fresh Worker Session. Run status: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted`, `unverified`. A Run without a Worker report is `unverified`. A Run has a purpose: `work` (Issue or internal PR) or `review` (external PR).
 
-**Worker** — The general-purpose agent of one Run. For a work Run it works only inside its worktree, commits on its branch, pushes through `superagent_push`, opens the PR through `superagent_create_pr`, and ends by calling `superagent_report`. A review Worker has no shell or write tools: it reads a detached review tree and may post one `superagent_comment`.
+**Worker** — The general-purpose agent of one Run with full access (`danger-full-access`) and the complete tool set, for both a work Run and a review Run; the instructions it follows come from the configurable prompt (`prompts.worker` / `prompts.review`). It ends by calling `superagent_report`; a review Worker reads a detached review tree and may post one `superagent_comment`. The plugin enforces no command or tool restriction on a Worker or on the Main Session.
 
 **Worktree** — A plugin-managed git worktree under `<project>/.worktrees/<slug>`. A development worktree is bound to one branch; a review worktree (`.worktrees/pr-<n>`) is detached at the reviewed commit. A worktree is retained after the Run ends; it is reclaimed automatically only when delivered and safe (merged PR, no queued/running Run, no live Session, clean tree, no open dependent ticket), never with `--force`. Merges always remain with a human.
 
-**CallIntent** — The ledger entry recorded before an external action (issue creation, PR creation, comment). A confirmed CallIntent receipt matching the PR is the only proof that a PR is internal; an unconfirmed PR-creation intent for a branch is `provenance-unknown`.
+**CallIntent** — The ledger entry recorded before an external action (issue creation, PR creation, comment). A confirmed CallIntent receipt matching the PR proves that a PR is internal; when the Worker opens the PR with the platform CLI there is no CallIntent, so a PR whose head branch is a work Run's `branch` is also internal (linked to the Run's Issue). An unconfirmed PR-creation intent for a branch is `provenance-unknown`. The PR author and body never prove provenance.
 
 **Admission** — The decision, made by pure rules, whether an Event should start a new Run: trigger labels (empty = no gate: an opened Issue starts a Run), allowed identities, ticket state, ticket/branch locks, PR provenance and retry limit. The bot's own comment echoes are suppressed on Issues and PRs alike. Concurrency does not deny admission: the Run is created queued.
 

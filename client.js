@@ -46,6 +46,15 @@ window.__ModuleLoader__.load({
       'poll.hint': '插件主动轮询 Git 平台 API，不需要入站回调；间隔单位为毫秒，0 表示关闭。',
       'poll.interval': '轮询间隔（毫秒）',
       'poll.intervalInvalid': '请填写不小于 0 的整数。',
+      'prompts.title': '提示词',
+      'prompts.hint': '留空则使用插件内置默认提示词。可用占位符：{repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}；Main 另有 {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}。',
+      'prompts.worker': 'Worker 提示词',
+      'prompts.workerHint': '工作 Run（Issue / 内部 PR）的指令部分。',
+      'prompts.review': 'Review 提示词',
+      'prompts.reviewHint': '外部 PR 审查 Run 的指令部分。',
+      'prompts.main': 'Main 提示词',
+      'prompts.mainHint': 'Main Session 回复 IM 消息的指令部分。',
+      'prompts.placeholder': '留空使用默认',
       'workspaces.title': '工作区',
       'workspaces.empty': '还没有绑定任何工作区。点击“添加工作区”开始。',
       'workspaces.add': '添加工作区',
@@ -130,6 +139,15 @@ window.__ModuleLoader__.load({
       'poll.hint': 'The plugin polls the Git platform API itself; no inbound callback is needed. Interval is in milliseconds; 0 disables polling.',
       'poll.interval': 'Poll interval (ms)',
       'poll.intervalInvalid': 'Enter a whole number >= 0.',
+      'prompts.title': 'Prompts',
+      'prompts.hint': 'Empty uses the built-in default. Placeholders: {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}; Main also has {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}.',
+      'prompts.worker': 'Worker prompt',
+      'prompts.workerHint': 'The instruction part for a work Run (Issue or internal PR).',
+      'prompts.review': 'Review prompt',
+      'prompts.reviewHint': 'The instruction part for an external-PR review Run.',
+      'prompts.main': 'Main prompt',
+      'prompts.mainHint': 'The instruction part for the Main Session answering an IM message.',
+      'prompts.placeholder': 'Empty uses the default',
       'workspaces.title': 'Workspaces',
       'workspaces.empty': 'No workspace is bound yet. Add one to start.',
       'workspaces.add': 'Add workspace',
@@ -216,6 +234,7 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; }
       .wsa-input:focus-visible, .wsa-select:focus-visible { box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
       .wsa-input[aria-invalid='true'] { border-color: var(--dsw-alias-state-error-primary); }
+      .wsa-textarea { height: auto; min-height: 76px; padding: 8px 10px; resize: vertical; font-family: var(--dsw-font-mono, ui-monospace, monospace); font-size: 12px; line-height: 18px; }
       .wsa-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
       .wsa-check input { width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); }
       .wsa-rowhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -262,6 +281,11 @@ window.__ModuleLoader__.load({
       const rows = Array.isArray(config?.workspaces) ? config.workspaces : []
       return {
         pollIntervalMs: String(config?.pollIntervalMs ?? 60000),
+        prompts: {
+          worker: typeof config?.prompts?.worker === 'string' ? config.prompts.worker : '',
+          review: typeof config?.prompts?.review === 'string' ? config.prompts.review : '',
+          main: typeof config?.prompts?.main === 'string' ? config.prompts.main : '',
+        },
         workspaces: rows.map(row => fromWorkspace(row)),
       }
     }
@@ -299,8 +323,14 @@ window.__ModuleLoader__.load({
     }
 
     function toConfig(form) {
+      const prompts = {}
+      for (const role of ['worker', 'review', 'main']) {
+        const value = form.prompts?.[role]
+        if (typeof value === 'string' && value.trim() !== '') prompts[role] = value
+      }
       const out = {
         pollIntervalMs: form.pollIntervalMs.trim() === '' ? undefined : form.pollIntervalMs.trim(),
+        ...(Object.keys(prompts).length > 0 ? { prompts } : {}),
         workspaces: form.workspaces.map(row => {
           const next = {
             workspacePath: row.workspacePath.trim(),
@@ -365,6 +395,17 @@ window.__ModuleLoader__.load({
         value,
         placeholder,
         'aria-invalid': invalid ? 'true' : undefined,
+        onChange: (event) => onChange(event.currentTarget.value),
+      })
+    }
+
+    function textareaInput(id, value, onChange, { placeholder, rows } = {}) {
+      return h('textarea', {
+        id,
+        className: 'wsa-input wsa-textarea',
+        value,
+        rows: rows ?? 4,
+        placeholder,
         onChange: (event) => onChange(event.currentTarget.value),
       })
     }
@@ -444,6 +485,7 @@ window.__ModuleLoader__.load({
         const dirty = useMemo(() => form !== null && initial !== null && JSON.stringify(form) !== JSON.stringify(initial), [form, initial])
 
         const updateGlobal = (field, value) => setForm(current => ({ ...current, [field]: value }))
+        const updatePrompt = (role, value) => setForm(current => ({ ...current, prompts: { ...current.prompts, [role]: value } }))
         const updateRow = (index, field, value) => setForm(current => ({
           ...current,
           workspaces: current.workspaces.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
@@ -572,6 +614,15 @@ window.__ModuleLoader__.load({
               })(),
             )),
           ))
+        const promptsSection = (          h('section', { className: 'wsa-section' },
+            h('h3', { className: 'wsa-heading' }, t('prompts.title')),
+            h('p', { className: 'wsa-hint' }, t('prompts.hint')),
+            h('div', { className: 'wsa-card' }, ['worker', 'review', 'main'].map(role => {
+              const id = makeId(prefix, 'prompt', role)
+              return h(Field, { key: role, id, label: t(`prompts.${role}`), hint: t(`prompts.${role}Hint`), wide: true },
+                textareaInput(id, form.prompts[role] ?? '', v => updatePrompt(role, v), { placeholder: t('prompts.placeholder'), rows: 5 }))
+            })),
+          ))
         const workspacesSection = (          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('workspaces.title')),
             h('p', { className: 'wsa-hint' }, t('general.pathHint')),
@@ -675,8 +726,8 @@ window.__ModuleLoader__.load({
           ) : null,
           tabBar,
           props.tabs === true && tab === 'overview' ? statusSection : null,
-          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, workspacesSection) : null,
-          props.tabs === true ? null : h(React.Fragment, null, statusSection, pollSection, workspacesSection),
+          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, promptsSection, workspacesSection) : null,
+          props.tabs === true ? null : h(React.Fragment, null, statusSection, pollSection, promptsSection, workspacesSection),
           h('div', { className: 'wsa-savebar' },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
             h('button', { type: 'button', className: 'wsa-btn', disabled: !dirty || saving, onClick: discard }, t('save.discard')),

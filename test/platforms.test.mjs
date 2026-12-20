@@ -4,7 +4,6 @@ import { evaluateAdmission } from '../lib/core/ticket-logic.js'
 import { createGiteaForge } from '../lib/forge/gitea.js'
 import { createGitlabForge } from '../lib/forge/gitlab.js'
 import { createGithubForge } from '../lib/forge/github.js'
-import { guardDecision } from '../lib/tools/guards.js'
 
 // ---- ForgePorts: assert the exact REST calls against a recording fetch ----
 
@@ -23,14 +22,6 @@ function recorder(respond) {
   }
   return { fetchImpl, calls }
 }
-
-test('worker guard denies platform CLIs and merge API calls, not ordinary commands', () => {
-  for (const command of ['glab mr merge 1', 'tea pulls merge 1', 'tea pr create --title x', 'glab mr create --title x', 'curl -X PUT https://git/api/v4/projects/1/merge_requests/2/merge', 'curl -X POST https://gitea/api/v1/repos/o/r/pulls/2/merge']) {
-    assert.equal(guardDecision('bash', { command }, 'worker')?.kind, 'deny', command)
-  }
-  assert.equal(guardDecision('bash', { command: 'npm test' }, 'worker'), null)
-  assert.equal(guardDecision('bash', { command: 'glab mr view 1' }, 'worker'), null)
-})
 
 test('gitea forge: whoami reads /user with the token header; gitlab whoami reads /user', async () => {
   const g = recorder(() => ({ body: { login: 'bot' } }))
