@@ -16,7 +16,7 @@
 
 1. **形态**：一个本地 DSH plugin bundle（`@local/dsh-workspace-superagent`，源码在 `~/.local/share/dsh-bundles/dsh-workspace-superagent/`），以 Host 插件形式 `apply(ctx, config)`；不新增常驻进程（IM 长连接在插件内建立，长连接组件跑在 Host 进程里）。
 2. **状态按 Workspace 分片**：`WorkspaceSupervisor` 以 `workspaceId` 为键保存绑定、Ticket、Run、目录登记、事件游标。一 Workspace 一 Project，互不共享。
-3. **Main Session 用宿主自己的会话**：经 `sessionController.create({ workspaceId })` 创建并持久化 `sessionId`；收到 IM 消息后用 `sessionController.prompt` 或 `agent.followup` 投递。Main Session 只拿到「只读 + 插件工具」的能力集。
+3. **Main Session 用宿主自己的会话**：经 `sessionController.create({ cwd: workspace.path })` 创建（不传 `workspaceId`，不进入 Workspace 会话账本）并持久化 `sessionId`，同时 `workspace.detachSession(id)` 兜底；收到 IM 消息后用 `sessionController.prompt` 或 `agent.followup` 投递。Main Session 不进入 Workspace 成员列表，所以 GUI 的「新会话」不会把它当空白 Session 复用。能力集为完整工具集（见 ADR 0006）。
 4. **Worker 用 `ctx.agents.create` 自建并持有 `AgentHandle`**：这是唯一能拿到 `dispose()` 的路径（宿主调研 §1.4、§9-1）。Runner 用新的 `sessionId` 创建会话，再 `ctx.workingDirectory.set(agent, worktreePath)` 迁移到 worktree——沿用 `sessionController.create({ workspaceId })` 会复用空白会话，不能保证「每 Run 全新 Session」（宿主调研 §1.4）。
 5. **「完成」不由空闲推断**：以 `turn/end.reason` + Worker 主动调用的 `superagent_report` 工具返回的结构化摘要为准；未收到报告即进入「待核对」（需求 §3.2、AT-12）。`agent/status idle` 与 `whenIdle()` 不作为业务成功依据（宿主调研 §3.1-3.2）。
 6. **IM 抽象**：`ImAdapter` 接口只暴露「入站归一化消息 → 出队回调」「按 replyTarget 发送」「停止」。平台差异（Stream/Webhook、ACK 语义、幂等键、回复上下文、身份字段）全部封装在适配器里；上层只认 `InboundMessage` 的稳定字段（钉钉调研 §8）。
@@ -172,7 +172,7 @@ export interface ImAdapter {
 
 | 需求能力 | 宿主的落点 | 我们的做法 | 依据 |
 |---|---|---|---|
-| 每 Workspace 一个常驻 Main Session | `sessionController.create({ workspaceId })`；`sessionController.prompt`；`agents.resume` | 启动/启用时按 `workspaceId` 恢复，不存在则创建并记录 `sessionId`；重启后按记录的 id 恢复；不接管手动会话 | 宿主调研 §1.4 |
+| 每 Workspace 一个常驻 Main Session | `sessionController.create({ cwd: workspace.path })` + `workspace.detachSession(id)`；`sessionController.prompt`；`agents.resume` | 启动/启用时按 `workspaceId` 恢复，不存在则创建并记录 `sessionId`；重启后按记录的 id 恢复；Main Session 不属于 Workspace 成员，GUI「新会话」的空白 Session 复用不会拿到它；不接管手动会话 | 宿主调研 §1.4、ADR 0008 |
 | 每 Run 全新 Worker Session | `ctx.agents.create({ sessionId: 新id, meta: { cwd: workspace.path, agentPreset }, setup })` → `AgentHandle` | 由 Runner 持有 handle，结束时 `handle.dispose()` | §1.4、§9-1 |
 | 独立工作目录 | `ctx.workingDirectory.set(agent, worktreePath)`；`tool-fs/tool-bash/agent-instructions/sandbox-policy` 随当前目录 | 创建后立即 set；4 件套跟随（AGENTS.md、沙箱、路径、skill） | §2.1-2.4 |
 | 完成/失败/取消信号 | `session/event` 的 `turn/start`、`turn/end.reason`、`agent/error`；`sessionController.wait`（`pendingInput`） | 订阅该 Worker sessionId 的事件；`turn/end` 记录终态；业务结果靠工具回执 | §3.1-3.2 |

@@ -114,8 +114,12 @@ same conversation with a one-time code:
   the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized
   target), and delivers an authorized message to the workspace Main Session.
 - **Main Session**: answers questions, searches/reads issues, creates issues
-  (`superagent_create_issue`, idempotent by title) and replies (`superagent_reply`). Tools
-  `write/edit/apply_patch/bash/subagent/...` are removed with `tools.restrict`.
+  (`superagent_create_issue`, idempotent by title) and replies (`superagent_reply`). It is created
+  with the workspace path as `cwd` and detached from the Workspace's session membership, so the
+  GUI's "New Session" blank-session reuse never picks it (until its first IM message it is blank).
+  If a bound Main Session already contains a human GUI message, the next start replaces it with a
+  fresh dedicated Main Session instead of delivering IM into it; a human's own GUI sessions are
+  never used for IM delivery.
 - **Git polling** (`pollIntervalMs`, default 60 s): the plugin calls the platform API itself
   (`issues?since=/updated_after=`, comments, reviews of tracked PRs, CI of their head commits),
   diffs each Issue/PR against the last snapshot, and turns the changes into the same normalized
