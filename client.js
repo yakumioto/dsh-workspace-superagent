@@ -59,6 +59,8 @@ window.__ModuleLoader__.load({
       'prompts.mainHint': 'Main Session 回复 IM 消息的指令部分。留空时的默认提示词已包含「不得修改代码或文件、只调用 superagent_create_issue 建单并回复 Issue 链接」的约束。',
       'prompts.placeholder': '留空使用默认',
       'prompts.reset': '恢复默认',
+      'prompts.expand': '展开提示词',
+      'prompts.collapse': '折叠提示词',
       'workspaces.title': '工作区',
       'workspaces.empty': '还没有绑定任何工作区。点击“添加工作区”开始。',
       'workspaces.add': '添加工作区',
@@ -183,6 +185,8 @@ window.__ModuleLoader__.load({
       'prompts.mainHint': 'The instruction part for the Main Session answering an IM message. The default used when empty already forbids editing code or files and requires creating an Issue with superagent_create_issue and replying with its link.',
       'prompts.placeholder': 'Empty uses the default',
       'prompts.reset': 'Restore default',
+      'prompts.expand': 'Expand prompt',
+      'prompts.collapse': 'Collapse prompt',
       'workspaces.title': 'Workspaces',
       'workspaces.empty': 'No workspace is bound yet. Add one to start.',
       'workspaces.add': 'Add workspace',
@@ -519,13 +523,14 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function textareaInput(id, value, onChange, { placeholder, rows } = {}) {
+    function textareaInput(id, value, onChange, { placeholder, rows, ariaLabel } = {}) {
       return h('textarea', {
         id,
         className: 'wsa-input wsa-textarea',
         value,
         rows: rows ?? 4,
         placeholder,
+        'aria-label': ariaLabel,
         onChange: (event) => onChange(event.currentTarget.value),
       })
     }
@@ -666,6 +671,7 @@ window.__ModuleLoader__.load({
         const [rowKeys, setRowKeys] = useState([])
         const [expandedRows, setExpandedRows] = useState(() => new Set())
         const [expandedAuth, setExpandedAuth] = useState(() => new Set())
+        const [expandedPrompts, setExpandedPrompts] = useState(() => new Set())
         const rowKeySeq = useRef(0)
         const nextRowKey = () => {
           rowKeySeq.current += 1
@@ -706,6 +712,7 @@ window.__ModuleLoader__.load({
               setRowKeys(next.workspaces.map(() => nextRowKey()))
               setExpandedRows(new Set())
               setExpandedAuth(new Set())
+              setExpandedPrompts(new Set())
               setPhase('ready')
               return
             } catch (error) {
@@ -769,12 +776,19 @@ window.__ModuleLoader__.load({
           else next.add(key)
           return next
         })
+        const togglePrompt = (role) => setExpandedPrompts(current => {
+          const next = new Set(current)
+          if (next.has(role)) next.delete(role)
+          else next.add(role)
+          return next
+        })
 
         const discard = () => {
           setForm(initial)
           setRowKeys(initial.workspaces.map(() => nextRowKey()))
           setExpandedRows(new Set())
           setExpandedAuth(new Set())
+          setExpandedPrompts(new Set())
           setSaveError(null)
           setSaved(false)
         }
@@ -936,17 +950,40 @@ window.__ModuleLoader__.load({
             h('p', { className: 'wsa-hint' }, t('prompts.hint')),
             h('div', { className: 'wsa-card' }, ['worker', 'review', 'main'].map(role => {
               const id = makeId(prefix, 'prompt', role)
+              const panelId = makeId(prefix, 'prompt', role, 'panel')
               const defaultText = typeof state.defaultPrompts?.[role] === 'string' ? state.defaultPrompts[role] : ''
               const value = form.prompts[role] ?? ''
-              return h(Field, { key: role, id, label: t(`prompts.${role}`), hint: t(`prompts.${role}Hint`), wide: true },
-                h('div', { className: 'wsa-prompt-tools' },
-                  h('button', {
-                    id: `${id}-reset`, type: 'button', className: 'wsa-btn',
-                    disabled: !writable || defaultText === '' || value === defaultText,
-                    onClick: () => updatePrompt(role, defaultText),
-                  }, t('prompts.reset')),
+              const expanded = expandedPrompts.has(role)
+              return h('div', { key: role, className: 'wsa-field wsa-field-wide' },
+                h('div', { className: 'wsa-rowhead' },
+                  h('h4', { className: 'wsa-rowname wsa-rowname-toggle' },
+                    h('button', {
+                      type: 'button',
+                      className: 'wsa-rowtoggle',
+                      'aria-expanded': expanded ? 'true' : 'false',
+                      'aria-controls': panelId,
+                      onClick: () => togglePrompt(role),
+                    },
+                      h('span', { className: 'wsa-chevron', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
+                      h('span', { className: 'wsa-rowtitle' }, t(`prompts.${role}`)),
+                      h('span', { className: 'wsa-sr' }, t(expanded ? 'prompts.collapse' : 'prompts.expand')),
+                    ),
+                  ),
                 ),
-                textareaInput(id, value, v => updatePrompt(role, v), { placeholder: t('prompts.placeholder'), rows: 5 }))
+                h('div', { id: panelId, className: 'wsa-stack', hidden: !expanded },
+                  h('div', { className: 'wsa-prompt-tools' },
+                    h('button', {
+                      id: `${id}-reset`, type: 'button', className: 'wsa-btn',
+                      disabled: !writable || defaultText === '' || value === defaultText,
+                      onClick: () => updatePrompt(role, defaultText),
+                    }, t('prompts.reset')),
+                  ),
+                  textareaInput(id, value, v => updatePrompt(role, v), {
+                    placeholder: t('prompts.placeholder'), rows: 5, ariaLabel: t(`prompts.${role}`),
+                  }),
+                  h('p', { className: 'wsa-hint' }, t(`prompts.${role}Hint`)),
+                ),
+              )
             })),
           ))
         const workspacesSection = (          h('section', { className: 'wsa-section' },
