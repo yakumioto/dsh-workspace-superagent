@@ -20,8 +20,8 @@ This forced two decisions that are costly to reverse and surprising without cont
    `isReadyForMerge` (lib/core/readiness.js) admits only open, non-draft, conflict-free PRs whose
    CI is `pass` or `none`. `unknown` never counts as ready; `none` (a project with no CI) does.
 2. **Readiness is polled, not evented.** GitHub computes `mergeable` asynchronously, Gitea has no
-   CI webhook, and no platform emits a "now mergeable" event. The service polls internal PRs every
-   `readinessPollMs` (default 60 s) and also on any PR webhook and after each Run; the poll is
+   CI status, and no platform emits a "now mergeable" event. The service polls internal PRs every
+   `readinessPollMs` (default 60 s) and also on any PR event and after each Run; the poll is
    serialized per process.
 3. **The plugin writes a closing keyword, never a close.** `superagent_create_pr` appends
    `Closes #<issue>` to the PR body (`withClosingReference`) unless an equivalent closing

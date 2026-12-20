@@ -437,6 +437,10 @@ GitHub、GitLab、Gitea 分别跑核心场景，记录版本、通过项、限�
 > - GitHub：沿用阶段 1/2（假 `gh` + 本地签名 webhook），本次未回归到真实 API。
 > - AT-15：合并与未合并关闭分别记录（`pr_merged` → `externalState=merged`、`pr_closed` → `closed`），相关 Issue 以真实 Issue 事件状态为准。
 
+### 阶段 4 · 主动轮询（取代 webhook）
+
+> **状态（2026-12-19）**：**已实现**。移除入站 webhook 路由与 webhook 密钥字段；插件按 `pollIntervalMs` 主动调用各平台 API（GitHub `gh api`、GitLab REST v4、Gitea REST v1），以快照 diff 产出与原 webhook 相同的事件，事件 id 稳定可去重。首次轮询只记录开放 Issue/PR 基线、不补发旧事件；失败保留游标并退避。决策与端点清单见 `docs/adr/0005-poll-git-platforms.md` 与 `docs/research/polling-git-platforms.md`；测试见 `test/polling.test.mjs` 与 `test/platforms.test.mjs`（各平台 poll 拉取）。Gitea 的 CI 状态改为每次轮询读取 commit status，失败 CI 可触发修复 Run。
+
 ### 首版范围之外
 
 跨工作区分派、跨仓库研发、独立模型客户端、重复 Issue 管理系统、预设多角色编队、常驻 Worker、IM 直接调度开发、独立审批中心、自动合并、发布部署（需求 §8）。
