@@ -832,6 +832,39 @@ test('workspace cards are collapsible, collapsed by default, with accessible con
   assert.equal(field(tree, 0, 'repository').props.value, 'o/r2')
 })
 
+test('discarding edits keeps workspace cards expandable and stops a stale expanded key', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r1' }, { workspacePath: '/tmp/w2', repository: 'o/r2' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  // Remove the first card and discard the change: the restored row must still
+  // have its own UI key and be expandable.
+  button(tree, 'workspaces.remove').props.onClick()
+  tree = await react.render(element)
+  const discard = findAll(tree, node => node.type === 'button' && textOf(node.props.children) === 'save.discard')[0]
+  discard.props.onClick()
+  tree = await react.render(element)
+
+  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(toggles.length, 2)
+  assert.equal(toggles[0].props['aria-expanded'], 'false', 'restored cards start collapsed')
+  toggles[1].props.onClick()
+  tree = await react.render(element)
+  const after = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(after[1].props['aria-expanded'], 'true', 'restored card can expand')
+  assert.equal(field(tree, 1, 'repository').props.value, 'o/r2')
+})
+
 test('a newly added workspace expands by default without losing collapsed ones', async () => {
   const react = makeReact()
   const mod = makeModule(react)

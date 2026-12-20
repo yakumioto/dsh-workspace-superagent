@@ -291,9 +291,11 @@ window.__ModuleLoader__.load({
       .wsa-check input { width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); }
       .wsa-rowhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
       .wsa-rowname { margin: 0; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 22px; font-weight: 500; }
+      .wsa-rowname-toggle { overflow: visible; }
       .wsa-rowtoggle { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 0; border: none; background: none; height: auto;
         color: inherit; font: inherit; text-align: left; cursor: pointer; }
       .wsa-rowtitle { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wsa-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
       .wsa-rowtoggle:hover:not(:disabled) { background: none; text-decoration: underline; text-underline-offset: 2px; }
       .wsa-rowtoggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
       .wsa-chevron { flex: none; width: 12px; font-size: 11px; line-height: 22px; color: var(--dsw-alias-label-tertiary); }
@@ -720,7 +722,13 @@ window.__ModuleLoader__.load({
           return next
         })
 
-        const discard = () => { setForm(initial); setSaveError(null); setSaved(false) }
+        const discard = () => {
+          setForm(initial)
+          setRowKeys(initial.workspaces.map(() => nextRowKey()))
+          setExpandedRows(new Set())
+          setSaveError(null)
+          setSaved(false)
+        }
 
         const requeue = async (ticketId) => {
           if (requeueing !== null) return
@@ -957,7 +965,7 @@ window.__ModuleLoader__.load({
               const title = row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${row.workspacePath || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })
               return h('div', { key, className: 'wsa-card' },
                 h('div', { className: 'wsa-rowhead' },
-                  h('h4', { className: 'wsa-rowname' },
+                  h('h4', { className: 'wsa-rowname wsa-rowname-toggle' },
                     h('button', {
                       type: 'button',
                       className: 'wsa-rowtoggle',
@@ -967,7 +975,7 @@ window.__ModuleLoader__.load({
                     },
                       h('span', { className: 'wsa-chevron', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
                       h('span', { className: 'wsa-rowtitle' }, title),
-                      h('span', { className: 'wsa-hint' }, t(expanded ? 'workspaces.collapse' : 'workspaces.expand')),
+                      h('span', { className: 'wsa-sr' }, t(expanded ? 'workspaces.collapse' : 'workspaces.expand')),
                     ),
                   ),
                   h('button', { type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: !writable, onClick: () => removeRow(index) }, t('workspaces.remove')),
