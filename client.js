@@ -768,13 +768,8 @@ window.__ModuleLoader__.load({
           ) : null,
           tabBar,
           props.tabs === true && tab === 'overview' ? statusSection : null,
-<<<<<<< HEAD
-          props.tabs === true && tab === 'config' ? h(React.Fragment, null, webhooksSection, workspacesSection, authSection) : null,
-          props.tabs === true ? null : h(React.Fragment, null, statusSection, webhooksSection, workspacesSection, authSection),
-=======
-          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, workspacesSection) : null,
-          props.tabs === true ? null : h(React.Fragment, null, statusSection, pollSection, workspacesSection),
->>>>>>> main
+          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, workspacesSection, authSection) : null,
+          props.tabs === true ? null : h(React.Fragment, null, statusSection, pollSection, workspacesSection, authSection),
           h('div', { className: 'wsa-savebar' },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
             h('button', { type: 'button', className: 'wsa-btn', disabled: !dirty || saving, onClick: discard }, t('save.discard')),
