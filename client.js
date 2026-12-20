@@ -35,6 +35,9 @@ window.__ModuleLoader__.load({
       'session': '会话 {id}',
       'status.bots': 'IM 机器人',
       'status.botStopped': '已停用',
+      'status.waiting': '等待中的 Ticket',
+      'status.requeue': '重新排队',
+      'status.requeueFailed': '重新排队失败：{message}',
       'refresh': '刷新',
       'tab.overview': '总览',
       'tab.config': '配置',
@@ -128,6 +131,9 @@ window.__ModuleLoader__.load({
       'session': 'Session {id}',
       'status.bots': 'IM bots',
       'status.botStopped': 'Stopped',
+      'status.waiting': 'Waiting tickets',
+      'status.requeue': 'Requeue',
+      'status.requeueFailed': 'Could not requeue: {message}',
       'refresh': 'Refresh',
       'tab.overview': 'Overview',
       'tab.config': 'Configuration',
@@ -452,6 +458,8 @@ window.__ModuleLoader__.load({
         const [saving, setSaving] = useState(false)
         const [saveError, setSaveError] = useState(null)
         const [saved, setSaved] = useState(false)
+        const [requeueError, setRequeueError] = useState(null)
+        const [requeueing, setRequeueing] = useState(null)
         const [tab, setTab] = useState('overview')
         const alive = useRef(true)
         useEffect(() => () => { alive.current = false }, [])
@@ -500,6 +508,20 @@ window.__ModuleLoader__.load({
         }))
 
         const discard = () => { setForm(initial); setSaveError(null); setSaved(false) }
+
+        const requeue = async (ticketId) => {
+          if (requeueing !== null) return
+          setRequeueing(ticketId)
+          setRequeueError(null)
+          try {
+            await call('requeue', { ticketId })
+            if (alive.current) await load()
+          } catch (error) {
+            if (alive.current) setRequeueError(messageOf(error))
+          } finally {
+            if (alive.current) setRequeueing(null)
+          }
+        }
 
         const save = async () => {
           if (saving || !dirty) return
@@ -597,6 +619,17 @@ window.__ModuleLoader__.load({
                   h('h4', { className: 'wsa-heading' }, t('status.bots')),
                   status.bots.map(bot => h('div', { key: bot.botId, className: 'wsa-rowsub' },
                     `${bot.botId} · ${bot.status && bot.status !== 'stopped' ? bot.status : t('status.botStopped')}`)))
+                : null,
+              status.ready && Array.isArray(status.waitingTickets) && status.waitingTickets.length > 0
+                ? h('div', { className: 'wsa-section' },
+                  h('h4', { className: 'wsa-heading' }, t('status.waiting')),
+                  requeueError ? h('p', { className: 'wsa-error', role: 'alert' }, t('status.requeueFailed', { message: requeueError })) : null,
+                  status.waitingTickets.map(ticket => h('div', { key: ticket.ticketId, className: 'wsa-rowhead' },
+                    h('span', { className: 'wsa-rowname' }, `${ticket.repository} ${ticket.objectType} #${ticket.number} · ${ticket.waitReason ?? ''}`),
+                    h('button', {
+                      type: 'button', className: 'wsa-btn', disabled: requeueing !== null,
+                      onClick: () => { void requeue(ticket.ticketId) },
+                    }, t('status.requeue')))))
                 : null,
             ),
           ))

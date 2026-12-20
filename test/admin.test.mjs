@@ -289,3 +289,66 @@ test('admin save accepts gitlab without an explicit host (runtime default)', () 
   }, baseConfig)
   assert.equal(next.workspaces[0].forge, 'gitlab')
 })
+
+test('admin requeue asks the service to requeue the ticket and reports the new Run', async () => {
+  const calls = []
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: {
+        allBindings: () => [{ workspaceId: 'w1', workspacePath: '/tmp/w1', project: { repository: 'o/r', forge: 'github', host: 'github.com' } }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+        ticketsOfState: () => [],
+      },
+      requeueTicket: async (ticketId) => {
+        calls.push(ticketId)
+        return { admit: true, reason: 'requeued', ticketId, runId: 'run-9', workspaceId: 'w1' }
+      },
+    }),
+  })
+  const result = await admin.handle('requeue', { ticketId: 'w1|o/r|issue|2' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value, { requeued: true, ticketId: 'w1|o/r|issue|2', runId: 'run-9' })
+  assert.deepEqual(calls, ['w1|o/r|issue|2'])
+})
+
+test('admin requeue refuses a ticket that is not waiting and reports a missing ticket', async () => {
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: { allBindings: () => [], activeRuns: () => [], queuedRuns: () => [], ticketsOfState: () => [] },
+      requeueTicket: async () => ({ admit: false, reason: 'ticket-not-waiting' }),
+    }),
+  })
+  const refused = await admin.handle('requeue', { ticketId: 'w1|o/r|issue|2' })
+  assert.equal(refused.ok, false)
+  assert.equal(refused.error.code, 'superagent/requeue-refused')
+  assert.equal(refused.error.details.reason, 'ticket-not-waiting')
+  assert.equal((await admin.handle('requeue', {})).error.code, 'superagent/invalid-request')
+})
+
+test('admin status lists waiting tickets that an operator can requeue', async () => {
+  const waiting = {
+    ticketId: 'w1|o/r|issue|2', workspaceId: 'w1', objectType: 'issue', number: 2, repository: 'o/r',
+    title: 'Fix', state: 'waiting_external', waitReason: 'need info', labels: [], links: [],
+  }
+  const externalPr = {
+    ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+    state: 'waiting_external', source: { kind: 'external' },
+  }
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: {
+        allBindings: () => [{ workspaceId: 'w1' }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+        ticketsOfState: () => [waiting, externalPr],
+      },
+    }),
+  })
+  const result = await admin.handle('status', {})
+  assert.deepEqual(result.value.waitingTickets.map(t => t.ticketId), ['w1|o/r|issue|2'])
+  assert.equal(result.value.waitingTickets[0].waitReason, 'need info')
+})
