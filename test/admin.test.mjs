@@ -3,9 +3,7 @@ import assert from 'node:assert/strict'
 import { createAdmin, createAdminRpc, normalizeDraft, revisionOf } from '../lib/admin.js'
 
 const baseConfig = {
-  webhookPath: '/superagent/github',
-  giteaWebhookPath: '/superagent/gitea',
-  gitlabWebhookPath: '/superagent/gitlab',
+  pollIntervalMs: 60000,
   workspaces: [{
     workspacePath: '/tmp/w1',
     repository: 'o/r',
@@ -63,9 +61,7 @@ test('admin save validates a complete draft, drops defaults, and commits it once
   const { admin, saves, current } = makeAdmin()
   const described = await admin.handle('describe', {})
   const draft = {
-    webhookPath: '/superagent/github',
-    giteaWebhookPath: '/superagent/gitea',
-    gitlabWebhookPath: '/superagent/gitlab',
+    pollIntervalMs: 30000,
     workspaces: [{
       workspacePath: '/tmp/w1',
       repository: 'o/r',
@@ -85,6 +81,7 @@ test('admin save validates a complete draft, drops defaults, and commits it once
   assert.equal(saved.retryLimit, undefined)
   assert.equal(saved.bot.botId, 'b1')
   assert.equal(saved.bot.allowedGroups, undefined)
+  assert.equal(current().pollIntervalMs, 30000)
 })
 
 test('admin save rejects an invalid draft and writes nothing', async () => {
@@ -93,9 +90,7 @@ test('admin save rejects an invalid draft and writes nothing', async () => {
   const result = await admin.handle('save', {
     revision: described.value.revision,
     config: {
-      webhookPath: 'superagent/github',
-      giteaWebhookPath: '/superagent/gitea',
-      gitlabWebhookPath: '/superagent/gitlab',
+      pollIntervalMs: -1,
       workspaces: [
         { workspacePath: 'relative/path', repository: '' },
         { workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitea' },
@@ -106,7 +101,7 @@ test('admin save rejects an invalid draft and writes nothing', async () => {
   assert.equal(result.ok, false)
   assert.equal(result.error.code, 'superagent/invalid-config')
   const paths = result.error.details.issues.map(issue => issue.path)
-  assert.ok(paths.includes('webhookPath'))
+  assert.ok(paths.includes('pollIntervalMs'))
   assert.ok(paths.includes('workspaces.0.workspacePath'))
   assert.ok(paths.includes('workspaces.0.repository'))
   assert.ok(paths.includes('workspaces.1.host'), 'gitea needs a host')
@@ -122,7 +117,7 @@ test('admin save refuses a stale revision as a conflict', async () => {
     // The profile changed after the page read its revision: the editor hands
     // the save the new raw config.
     saveConfig: async (change) => {
-      change({ ...baseConfig, webhookPath: '/other' })
+      change({ ...baseConfig, pollIntervalMs: 1000 })
       committed += 1
     },
   })
@@ -170,11 +165,10 @@ test('admin status without a running service is a not-ready snapshot', async () 
 test('normalizeDraft keeps unknown top-level fields and reports a missing directory', () => {
   const current = { ...baseConfig, custom: { keep: true } }
   const next = normalizeDraft({
-    webhookPath: '/superagent/github',
-    giteaWebhookPath: '/superagent/gitea',
-    gitlabWebhookPath: '/superagent/gitlab',
+    pollIntervalMs: 45000,
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
   }, current, { directoryExists: path => path === '/tmp/w1' })
+  assert.equal(next.pollIntervalMs, 45000)
   assert.deepEqual(next.custom, { keep: true })
   assert.throws(
     () => normalizeDraft({ workspaces: [{ workspacePath: '/tmp/missing', repository: 'o/r' }] }, current, { directoryExists: () => false }),
@@ -195,7 +189,6 @@ test('credential references named by a config are reported', async () => {
       workspacePath: '/tmp/w1',
       repository: 'o/r',
       tokenRef: 'GH_TOKEN',
-      webhookSecretRef: 'WH_SECRET',
       bot: { botId: 'b1', platform: 'dingtalk', clientIdRef: 'CID', clientSecretRef: 'CSEC' },
     }],
   }
@@ -206,8 +199,8 @@ test('credential references named by a config are reported', async () => {
   })
   const result = await admin.handle('describe', {})
   assert.equal(result.ok, true)
-  assert.deepEqual(Object.keys(result.value.credentials).sort(), ['CID', 'CSEC', 'GH_TOKEN', 'WH_SECRET'])
-  assert.deepEqual([...new Set(seen)].sort(), ['CID', 'CSEC', 'GH_TOKEN', 'WH_SECRET'])
+  assert.deepEqual(Object.keys(result.value.credentials).sort(), ['CID', 'CSEC', 'GH_TOKEN'])
+  assert.deepEqual([...new Set(seen)].sort(), ['CID', 'CSEC', 'GH_TOKEN'])
 })
 
 
@@ -232,9 +225,7 @@ test('admin save preserves fields the page does not show', async () => {
   const result = await admin.handle('save', {
     revision: described.value.revision,
     config: {
-      webhookPath: '/superagent/github',
-      giteaWebhookPath: '/superagent/gitea',
-      gitlabWebhookPath: '/superagent/gitlab',
+      pollIntervalMs: 60000,
       workspaces: [{
         workspacePath: '/tmp/w1',
         repository: 'o/r',
@@ -250,9 +241,7 @@ test('admin save preserves fields the page does not show', async () => {
 
   // A different model pair drops the stale effort.
   const next = normalizeDraft({
-    webhookPath: '/superagent/github',
-    giteaWebhookPath: '/superagent/gitea',
-    gitlabWebhookPath: '/superagent/gitlab',
+    pollIntervalMs: 60000,
     workspaces: [{
       workspacePath: '/tmp/w1',
       repository: 'o/r',
@@ -288,15 +277,13 @@ test('admin save preserves fields the page does not show', async () => {
   assert.deepEqual(chosen.workspaces[0].model, { provider: 'p', model: 'm', reasoningEffort: 'low' })
 })
 
-test('admin save rejects a bot without botId and duplicate webhook paths', async () => {
+test('admin save rejects a bot without botId and a negative poll interval', async () => {
   const { admin, saves } = makeAdmin()
   const described = await admin.handle('describe', {})
   const result = await admin.handle('save', {
     revision: described.value.revision,
     config: {
-      webhookPath: '/same',
-      giteaWebhookPath: '/same',
-      gitlabWebhookPath: '/superagent/gitlab',
+      pollIntervalMs: -5,
       workspaces: [{
         workspacePath: '/tmp/w1',
         repository: 'o/r',
@@ -306,7 +293,7 @@ test('admin save rejects a bot without botId and duplicate webhook paths', async
   })
   assert.equal(result.ok, false)
   const paths = result.error.details.issues.map(issue => issue.path)
-  assert.ok(paths.includes('giteaWebhookPath'))
+  assert.ok(paths.includes('pollIntervalMs'))
   assert.ok(paths.includes('workspaces.0.bot.botId'))
   assert.equal(saves(), 0)
 })
@@ -323,9 +310,7 @@ test('admin rpc refuses a non-owner peer', async () => {
 
 test('admin save accepts gitlab without an explicit host (runtime default)', () => {
   const next = normalizeDraft({
-    webhookPath: '/superagent/github',
-    giteaWebhookPath: '/superagent/gitea',
-    gitlabWebhookPath: '/superagent/gitlab',
+    pollIntervalMs: 60000,
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitlab' }],
   }, baseConfig)
   assert.equal(next.workspaces[0].forge, 'gitlab')

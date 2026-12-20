@@ -1,268 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHmac } from 'node:crypto'
-import { normalizeGiteaEvent, verifyGiteaSignature } from '../lib/forge/gitea-events.js'
-import { normalizeGitlabEvent, gitlabVersion, verifyGitlabToken, verifyGitlabSignature } from '../lib/forge/gitlab-events.js'
-import { parseWebhook, webhookRepository } from '../lib/forge/webhooks.js'
 import { evaluateAdmission } from '../lib/core/ticket-logic.js'
 import { createGiteaForge } from '../lib/forge/gitea.js'
 import { createGitlabForge } from '../lib/forge/gitlab.js'
+import { createGithubForge } from '../lib/forge/github.js'
 import { guardDecision } from '../lib/tools/guards.js'
-
-// Gitea payload fixtures follow the shapes captured on the local Gitea 1.22.6
-// instance (docs/research/stage3-git-platforms.md).
-const giteaRepo = { full_name: 'saadmin/sa3repo' }
-const giteaPr = (extra = {}) => ({
-  number: 6, title: 'pr two', body: 'body', state: 'open', merged: false,
-  head: { ref: 'feature-y', sha: 'sha-y' }, base: { ref: 'main' },
-  updated_at: '2026-12-19T06:34:01Z', labels: [], ...extra,
-})
-const giteaIssue = (extra = {}) => ({
-  number: 4, title: 'gitea issue 3', body: 'body', state: 'open', labels: [{ id: 1, name: 'ready-for-agent' }],
-  updated_at: '2026-12-19T06:32:47Z', ...extra,
-})
-
-test('gitea signature: X-Gitea-Signature is hex HMAC-SHA256 without prefix; GitHub header also accepted', () => {
-  const raw = '{"a":1}'
-  const hex = createHmac('sha256', 's').update(raw).digest('hex')
-  assert.equal(verifyGiteaSignature('s', raw, hex), true)
-  assert.equal(verifyGiteaSignature('s', raw, `sha256=${hex}`), true)
-  assert.equal(verifyGiteaSignature('s', raw, 'deadbeef'), false)
-  assert.equal(verifyGiteaSignature('', raw, hex), false)
-})
-
-test('gitea events: issue opened / label_updated / closed / reopened / edited', () => {
-  const opened = normalizeGiteaEvent('issues', 'issues', { action: 'opened', number: 4, issue: giteaIssue(), repository: giteaRepo, sender: { login: 'saadmin' } }, 'd1')
-  assert.equal(opened.kind, 'issue_opened')
-  assert.equal(opened.number, 4)
-  assert.deepEqual(opened.labels, ['ready-for-agent'])
-  assert.equal(opened.repository, 'saadmin/sa3repo')
-  assert.equal(opened.state, 'open')
-  const labeled = normalizeGiteaEvent('issues', 'issue_label', { action: 'label_updated', number: 4, issue: giteaIssue(), repository: giteaRepo, sender: { login: 'u' } }, 'd2')
-  assert.equal(labeled.kind, 'issue_labeled')
-  const closed = normalizeGiteaEvent('issues', 'issues', { action: 'closed', issue: giteaIssue({ state: 'closed' }), repository: giteaRepo }, 'd3')
-  assert.equal(closed.kind, 'issue_closed')
-  assert.equal(closed.state, 'closed')
-  const reopened = normalizeGiteaEvent('issues', 'issues', { action: 'reopened', issue: giteaIssue(), repository: giteaRepo }, 'd4')
-  assert.equal(reopened.kind, 'issue_reopened')
-})
-
-test('gitea events: issue_comment on a PR is pr_comment only when is_pull is set', () => {
-  const comment = { id: 11, body: 'comment on pr 6', user: { login: 'saadmin' }, updated_at: 't' }
-  const pr = normalizeGiteaEvent('issue_comment', 'issue_comment', {
-    action: 'created', is_pull: true, issue: { number: 6, title: 'pr two', state: 'open', labels: [], pull_request: { merged: false } },
-    comment, repository: giteaRepo, sender: { login: 'saadmin' },
-  }, 'd')
-  assert.equal(pr.kind, 'pr_comment')
-  assert.equal(pr.objectType, 'pr')
-  assert.equal(pr.commentId, 11)
-  const issue = normalizeGiteaEvent('issue_comment', 'issue_comment', {
-    action: 'created', is_pull: false, issue: { number: 4, title: 'i', state: 'open', labels: [], pull_request: null },
-    comment, repository: giteaRepo, sender: { login: 'saadmin' },
-  }, 'd')
-  assert.equal(issue.kind, 'issue_commented')
-  assert.equal(issue.objectType, 'issue')
-})
-
-test('gitea events: PR opened/synchronized/closed(merged|not) and review deliveries', () => {
-  const opened = normalizeGiteaEvent('pull_request', 'pull_request', { action: 'opened', number: 6, pull_request: giteaPr(), repository: giteaRepo, sender: { login: 'saadmin' } }, 'd')
-  assert.equal(opened.kind, 'pr_opened')
-  assert.equal(opened.headRef, 'feature-y')
-  assert.equal(opened.headSha, 'sha-y')
-  assert.equal(opened.baseRef, 'main')
-  const sync = normalizeGiteaEvent('pull_request', 'pull_request_sync', { action: 'synchronized', pull_request: giteaPr(), repository: giteaRepo }, 'd')
-  assert.equal(sync.kind, 'pr_synchronized')
-  const merged = normalizeGiteaEvent('pull_request', 'pull_request', { action: 'closed', pull_request: giteaPr({ state: 'closed', merged: true, merged_by: 'saadmin' }), repository: giteaRepo }, 'd')
-  assert.equal(merged.kind, 'pr_merged')
-  assert.equal(merged.merged, true)
-  assert.equal(merged.mergedBy, 'saadmin')
-  const closed = normalizeGiteaEvent('pull_request', 'pull_request', { action: 'closed', pull_request: giteaPr({ state: 'closed' }), repository: giteaRepo }, 'd')
-  assert.equal(closed.kind, 'pr_closed')
-  const rejected = normalizeGiteaEvent('pull_request_rejected', 'pull_request_review_rejected', {
-    action: 'reviewed', pull_request: giteaPr(), repository: giteaRepo, sender: { login: 'sarev' },
-    review: { type: 'pull_request_review_rejected', content: 'review body' },
-  }, 'd')
-  assert.equal(rejected.kind, 'pr_review_submitted')
-  assert.equal(rejected.reviewState, 'changes_requested')
-  assert.equal(rejected.body, 'review body')
-  const inline = normalizeGiteaEvent('pull_request_comment', 'pull_request_review_comment', {
-    action: 'reviewed', pull_request: giteaPr(), repository: giteaRepo, sender: { login: 'sarev' },
-    review: { type: 'pull_request_review_comment', content: 'inline comment' },
-  }, 'd')
-  assert.equal(inline.kind, 'pr_review_comment')
-  const approved = normalizeGiteaEvent('pull_request_approved', 'pull_request_review_approved', {
-    action: 'reviewed', pull_request: giteaPr(), repository: giteaRepo, sender: { login: 'sarev' },
-    review: { type: 'pull_request_review_approved', content: 'lgtm' },
-  }, 'd')
-  assert.equal(approved.reviewState, 'approved')
-  assert.equal(normalizeGiteaEvent('pull_request', 'pull_request', { action: 'edited', pull_request: giteaPr(), repository: giteaRepo }, 'd'), null)
-})
-
-test('gitlab events: merge request open/update(oldrev)/merge/close/reopen/approval', () => {
-  const project = { path_with_namespace: 'saadmin/sa3repo' }
-  const mr = (a = {}) => ({
-    object_kind: 'merge_request', event_type: 'merge_request', user: { username: 'agarcia' }, project,
-    object_attributes: {
-      iid: 16, title: 'MR', description: 'd', state: 'opened', action: 'open', source_branch: 'feature',
-      target_branch: 'main', updated_at: '2026-01-16T05:56:25.000Z', last_commit: { id: 'sha-1' },
-      labels: [{ title: 'ready' }], merged_at: null, ...a,
-    },
-  })
-  const opened = normalizeGitlabEvent('Merge Request Hook', mr(), 'd1')
-  assert.equal(opened.kind, 'pr_opened')
-  assert.equal(opened.number, 16)
-  assert.equal(opened.headRef, 'feature')
-  assert.equal(opened.baseRef, 'main')
-  assert.equal(opened.headSha, 'sha-1')
-  assert.deepEqual(opened.labels, ['ready'])
-  assert.equal(opened.repository, 'saadmin/sa3repo')
-  const updNoRev = normalizeGitlabEvent('Merge Request Hook', mr({ action: 'update' }), 'd2')
-  assert.equal(updNoRev, null)
-  const sync = normalizeGitlabEvent('Merge Request Hook', mr({ action: 'update', oldrev: 'sha-0' }), 'd3')
-  assert.equal(sync.kind, 'pr_synchronized')
-  const merged = normalizeGitlabEvent('Merge Request Hook', mr({ action: 'merge', state: 'merged', merged_at: 't' }), 'd4')
-  assert.equal(merged.kind, 'pr_merged')
-  assert.equal(merged.merged, true)
-  const closed = normalizeGitlabEvent('Merge Request Hook', mr({ action: 'close', state: 'closed' }), 'd5')
-  assert.equal(closed.kind, 'pr_closed')
-  const approved = normalizeGitlabEvent('Merge Request Hook', mr({ action: 'approved' }), 'd6')
-  assert.equal(approved.kind, 'pr_review_submitted')
-  assert.equal(approved.reviewState, 'approved')
-  assert.equal(normalizeGitlabEvent('Merge Request Hook', mr({ action: 'unapproved' }), 'd7'), null)
-})
-
-test('gitlab events: issue open/close/reopen and label update only', () => {
-  const project = { path_with_namespace: 'g/p' }
-  const issue = (a = {}, changes = {}) => ({
-    object_kind: 'issue', event_type: 'issue', user: { username: 'u' }, project, changes,
-    object_attributes: { iid: 23, title: 'I', description: 'd', state: 'opened', action: 'open', updated_at: 't', labels: [], ...a },
-  })
-  assert.equal(normalizeGitlabEvent('Issue Hook', issue(), 'd1').kind, 'issue_opened')
-  assert.equal(normalizeGitlabEvent('Issue Hook', issue({ action: 'close', state: 'closed' }), 'd2').kind, 'issue_closed')
-  assert.equal(normalizeGitlabEvent('Issue Hook', issue({ action: 'reopen' }), 'd3').kind, 'issue_reopened')
-  assert.equal(normalizeGitlabEvent('Issue Hook', issue({ action: 'update', labels: [{ title: 'ready' }] }, { labels: {} }), 'd4').kind, 'issue_labeled')
-  assert.equal(normalizeGitlabEvent('Issue Hook', issue({ action: 'update' }, { description: {} }), 'd5'), null)
-})
-
-test('gitlab events: notes on MR/issue and pipelines for an MR', () => {
-  const project = { path_with_namespace: 'g/p' }
-  const note = (target, extra = {}) => ({
-    object_kind: 'note', event_type: 'note', user: { username: 'bob' }, project,
-    object_attributes: { id: 99, note: 'hi', action: 'create', system: false, updated_at: 't', ...extra },
-    ...target,
-  })
-  const mrNote = normalizeGitlabEvent('Note Hook', note({ merge_request: { iid: 5, title: 'MR', state: 'opened', source_branch: 'f', target_branch: 'main', last_commit: { id: 'sha' } } }), 'd1')
-  assert.equal(mrNote.kind, 'pr_comment')
-  assert.equal(mrNote.number, 5)
-  assert.equal(mrNote.commentId, 99)
-  assert.equal(mrNote.headSha, 'sha')
-  const issueNote = normalizeGitlabEvent('Note Hook', note({ issue: { iid: 7, title: 'I', state: 'opened' } }), 'd2')
-  assert.equal(issueNote.kind, 'issue_commented')
-  assert.equal(issueNote.number, 7)
-  assert.equal(normalizeGitlabEvent('Note Hook', note({ issue: { iid: 7 } }, { system: true }), 'd3'), null)
-  const failed = normalizeGitlabEvent('Pipeline Hook', {
-    object_kind: 'pipeline', user: { username: 'ci' }, project,
-    object_attributes: { id: 31, name: 'Pipeline', status: 'failed', sha: 'sha', finished_at: 't' },
-    merge_request: { iid: 5, title: 'MR', state: 'opened', source_branch: 'f', target_branch: 'main' },
-  }, 'd4')
-  assert.equal(failed.kind, 'pr_check_failed')
-  assert.equal(failed.headSha, 'sha')
-  assert.equal(failed.number, 5)
-})
-
-test('gitlab versions: "YYYY-MM-DD HH:MM:SS UTC" normalizes to ISO so ordering works', () => {
-  assert.equal(gitlabVersion('2026-12-19 07:33:46 UTC'), '2026-12-19T07:33:46Z')
-  assert.equal(gitlabVersion('2026-12-19T07:33:46.000Z'), '2026-12-19T07:33:46.000Z')
-  const project = { path_with_namespace: 'g/p' }
-  const ev = normalizeGitlabEvent('Merge Request Hook', {
-    object_kind: 'merge_request', user: { username: 'u' }, project,
-    object_attributes: { iid: 1, title: 't', state: 'closed', action: 'close', updated_at: '2026-12-19 07:33:46 UTC', labels: [] },
-  }, 'd')
-  assert.equal(ev.version, '2026-12-19T07:33:46Z')
-  assert.equal(ev.kind, 'pr_closed')
-})
-
-test('gitlab external MR: a merge_request open admits a read-only review; review events do not', () => {
-  const project = { path_with_namespace: 'g/p' }
-  const ev = normalizeGitlabEvent('Merge Request Hook', {
-    object_kind: 'merge_request', event_type: 'merge_request', user: { username: 'eve' }, project,
-    object_attributes: { iid: 9, title: 'ext', description: '', state: 'opened', action: 'open', source_branch: 'eve/feat', target_branch: 'main', updated_at: 't', last_commit: { id: 'sha' }, labels: [] },
-  }, 'd1')
-  const ticket = { ticketId: 'g/p|pr|9', objectType: 'pr', number: 9, repository: 'g/p', state: 'tracking', source: { kind: 'external' }, labels: [] }
-  const policy = { triggerLabels: [], allowedIdentities: [], maxConcurrency: 2, retryLimit: 3, reviewExternalPr: true }
-  assert.equal(evaluateAdmission({ ticket, event: ev, policy }).admit, true)
-  const review = normalizeGitlabEvent('Merge Request Hook', {
-    object_kind: 'merge_request', event_type: 'merge_request', user: { username: 'bob' }, project,
-    object_attributes: { iid: 9, title: 'ext', state: 'opened', action: 'update', source_branch: 'eve/feat', target_branch: 'main', updated_at: 't2', last_commit: { id: 'sha' }, labels: [] },
-  }, 'd2')
-  assert.equal(review, null) // a plain update is not a synchronize
-  const merged = normalizeGitlabEvent('Merge Request Hook', {
-    object_kind: 'merge_request', event_type: 'merge_request', user: { username: 'owner' }, project,
-    object_attributes: { iid: 9, title: 'ext', state: 'merged', action: 'merge', merged_at: 't', updated_at: 't3', last_commit: { id: 'sha' }, labels: [] },
-  }, 'd3')
-  assert.equal(merged.kind, 'pr_merged')
-  assert.equal(merged.externalState, undefined)
-})
-
-test('gitlab token verification: legacy plain token and Standard Webhooks signing token', () => {
-  assert.equal(verifyGitlabToken('secret', 'secret'), true)
-  assert.equal(verifyGitlabToken('secret', 'other'), false)
-  const key = Buffer.from('0123456789abcdef')
-  const token = 'whsec_' + key.toString('base64')
-  const id = 'msg-1', ts = '1744578123', body = '{"a":1}'
-  const sig = 'v1,' + createHmac('sha256', key).update(`${id}.${ts}.${body}`).digest('base64')
-  assert.equal(verifyGitlabSignature(token, { id, timestamp: ts, body, signature: sig }), true)
-  assert.equal(verifyGitlabSignature(token, { id, timestamp: ts, body, signature: 'v1,bad' }), false)
-})
-
-test('webhook parser: a bad signature is rejected before the body is trusted', () => {
-  const raw = JSON.stringify({ repository: { full_name: 'o/r' } })
-  const res = parseWebhook('gitea', { headers: { 'x-gitea-event': 'issues', 'x-gitea-delivery': 'd', 'x-gitea-signature': 'bad' }, raw }, { secret: 's' })
-  assert.equal(res.ok, false)
-  assert.equal(res.status, 401)
-  // a malformed body with a valid signature does not throw
-  const badJson = 'not json'
-  const sig = createHmac('sha256', 's').update(badJson).digest('hex')
-  const parsed = parseWebhook('gitea', { headers: { 'x-gitea-event': 'issues', 'x-gitea-delivery': 'd', 'x-gitea-signature': sig }, raw: badJson }, { secret: 's' })
-  assert.equal(parsed.ok, true)
-  assert.equal(parsed.normalized, null)
-})
-
-test('forge registry: one ForgePort per project identity, host included in the key', async () => {
-  const { createForgeRegistry, reviewHeadRefs } = await import('../lib/forge/index.js')
-  const forgeFor = createForgeRegistry(async () => ({ code: 1 }), async () => 'tok')
-  const a = forgeFor({ project: { forge: 'gitea', host: 'h1.example', repository: 'o/r' }, policy: {} })
-  const b = forgeFor({ project: { forge: 'gitea', host: 'h2.example', repository: 'o/r' }, policy: {} })
-  assert.notEqual(a, b)
-  assert.equal(forgeFor({ project: { forge: 'gitea', host: 'h1.example', repository: 'o/r' }, policy: {} }), a)
-  assert.deepEqual(reviewHeadRefs({ forge: 'gitlab' }, 7), ['refs/merge-requests/7/head'])
-  assert.deepEqual(reviewHeadRefs({ forge: 'gitea' }, 7), ['refs/pull/7/head'])
-  assert.deepEqual(reviewHeadRefs({ forge: 'github' }, 7), ['refs/pull/7/head'])
-})
-
-test('webhook parser: per-forge headers, signatures and repository identity', () => {
-  const ghRaw = JSON.stringify({ repository: { full_name: 'o/r' }, action: 'opened' })
-  const ghSig = 'sha256=' + createHmac('sha256', 's').update(ghRaw).digest('hex')
-  const gh = parseWebhook('github', { headers: { 'x-github-event': 'ping', 'x-github-delivery': 'd1', 'x-hub-signature-256': ghSig }, raw: ghRaw }, { secret: 's' })
-  assert.equal(gh.ok, true)
-  assert.equal(gh.repository, 'o/r')
-  assert.equal(parseWebhook('github', { headers: { 'x-github-event': 'ping', 'x-github-delivery': 'd1', 'x-hub-signature-256': 'sha256=00' }, raw: ghRaw }, { secret: 's' }).status, 401)
-
-  const giteaRaw = JSON.stringify({ repository: { full_name: 'g/r' }, action: 'opened', issue: { number: 1 } })
-  const giteaSig = createHmac('sha256', 's').update(giteaRaw).digest('hex')
-  const gitea = parseWebhook('gitea', { headers: { 'x-gitea-event': 'issues', 'x-gitea-event-type': 'issues', 'x-gitea-delivery': 'd2', 'x-gitea-signature': giteaSig }, raw: giteaRaw }, { secret: 's' })
-  assert.equal(gitea.ok, true)
-  assert.equal(gitea.repository, 'g/r')
-  assert.equal(gitea.normalized.kind, 'issue_opened')
-
-  const glRaw = JSON.stringify({ project: { path_with_namespace: 'g/p' }, object_kind: 'issue', object_attributes: { iid: 3, action: 'open' } })
-  const gl = parseWebhook('gitlab', { headers: { 'x-gitlab-event': 'Issue Hook', 'webhook-id': 'w1', 'x-gitlab-token': 'tok' }, raw: glRaw }, { secret: 'tok' })
-  assert.equal(gl.ok, true)
-  assert.equal(gl.repository, 'g/p')
-  assert.equal(gl.normalized.number, 3)
-  assert.equal(parseWebhook('gitlab', { headers: { 'x-gitlab-event': 'Issue Hook', 'webhook-id': 'w1', 'x-gitlab-token': 'bad' }, raw: glRaw }, { secret: 'tok' }).status, 401)
-  assert.equal(webhookRepository('gitlab', { project: { path_with_namespace: 'g/p' } }), 'g/p')
-})
 
 // ---- ForgePorts: assert the exact REST calls against a recording fetch ----
 
@@ -271,7 +13,13 @@ function recorder(respond) {
   const fetchImpl = async (url, init = {}) => {
     calls.push({ url, method: init.method ?? 'GET', headers: init.headers, body: init.body ? JSON.parse(init.body) : undefined })
     const result = respond(calls.at(-1))
-    return { ok: result.status === undefined || result.status < 400, status: result.status ?? 200, text: async () => JSON.stringify(result.body ?? {}) }
+    const headers = new Map(Object.entries(result.headers ?? {}).map(([key, value]) => [key.toLowerCase(), String(value)]))
+    return {
+      ok: result.status === undefined || result.status < 400,
+      status: result.status ?? 200,
+      headers: { get: name => headers.get(String(name).toLowerCase()) ?? null },
+      text: async () => JSON.stringify(result.body ?? {}),
+    }
   }
   return { fetchImpl, calls }
 }
@@ -345,4 +93,83 @@ test('gitlab forge: merge request endpoints use iid and encoded project path', a
   assert.equal(note.id, 4)
   const issue = await forge.createIssue('group/proj', { title: 'T', body: 'B' })
   assert.equal(issue.number, 7)
+})
+
+// ---- polling fetchers -----------------------------------------------------
+
+test('gitlab forge poll: updated_after lists, notes since, approvals and pipelines', async () => {
+  const { fetchImpl, calls } = recorder((call) => {
+    if (call.url.includes('/issues?')) return { body: [{ iid: 3, title: 'i', description: 'b', state: 'opened', labels: ['ready'], author: { username: 'alice' }, created_at: '2026-12-18T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' }] }
+    if (call.url.includes('/merge_requests?')) return { body: [{ iid: 5, title: 'mr', description: 'b', state: 'opened', labels: [], author: { username: 'alice' }, created_at: '2026-12-18T00:00:00Z', updated_at: '2026-12-19T00:00:00Z', source_branch: 'f', target_branch: 'main', sha: 'sha-mr' }] }
+    if (call.url.includes('/issues/3/notes')) return { body: [{ id: 11, body: 'hi', author: { username: 'bob' }, created_at: '2026-12-19T00:01:00Z' }] }
+    if (call.url.includes('/merge_requests/5/notes')) return { body: [{ id: 12, body: 'inline', author: { username: 'bob' }, created_at: '2026-12-19T00:02:00Z', type: 'DiffNote' }, { id: 13, body: 'system', system: true, created_at: '2026-12-19T00:03:00Z' }] }
+    if (call.url.endsWith('/merge_requests/5/approvals')) return { body: { approved_by: [{ user: { username: 'carol' } }] } }
+    if (call.url.includes('/pipelines?')) return { body: [{ id: 71, sha: 'sha-mr', status: 'success', updated_at: '2026-12-19T00:04:00Z' }, { id: 72, sha: 'sha-mr', status: 'running', updated_at: '2026-12-19T00:05:00Z' }] }
+    return { body: [] }
+  })
+  const forge = createGitlabForge({ baseUrl: 'http://git.example/api/v4', token: async () => 't', fetchImpl })
+  const since = '2026-12-19T00:00:00.000Z'
+  const result = await forge.pollChanges('g/p', { since, tracked: { prs: [{ number: 5, headSha: 'sha-mr', internal: true }] } })
+  assert.ok(calls.some(c => c.url.includes('/issues?') && c.url.includes('updated_after=')))
+  assert.ok(calls.some(c => c.url.includes('/merge_requests?') && c.url.includes('updated_after=')))
+  assert.ok(calls.some(c => c.url.includes('/merge_requests/5/approvals')))
+  assert.ok(calls.some(c => c.url.includes('/pipelines?') && c.url.includes('sha=sha-mr')))
+  assert.deepEqual(result.objects.map(o => [o.objectType, o.number]), [['issue', 3], ['pr', 5]])
+  assert.equal(result.objects[1].headSha, 'sha-mr')
+  assert.deepEqual(result.comments.map(c => [c.id, c.objectType, Boolean(c.review)]), [[11, 'issue', false], [12, 'pr', true]])
+  assert.deepEqual(result.approvals, [{ number: 5, approvedBy: ['carol'] }])
+  assert.deepEqual(result.checks.map(c => [c.checkId, c.conclusion]), [['71', 'success']])
+
+  const baseline = await forge.pollOpenObjects('g/p')
+  assert.deepEqual(baseline.objects.map(o => [o.objectType, o.number]), [['issue', 3], ['pr', 5]])
+})
+
+test('gitea forge poll: since lists issues/comments, reviews and commit statuses', async () => {
+  const { fetchImpl, calls } = recorder((call) => {
+    if (call.url.includes('/issues?')) return { body: [{ number: 4, title: 'i', body: 'b', state: 'open', labels: [{ name: 'ready' }], user: { login: 'alice' }, created_at: '2026-12-18T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' }] }
+    if (call.url.includes('/issues/comments?')) return { body: [{ id: 21, body: 'hi', user: { login: 'bob' }, created_at: '2026-12-19T00:01:00Z', updated_at: '2026-12-19T00:01:00Z', issue_url: 'http://g/api/v1/repos/o/r/issues/4' }] }
+    if (call.url.includes('/pulls/6/reviews/31/comments')) return { body: [{ id: 22, body: 'inline', user: { login: 'bob' }, created_at: '2026-12-19T00:03:00Z', updated_at: '2026-12-19T00:03:00Z' }] }
+    if (call.url.includes('/pulls/6/reviews')) return { body: [{ id: 31, state: 'APPROVED', body: 'lgtm', user: { login: 'carol' }, submitted_at: '2026-12-19T00:02:00Z' }] }
+    if (call.url.includes('/pulls/6')) return { body: { number: 6, title: 'pr', body: 'b', state: 'open', head: { sha: 'sha-6', ref: 'f' }, base: { ref: 'main' }, user: { login: 'alice' }, created_at: '2026-12-18T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' } }
+    if (call.url.includes('/commits/sha-6/statuses')) return { body: [{ id: 81, state: 'failure', context: 'ci', sha: 'sha-6', created_at: '2026-12-19T00:04:00Z', updated_at: '2026-12-19T00:04:00Z' }, { id: 82, state: 'pending', context: 'ci', sha: 'sha-6', created_at: '2026-12-19T00:05:00Z' }] }
+    return { body: [] }
+  })
+  const forge = createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl })
+  const since = '2026-12-19T00:00:00.000Z'
+  const result = await forge.pollChanges('o/r', { since, tracked: { prs: [{ number: 6, headSha: 'sha-6', internal: true }] } })
+  assert.ok(calls.some(c => c.url.includes('/issues?') && c.url.includes('since=')))
+  assert.ok(calls.some(c => c.url.includes('/issues/comments?') && c.url.includes('since=')))
+  assert.deepEqual(result.comments.map(c => [c.id, c.objectType, Boolean(c.review)]), [[21, 'issue', false], [22, 'pr', true]])
+  assert.deepEqual(result.reviews.map(r => [r.reviewId, r.reviewState, r.actor]), [[31, 'approved', 'carol']])
+  assert.deepEqual(result.checks.map(c => [c.checkId, c.conclusion]), [['81', 'failure']])
+})
+
+test('github forge poll: issues+PR snapshots, comments, reviews and checks via gh', async () => {
+  const calls = []
+  const run = async (argv) => {
+    const path = argv[2] ?? ''
+    calls.push(argv)
+    const respond = body => ({ code: 0, stderr: '', stdout: JSON.stringify(body) })
+    if (path.startsWith('repos/o/r/issues?')) return respond([
+      { number: 4, title: 'i', body: 'b', state: 'open', labels: [{ name: 'ready' }], user: { login: 'alice' }, created_at: '2026-12-18T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { number: 6, title: 'pr', state: 'open', pull_request: {}, created_at: '2026-12-18T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+    ])
+    if (path === 'repos/o/r/pulls/6') return respond({ number: 6, title: 'pr', body: 'b', state: 'open', labels: [], user: { login: 'alice' }, created_at: '2026-12-18T00:00:00Z', updated_at: '2026-12-19T00:00:00Z', head: { sha: 'sha-6', ref: 'f' }, base: { ref: 'main' } })
+    if (path.startsWith('repos/o/r/issues/comments?')) return respond([{ id: 11, body: 'hi', user: { login: 'bob' }, updated_at: '2026-12-19T00:01:00Z', issue_url: 'https://api.github.com/repos/o/r/issues/4' }])
+    if (path.startsWith('repos/o/r/pulls/comments?')) return respond([{ id: 12, body: 'inline', user: { login: 'bob' }, updated_at: '2026-12-19T00:02:00Z', pull_request_url: 'https://api.github.com/repos/o/r/pulls/6' }])
+    if (path.startsWith('repos/o/r/pulls/6/reviews')) return respond([{ id: 31, state: 'APPROVED', body: 'lgtm', user: { login: 'carol' }, submitted_at: '2026-12-19T00:03:00Z' }])
+    if (path.startsWith('repos/o/r/commits/sha-6/check-runs')) return respond({ check_runs: [{ id: 71, name: 'ci', status: 'completed', conclusion: 'failure', head_sha: 'sha-6', completed_at: '2026-12-19T00:04:00Z' }] })
+    if (path.startsWith('repos/o/r/commits/sha-6/status')) return respond({ statuses: [{ id: 72, context: 'legacy', state: 'success', updated_at: '2026-12-19T00:05:00Z' }] })
+    return respond({})
+  }
+  const forge = createGithubForge(run)
+  const since = '2026-12-19T00:00:00.000Z'
+  const result = await forge.pollChanges('o/r', { since, tracked: { prs: [{ number: 6, headSha: 'sha-6', internal: true }] } })
+  assert.ok(calls.some(argv => argv[2].includes('repos/o/r/issues?')))
+  assert.ok(calls.some(argv => argv[2].includes('since=')))
+  assert.deepEqual(result.objects.map(o => [o.objectType, o.number]), [['issue', 4], ['pr', 6]])
+  assert.equal(result.objects[1].headSha, 'sha-6')
+  assert.deepEqual(result.comments.map(c => [c.id, c.objectType, Boolean(c.review)]), [[11, 'issue', false], [12, 'pr', true]])
+  assert.deepEqual(result.reviews.map(r => [r.reviewId, r.reviewState]), [[31, 'approved']])
+  assert.deepEqual(result.checks.map(c => [c.checkName, c.conclusion]), [['ci', 'failure'], ['legacy', 'success']])
 })

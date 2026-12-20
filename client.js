@@ -1,6 +1,6 @@
 /**
  * Browser half of the workspace superagent plugin: the operator configuration
- * page. It edits the plugin's own Config (workspace rows, webhook paths) as one
+ * page. It edits the plugin's own Config (workspace rows, poll interval) as one
  * complete draft and saves it through the Host's authenticated RPC channel;
  * the Host writes the profile through the Config editor and restarts the
  * plugin. Read-only state comes from the same channel: registered bindings,
@@ -42,11 +42,10 @@ window.__ModuleLoader__.load({
       'loadFailed': '读取配置失败：{message}',
       'retry': '重试',
       'readOnly': '当前 profile 无法保存配置（没有配置编辑器或该插件被更高层固定）。',
-      'webhooks.title': 'Webhook 路径',
-      'webhooks.hint': '各 Git 平台向这些路径投递事件；保持默认即可。',
-      'webhookPath': 'GitHub',
-      'giteaWebhookPath': 'Gitea',
-      'gitlabWebhookPath': 'GitLab',
+      'poll.title': 'Git 事件轮询',
+      'poll.hint': '插件主动轮询 Git 平台 API，不需要入站回调；间隔单位为毫秒，0 表示关闭。',
+      'poll.interval': '轮询间隔（毫秒）',
+      'poll.intervalInvalid': '请填写不小于 0 的整数。',
       'workspaces.title': '工作区',
       'workspaces.empty': '还没有绑定任何工作区。点击“添加工作区”开始。',
       'workspaces.add': '添加工作区',
@@ -64,10 +63,6 @@ window.__ModuleLoader__.load({
       'field.repositoryHint': 'owner/name（GitLab 为 namespace/project）。',
       'field.tokenRef': '平台令牌引用',
       'field.tokenRefHint': '凭据引用名或环境变量名；GitHub 使用 gh 登录时可留空。',
-      'field.webhookSecretRef': 'Webhook 密钥引用',
-      'field.webhookSecretRefHint': 'GitHub/Gitea HMAC 密钥的凭据引用名或环境变量名。',
-      'field.webhookSigningTokenRef': 'Webhook 签名令牌引用',
-      'field.webhookSigningTokenRefHint': 'GitLab Webhook signing token（whsec_…），可选。',
       'field.triggerLabels': '触发标签',
       'field.triggerLabelsHint': '逗号分隔；留空表示不设标签门槛（创建 Issue 即触发）。命中任一标签且通过准入才启动 Run。',
       'field.allowedIdentities': '允许的身份',
@@ -140,11 +135,10 @@ window.__ModuleLoader__.load({
       'loadFailed': 'Could not read the configuration: {message}',
       'retry': 'Try again',
       'readOnly': 'Configuration cannot be saved in this profile (no configuration editor, or a higher layer pins this plugin).',
-      'webhooks.title': 'Webhook paths',
-      'webhooks.hint': 'Each Git platform delivers events to these paths; keep the defaults unless you route them differently.',
-      'webhookPath': 'GitHub',
-      'giteaWebhookPath': 'Gitea',
-      'gitlabWebhookPath': 'GitLab',
+      'poll.title': 'Git event polling',
+      'poll.hint': 'The plugin polls the Git platform API itself; no inbound callback is needed. Interval is in milliseconds; 0 disables polling.',
+      'poll.interval': 'Poll interval (ms)',
+      'poll.intervalInvalid': 'Enter a whole number >= 0.',
       'workspaces.title': 'Workspaces',
       'workspaces.empty': 'No workspace is bound yet. Add one to start.',
       'workspaces.add': 'Add workspace',
@@ -162,10 +156,6 @@ window.__ModuleLoader__.load({
       'field.repositoryHint': 'owner/name (GitLab: namespace/project).',
       'field.tokenRef': 'Platform token reference',
       'field.tokenRefHint': 'Credential reference or environment variable; optional for GitHub with gh login.',
-      'field.webhookSecretRef': 'Webhook secret reference',
-      'field.webhookSecretRefHint': 'Credential reference or environment variable holding the GitHub/Gitea HMAC secret.',
-      'field.webhookSigningTokenRef': 'Webhook signing token reference',
-      'field.webhookSigningTokenRefHint': 'GitLab webhook signing token (whsec_…), optional.',
       'field.triggerLabels': 'Trigger labels',
       'field.triggerLabelsHint': 'Comma separated; empty means no label gate (an opened Issue starts a Run). A matching label that passes admission starts a Run.',
       'field.allowedIdentities': 'Allowed identities',
@@ -322,9 +312,7 @@ window.__ModuleLoader__.load({
     function fromConfig(config) {
       const rows = Array.isArray(config?.workspaces) ? config.workspaces : []
       return {
-        webhookPath: config?.webhookPath ?? '/superagent/github',
-        giteaWebhookPath: config?.giteaWebhookPath ?? '/superagent/gitea',
-        gitlabWebhookPath: config?.gitlabWebhookPath ?? '/superagent/gitlab',
+        pollIntervalMs: String(config?.pollIntervalMs ?? 60000),
         workspaces: rows.map(row => fromWorkspace(row)),
       }
     }
@@ -338,8 +326,6 @@ window.__ModuleLoader__.load({
         apiUrl: row.apiUrl ?? '',
         repository: row.repository ?? '',
         tokenRef: row.tokenRef ?? '',
-        webhookSecretRef: row.webhookSecretRef ?? '',
-        webhookSigningTokenRef: row.webhookSigningTokenRef ?? '',
         triggerLabels: listText(row.triggerLabels ?? []),
         allowedIdentities: listText(row.allowedIdentities ?? []),
         maxConcurrency: String(row.maxConcurrency ?? 2),
@@ -365,9 +351,7 @@ window.__ModuleLoader__.load({
 
     function toConfig(form) {
       const out = {
-        webhookPath: form.webhookPath.trim(),
-        giteaWebhookPath: form.giteaWebhookPath.trim(),
-        gitlabWebhookPath: form.gitlabWebhookPath.trim(),
+        pollIntervalMs: form.pollIntervalMs.trim() === '' ? undefined : form.pollIntervalMs.trim(),
         workspaces: form.workspaces.map(row => {
           const next = {
             workspacePath: row.workspacePath.trim(),
@@ -376,8 +360,6 @@ window.__ModuleLoader__.load({
             apiUrl: row.apiUrl.trim(),
             repository: row.repository.trim(),
             tokenRef: row.tokenRef.trim(),
-            webhookSecretRef: row.webhookSecretRef.trim(),
-            webhookSigningTokenRef: row.webhookSigningTokenRef.trim(),
             triggerLabels: parseList(row.triggerLabels),
             allowedIdentities: parseList(row.allowedIdentities),
             maxConcurrency: row.maxConcurrency.trim() === '' ? undefined : row.maxConcurrency.trim(),
@@ -664,18 +646,18 @@ window.__ModuleLoader__.load({
                 : null,
             ),
           ))
-        const webhooksSection = (          h('section', { className: 'wsa-section' },
-            h('h3', { className: 'wsa-heading' }, t('webhooks.title')),
-            h('p', { className: 'wsa-hint' }, t('webhooks.hint')),
+        const pollSection = (          h('section', { className: 'wsa-section' },
+            h('h3', { className: 'wsa-heading' }, t('poll.title')),
+            h('p', { className: 'wsa-hint' }, t('poll.hint')),
             h('div', { className: 'wsa-card' }, h('div', { className: 'wsa-grid' },
-              ['webhookPath', 'giteaWebhookPath', 'gitlabWebhookPath'].map(key => {
-                const id = makeId(prefix, key)
-                const value = form[key]
-                const invalid = value.trim() === '' || !value.trim().startsWith('/') || value.trim() === '/'
-                return h(Field, { key, id, label: t(key), error: invalid ? t('path.invalid') : undefined },
-                  textInput(id, value, v => updateGlobal(key, v), { invalid }),
+              (() => {
+                const id = makeId(prefix, 'pollIntervalMs')
+                const value = form.pollIntervalMs
+                const invalid = value.trim() === '' || !/^\d+$/.test(value.trim())
+                return h(Field, { id, label: t('poll.interval'), error: invalid ? t('poll.intervalInvalid') : undefined },
+                  textInput(id, value, v => updateGlobal('pollIntervalMs', v), { invalid }),
                 )
-              }),
+              })(),
             )),
           ))
         const workspacesSection = (          h('section', { className: 'wsa-section' },
@@ -766,8 +748,6 @@ window.__ModuleLoader__.load({
                   field('host', t('field.host'), { hint: t('field.hostHint'), placeholder: 'git.example.com' }),
                   field('apiUrl', t('field.apiUrl'), { hint: t('field.apiUrlHint') }),
                   field('tokenRef', t('field.tokenRef'), { hint: t('field.tokenRefHint'), credentialKey: 'tokenRef' }),
-                  field('webhookSecretRef', t('field.webhookSecretRef'), { hint: t('field.webhookSecretRefHint'), credentialKey: 'webhookSecretRef' }),
-                  field('webhookSigningTokenRef', t('field.webhookSigningTokenRef'), { hint: t('field.webhookSigningTokenRefHint'), credentialKey: 'webhookSigningTokenRef' }),
                   field('triggerLabels', t('field.triggerLabels'), { hint: t('field.triggerLabelsHint') }),
                   field('allowedIdentities', t('field.allowedIdentities'), { hint: t('field.allowedIdentitiesHint') }),
                   field('maxConcurrency', t('field.maxConcurrency'), {}),
@@ -836,8 +816,8 @@ window.__ModuleLoader__.load({
           ) : null,
           tabBar,
           props.tabs === true && tab === 'overview' ? statusSection : null,
-          props.tabs === true && tab === 'config' ? h(React.Fragment, null, webhooksSection, workspacesSection) : null,
-          props.tabs === true ? null : h(React.Fragment, null, statusSection, webhooksSection, workspacesSection),
+          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, workspacesSection) : null,
+          props.tabs === true ? null : h(React.Fragment, null, statusSection, pollSection, workspacesSection),
           h('div', { className: 'wsa-savebar' },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
             h('button', { type: 'button', className: 'wsa-btn', disabled: !dirty || saving, onClick: discard }, t('save.discard')),
