@@ -28,7 +28,7 @@ See `docs/design/workspace-superagent-design.md` for the full design,
 for the stage decisions and `docs/research/stage0-host-experiments.md` for the host
 experiments it rests on.
 
-## Install (local bundle)
+## Install
 
 The source lives here and is installed as a local bundle through the DSH plugin manager
 (do not edit the profile by hand):
@@ -37,9 +37,39 @@ The source lives here and is installed as a local bundle through the DSH plugin 
 plugin_manager install_bundle({ target: "/home/mioto/workspace/me/dsh-workspace-superagent" })
 ```
 
+The same bundle can be installed from GitHub instead, which saves a floating `github:`
+dependency in the profile:
+
+```
+plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })
+```
+
 `package.json` declares `dsh.bundle.patch = ./cordis.patch.yml`, which inserts one Host row
 `workspace-superagent` with an empty `config.workspaces`. Configure workspaces in the
 profile's `cordis.patch.yml` (or on the row) as shown below.
+
+## Update
+
+Installing the plugin again is not an update: with the plugin already installed, DSH
+refuses the same spec as `already-installed`, and a different spelling of the same
+GitHub source (the full URL versus the saved `github:owner/repo`) makes pnpm write the
+saved form back, so DSH cannot tell which package was installed and reports
+`ambiguous-install` ("无法从依赖变更中确定安装了哪一个包"). Nothing was removed, so the
+plugin keeps working. See [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md)
+for the evidence. Update with one of:
+
+- **DSH plugin manager:** `remove_bundle` the package `@local/dsh-workspace-superagent`,
+  then `install_bundle` the same spec again.
+- **CLI, for the GitHub install:** `dsh plugin --profile <profile> update @local/dsh-workspace-superagent`
+  (or `add github:yakumioto/dsh-workspace-superagent`) to re-resolve to the latest default
+  branch commit, then restart DSH or trigger a profile recomposition.
+- **Local `link:` install:** update the source checkout; the changed files are picked up at
+  the next profile recomposition (for example `plugin_manager set_plugin` on the bundle row
+  with `enabled: true`), or restart DSH. If the install path moves, remove the bundle and
+  install it again from the new path.
+
+DSH's plugin-page update action covers registry packages and commit-pinned Git copies only;
+a floating `github:` dependency such as this one has no update button.
 
 ## Configuration
 
