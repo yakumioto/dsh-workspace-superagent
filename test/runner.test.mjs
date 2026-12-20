@@ -1,0 +1,168 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRunner } from '../lib/core/runner.js'
+import { createRepo } from '../lib/store/repo.js'
+
+function memoryDomain() {
+  const tables = new Map()
+  const table = name => {
+    if (!tables.has(name)) tables.set(name, new Map())
+    const m = tables.get(name)
+    return {
+      get: k => m.get(k),
+      entries: () => m.entries(),
+      keys: () => m.keys(),
+      get size() { return m.size },
+      async put(k, v) { m.set(k, v) },
+      async delete(k) { return m.delete(k) },
+    }
+  }
+  return { name: 'test', table }
+}
+
+const policy = {
+  triggerLabels: [], allowedIdentities: [], maxConcurrency: 2, retryLimit: 3,
+  agentPreset: 'standard', worktreeDir: '.worktrees', baseBranch: 'main',
+}
+const binding = {
+  workspaceId: 'w1', workspacePath: '/repo', enabled: true, policy, createdAt: 't',
+  project: { forge: 'github', host: 'github.com', repository: 'o/r' },
+}
+
+/** A runner wired to a fake host, a fake sandbox policy and a fake git. */
+async function harness({ purpose = 'work' } = {}) {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const review = purpose === 'review'
+  const ticket = review
+    ? {
+      ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+      state: 'tracking', title: 'PR', labels: [], links: [], createdAt: 't', updatedAt: 't',
+      source: { kind: 'external', actor: 'eve' }, headSha: 'sha-1', headRef: 'feature/x',
+    }
+    : {
+      ticketId: 'w1|o/r|issue|1', workspaceId: 'w1', objectType: 'issue', number: 1, repository: 'o/r',
+      state: 'tracking', title: 'Fix', labels: [], links: [], createdAt: 't', updatedAt: 't',
+      source: { kind: 'external', actor: 'eve' },
+    }
+  await repo.tickets.put(ticket.ticketId, ticket)
+  const run = {
+    runId: 'run-1', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [],
+    sessionId: '', status: 'queued', purpose, startedAt: 't',
+    ...(review ? { reviewedHead: 'sha-1' } : { branch: 'agent/issue-1' }),
+  }
+  await repo.runs.put(run.runId, run)
+
+  const events = []
+  const listeners = new Map()
+  const registered = []
+  const released = []
+  const sandboxPolicy = {
+    registerWritableRoot(session, directory) {
+      registered.push({ session, directory })
+      return () => { released.push({ session, directory }); events.push('release') }
+    },
+  }
+  const ctx = {
+    on(type, fn) {
+      const list = listeners.get(type) ?? []
+      list.push(fn)
+      listeners.set(type, list)
+      return () => listeners.set(type, list.filter(f => f !== fn))
+    },
+    get(name) {
+      if (name === 'sandboxPolicy') return sandboxPolicy
+      return undefined
+    },
+    emit(type, ...args) {
+      for (const fn of [...(listeners.get(type) ?? [])]) fn(...args)
+    },
+  }
+  const runCalls = []
+  let runCommand = async (argv, options = {}) => {
+    runCalls.push({ argv, cwd: options.cwd })
+    if (argv.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir') {
+      return { code: 0, stdout: '/repo/.git\n', stderr: '' }
+    }
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  const worktrees = {
+    ensure: async () => ({ worktreeId: 'w1|agent/issue-1', path: '/repo/.worktrees/issue-1', baseCommit: 'base-1' }),
+    ensureReview: async () => ({ worktreeId: 'w1|pr-5@sha-1', path: '/repo/.worktrees/pr-5', baseCommit: 'sha-1' }),
+    retain: async () => {},
+  }
+  let log = () => {}
+  let runner
+  const delivered = []
+  const host = {
+    async createWorker({ sessionId, setup }) {
+      const agent = { id: sessionId, session: { id: sessionId, append() {} }, cancel() {} }
+      const agentCtx = { tools: { restrict() { return () => {} } } }
+      if (setup) await setup(agentCtx, agent)
+      return {
+        agent,
+        async dispose() { events.push('dispose') },
+      }
+    },
+    deliver(agent) {
+      delivered.push(String(agent.id))
+      void runner.receiveReport(String(agent.id), { status: 'succeeded', summary: 'done' })
+      ctx.emit('session/event', { id: String(agent.id) }, {
+        type: 'turn/end', data: { reason: { kind: 'completed' } },
+      })
+    },
+  }
+  runner = createRunner({
+    ctx, repo, host, worktrees, run: (argv, options) => runCommand(argv, options),
+    log: (message) => log(message),
+    finishRun: async (_runId, outcome) => { events.push(`finish:${outcome.status}`) },
+  })
+  return {
+    runner, repo, run, ticket, registered, released, events, runCalls, delivered,
+    setRunCommand(next) { runCommand = next },
+    setLog(next) { log = next },
+    throwOnRegister() {
+      sandboxPolicy.registerWritableRoot = () => { throw new Error('registration refused') }
+    },
+  }
+}
+
+test('runner: a Work Run registers the linked worktree shared Git dir as a writable root and releases it before dispose', async () => {
+  const h = await harness({ purpose: 'work' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.deepEqual(h.registered.map(r => r.directory), ['/repo/.git'])
+  assert.equal(h.registered[0].session, h.released[0]?.session)
+  assert.equal(h.released.length, 1)
+  assert.deepEqual(h.events, ['release', 'dispose', 'finish:succeeded'])
+  // The git lookup ran in the worktree, not the main checkout.
+  const probe = h.runCalls.find(c => c.argv.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir')
+  assert.equal(probe.cwd, '/repo/.worktrees/issue-1')
+})
+
+test('runner: a review Run never registers the shared Git dir as a writable root', async () => {
+  const h = await harness({ purpose: 'review' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.equal(h.registered.length, 0)
+  assert.equal(h.released.length, 0)
+  assert.ok(!h.runCalls.some(c => c.argv.includes('--git-common-dir')))
+})
+
+test('runner: a failed git common dir lookup or registration only logs and leaves the Run outcome unchanged', async () => {
+  for (const mode of ['lookup', 'register']) {
+    const h = await harness({ purpose: 'work' })
+    if (mode === 'lookup') {
+      h.setRunCommand(async (argv) => argv.includes('--git-common-dir')
+        ? { code: 128, stdout: '', stderr: 'fatal: not a git repository' }
+        : { code: 0, stdout: '', stderr: '' })
+    } else {
+      h.throwOnRegister()
+    }
+    const logs = []
+    h.setLog(message => logs.push(message))
+    const status = await h.runner.execute(h.run.runId)
+    assert.equal(status, 'succeeded', mode)
+    assert.ok(logs.some(l => /git common dir/.test(l)), mode)
+  }
+})
