@@ -62,6 +62,8 @@ window.__ModuleLoader__.load({
       'workspaces.empty': '还没有绑定任何工作区。点击“添加工作区”开始。',
       'workspaces.add': '添加工作区',
       'workspaces.remove': '移除',
+      'workspaces.expand': '展开工作区',
+      'workspaces.collapse': '折叠工作区',
       'workspace.name': '工作区 {n}',
       'workspace.unnamed': '未填写路径',
       'field.workspacePath': '工作区路径',
@@ -179,6 +181,8 @@ window.__ModuleLoader__.load({
       'workspaces.empty': 'No workspace is bound yet. Add one to start.',
       'workspaces.add': 'Add workspace',
       'workspaces.remove': 'Remove',
+      'workspaces.expand': 'Expand workspace',
+      'workspaces.collapse': 'Collapse workspace',
       'workspace.name': 'Workspace {n}',
       'workspace.unnamed': 'No path yet',
       'field.workspacePath': 'Workspace path',
@@ -287,6 +291,16 @@ window.__ModuleLoader__.load({
       .wsa-check input { width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); }
       .wsa-rowhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
       .wsa-rowname { margin: 0; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 22px; font-weight: 500; }
+      .wsa-rowname-toggle { overflow: visible; }
+      .wsa-rowtoggle { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 0; border: none; background: none; height: auto;
+        color: inherit; font: inherit; text-align: left; cursor: pointer; }
+      .wsa-rowtitle { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wsa-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+      .wsa-rowtoggle:hover:not(:disabled) { background: none; text-decoration: underline; text-underline-offset: 2px; }
+      .wsa-rowtoggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+      .wsa-chevron { flex: none; width: 12px; font-size: 11px; line-height: 22px; color: var(--dsw-alias-label-tertiary); }
+      .wsa-stack { display: flex; flex-direction: column; gap: 12px; }
+      .wsa-stack[hidden] { display: none; }
       .wsa-rowsub { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
       .wsa-btn { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; border-radius: var(--dsw-radius-md, 10px);
         border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; white-space: nowrap; }
@@ -609,6 +623,13 @@ window.__ModuleLoader__.load({
         const [requeueError, setRequeueError] = useState(null)
         const [requeueing, setRequeueing] = useState(null)
         const [tab, setTab] = useState('overview')
+        const [rowKeys, setRowKeys] = useState([])
+        const [expandedRows, setExpandedRows] = useState(() => new Set())
+        const rowKeySeq = useRef(0)
+        const nextRowKey = () => {
+          rowKeySeq.current += 1
+          return `r${rowKeySeq.current}`
+        }
         const [catalogPhase, setCatalogPhase] = useState('loading')
         const [catalog, setCatalog] = useState(null)
         const [catalogError, setCatalogError] = useState(null)
@@ -641,6 +662,8 @@ window.__ModuleLoader__.load({
               setState(value)
               setForm(next)
               setInitial(next)
+              setRowKeys(next.workspaces.map(() => nextRowKey()))
+              setExpandedRows(new Set())
               setPhase('ready')
               return
             } catch (error) {
@@ -669,16 +692,43 @@ window.__ModuleLoader__.load({
           ...current,
           workspaces: current.workspaces.map((row, i) => (i === index ? { ...row, ...patch } : row)),
         }))
-        const addRow = () => setForm(current => ({
-          ...current,
-          workspaces: [...current.workspaces, fromWorkspace({})],
-        }))
-        const removeRow = (index) => setForm(current => ({
-          ...current,
-          workspaces: current.workspaces.filter((_, i) => i !== index),
-        }))
+        const addRow = () => {
+          const key = nextRowKey()
+          setForm(current => ({
+            ...current,
+            workspaces: [...current.workspaces, fromWorkspace({})],
+          }))
+          setRowKeys(current => [...current, key])
+          setExpandedRows(current => new Set(current).add(key))
+        }
+        const removeRow = (index) => {
+          const key = rowKeys[index]
+          setForm(current => ({
+            ...current,
+            workspaces: current.workspaces.filter((_, i) => i !== index),
+          }))
+          setRowKeys(current => current.filter((_, i) => i !== index))
+          setExpandedRows(current => {
+            if (key === undefined || !current.has(key)) return current
+            const next = new Set(current)
+            next.delete(key)
+            return next
+          })
+        }
+        const toggleRow = (key) => setExpandedRows(current => {
+          const next = new Set(current)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return next
+        })
 
-        const discard = () => { setForm(initial); setSaveError(null); setSaved(false) }
+        const discard = () => {
+          setForm(initial)
+          setRowKeys(initial.workspaces.map(() => nextRowKey()))
+          setExpandedRows(new Set())
+          setSaveError(null)
+          setSaved(false)
+        }
 
         const requeue = async (ticketId) => {
           if (requeueing !== null) return
@@ -909,11 +959,28 @@ window.__ModuleLoader__.load({
                   selectInput(effortId, row.modelEffort, effortOptions, value => updateRow(index, 'modelEffort', value)),
                 ),
               )
-              return h('div', { key: index, className: 'wsa-card' },
+              const key = rowKeys[index]
+              const expanded = key !== undefined && expandedRows.has(key)
+              const panelId = makeId(rowPrefix, 'panel')
+              const title = row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${row.workspacePath || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })
+              return h('div', { key, className: 'wsa-card' },
                 h('div', { className: 'wsa-rowhead' },
-                  h('h4', { className: 'wsa-rowname' }, row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${row.workspacePath || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })),
+                  h('h4', { className: 'wsa-rowname wsa-rowname-toggle' },
+                    h('button', {
+                      type: 'button',
+                      className: 'wsa-rowtoggle',
+                      'aria-expanded': expanded ? 'true' : 'false',
+                      'aria-controls': panelId,
+                      onClick: () => toggleRow(key),
+                    },
+                      h('span', { className: 'wsa-chevron', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
+                      h('span', { className: 'wsa-rowtitle' }, title),
+                      h('span', { className: 'wsa-sr' }, t(expanded ? 'workspaces.collapse' : 'workspaces.expand')),
+                    ),
+                  ),
                   h('button', { type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: !writable, onClick: () => removeRow(index) }, t('workspaces.remove')),
                 ),
+                h('div', { id: panelId, className: 'wsa-stack', hidden: !expanded },
                 h('div', { className: 'wsa-grid' },
                   field('workspacePath', t('field.workspacePath'), { wide: true, hint: t('field.workspacePathHint'), placeholder: '/home/mioto/workspace/project' }),
                   field('repository', t('field.repository'), { hint: t('field.repositoryHint'), placeholder: 'owner/name' }),
@@ -948,6 +1015,7 @@ window.__ModuleLoader__.load({
                     field('clientSecret', t('field.clientSecret'), { kind: 'secret' }),
                     h('div', { className: 'wsa-field wsa-field-wide' }, checkboxInput(makeId(rowPrefix, 'botEnabled'), row.botEnabled, v => updateRow(index, 'botEnabled', v), t('field.botEnabled'))),
                   ) : null,
+                ),
                 ),
               )
             }),

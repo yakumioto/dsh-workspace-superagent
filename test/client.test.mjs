@@ -137,7 +137,7 @@ function makeCtx(call, t = noopT, catalog = EMPTY_CATALOG) {
     effect(fn) { return fn() ?? (() => {}) },
     locale: {
       dicts: [],
-      register(ns, dict) { this.dicts.push({ ns, langs: Object.keys(dict) }); return () => {} },
+      register(ns, dict) { this.dicts.push({ ns, langs: Object.keys(dict), dict }); return () => {} },
       bind() { return key => t(key) },
       resolveText(text) { return typeof text === 'string' ? text : text?.en ?? text?.zh ?? '' },
     },
@@ -759,4 +759,151 @@ test('removing the bot from a workspace row drops its bot block from the saved d
   await settle()
   const saved = calls.find(call => call.endpoint === 'save').payload.config.workspaces[0]
   assert.equal(saved.bot, undefined)
+})
+
+test('workspace cards are collapsible, collapsed by default, with accessible controls', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      workspaces: [
+        { workspacePath: '/tmp/w1', repository: 'o/r1', forge: 'github', triggerLabels: ['a'] },
+        { workspacePath: '/tmp/w2', repository: 'o/r2', forge: 'gitlab', triggerLabels: [] },
+      ],
+    },
+    revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  // Every workspace starts collapsed, with the title row visible and fields hidden.
+  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(toggles.length, 2, 'one collapse toggle per workspace')
+  for (const toggle of toggles) {
+    assert.equal(toggle.props['aria-expanded'], 'false')
+    assert.ok(toggle.props['aria-controls'], 'toggle points at its panel')
+    const panel = byId(tree, toggle.props['aria-controls'])
+    assert.ok(panel, 'aria-controls resolves to a rendered panel')
+    assert.equal(panel.props.hidden, true, 'collapsed panel is hidden')
+  }
+  assert.equal(byId(tree, toggles[0].props['aria-controls']).props.hidden, true)
+
+  // Titles remain.
+  assert.ok(findAll(tree, node => textOf(node.props?.children).includes('o/r1') && textOf(node.props?.children).includes('/tmp/w1')).length > 0)
+
+  // Expanding one workspace shows its fields but keeps the other one collapsed.
+  toggles[0].props.onClick()
+  tree = await react.render(element)
+  const after = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(after[0].props['aria-expanded'], 'true')
+  assert.equal(after[1].props['aria-expanded'], 'false')
+  const panel0 = byId(tree, after[0].props['aria-controls'])
+  assert.equal(panel0.props.hidden, false)
+  assert.equal(field(tree, 0, 'repository').props.value, 'o/r1')
+  assert.equal(byId(tree, after[1].props['aria-controls']).props.hidden, true)
+
+  // Editing while expanded, then collapsing and expanding again, keeps the value.
+  field(tree, 0, 'repository').props.onChange({ currentTarget: { value: 'o/r1-edited' } })
+  tree = await react.render(element)
+  after[0].props.onClick()
+  tree = await react.render(element)
+  const collapsedAgain = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(collapsedAgain[0].props['aria-expanded'], 'false')
+  collapsedAgain[0].props.onClick()
+  tree = await react.render(element)
+  assert.equal(field(tree, 0, 'repository').props.value, 'o/r1-edited', 'value survives collapsing')
+  const reExpanded = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(byId(tree, reExpanded[1].props['aria-controls']).props.hidden, true, 'other card stays collapsed')
+
+  // Removing the first workspace drops its UI state cleanly.
+  button(tree, 'workspaces.remove').props.onClick()
+  tree = await react.render(element)
+  const afterRemove = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(afterRemove.length, 1)
+  assert.equal(afterRemove[0].props['aria-expanded'], 'false', 'remaining card keeps its collapsed state')
+  assert.equal(byId(tree, afterRemove[0].props['aria-controls']).props.hidden, true)
+  afterRemove[0].props.onClick()
+  tree = await react.render(element)
+  assert.equal(field(tree, 0, 'repository').props.value, 'o/r2')
+})
+
+test('discarding edits keeps workspace cards expandable and stops a stale expanded key', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r1' }, { workspacePath: '/tmp/w2', repository: 'o/r2' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  // Remove the first card and discard the change: the restored row must still
+  // have its own UI key and be expandable.
+  button(tree, 'workspaces.remove').props.onClick()
+  tree = await react.render(element)
+  const discard = findAll(tree, node => node.type === 'button' && textOf(node.props.children) === 'save.discard')[0]
+  discard.props.onClick()
+  tree = await react.render(element)
+
+  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(toggles.length, 2)
+  assert.equal(toggles[0].props['aria-expanded'], 'false', 'restored cards start collapsed')
+  toggles[1].props.onClick()
+  tree = await react.render(element)
+  const after = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(after[1].props['aria-expanded'], 'true', 'restored card can expand')
+  assert.equal(field(tree, 1, 'repository').props.value, 'o/r2')
+})
+
+test('a newly added workspace expands by default without losing collapsed ones', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r1' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  button(tree, 'workspaces.add').props.onClick()
+  tree = await react.render(element)
+  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(toggles.length, 2)
+  assert.equal(toggles[0].props['aria-expanded'], 'false')
+  assert.equal(toggles[1].props['aria-expanded'], 'true')
+  const panel = byId(tree, toggles[1].props['aria-controls'])
+  assert.equal(panel.props.hidden, false)
+  assert.ok(field(tree, 1, 'workspacePath'), 'new row is directly editable')
+  assert.equal(byId(tree, toggles[0].props['aria-controls']).props.hidden, true)
+})
+
+test('collapse labels exist in both locales', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    assert.equal(typeof dict['workspaces.expand'], 'string')
+    assert.equal(typeof dict['workspaces.collapse'], 'string')
+    assert.notEqual(dict['workspaces.expand'], '')
+    assert.notEqual(dict['workspaces.collapse'], '')
+  }
+  assert.notEqual(zh['workspaces.expand'], en['workspaces.expand'])
+  assert.notEqual(zh['workspaces.collapse'], en['workspaces.collapse'])
 })
