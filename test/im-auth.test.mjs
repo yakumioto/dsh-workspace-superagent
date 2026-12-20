@@ -1,0 +1,320 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createService } from '../lib/core/service.js'
+import { createAdmin, createAdminRpc } from '../lib/admin.js'
+import { normalizeDraft } from '../lib/admin.js'
+import { authorizationTarget, isAuthorizedByGrants } from '../lib/im/types.js'
+import { authPromptText, generateAuthCode, normalizeAuthCode, reusableCode } from '../lib/im/auth.js'
+
+function memoryDomain(tables = new Map()) {
+  const table = name => {
+    if (!tables.has(name)) tables.set(name, new Map())
+    const m = tables.get(name)
+    return {
+      get: k => m.get(k),
+      entries: () => m.entries(),
+      keys: () => m.keys(),
+      get size() { return m.size },
+      async put(k, v) { m.set(k, v) },
+      async delete(k) { return m.delete(k) },
+    }
+  }
+  return { name: 'test', table }
+}
+
+function fakeAdapter() {
+  const sent = []
+  const started = []
+  return {
+    platform: 'dingtalk',
+    sent,
+    started,
+    async start(bot, onInbound) { started.push(bot.botId); this.onInbound = onInbound },
+    async stop(botId) { this.stopped = botId },
+    async send(bot, target, text) { sent.push({ botId: bot.botId, target, text }); return { messageId: 'm' } },
+    status() { return 'running' },
+  }
+}
+
+async function makeService(config, { tables } = {}) {
+  const delivered = []
+  const agent = {
+    id: 'main-1',
+    ctx: { tools: { restrict: () => () => {} } },
+    model: { select() {} },
+    followup: message => { delivered.push(message) },
+  }
+  const domain = memoryDomain(tables)
+  const services = {
+    agents: { get: () => undefined, list: () => [] },
+    sessionController: { create: async () => ({ sessionId: 'main-1' }), resolveAgent: async () => ({ agent }) },
+    workingDirectory: { get: () => undefined, set: async () => {} },
+    agentPresets: { list: async () => [], mount: async () => {} },
+  }
+  const ctx = {
+    ...services,
+    get(name) { return services[name] },
+    on: () => () => {},
+    logger: { info() {} },
+    storageDomain: { open: async () => domain },
+    workspaceRegistry: { create: async path => ({ id: path.endsWith('/w2') ? 'w2' : 'w1' }) },
+  }
+  const adapter = fakeAdapter()
+  const service = await createService({ ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]) })
+  await service.syncBindings()
+  return { service, adapter, delivered, domain }
+}
+
+const botConfig = (overrides = {}) => ({
+  workspaces: [{
+    workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github',
+    bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', enabled: true },
+  }],
+  ...overrides,
+})
+
+const dm = (id, sender = 'u1', text = 'hi', title) => ({
+  key: id, platform: 'dingtalk', botId: 'b1',
+  conversation: { id: 'dm-c1', type: 'dm', ...(title ? { title } : {}) },
+  sender: { platformUserId: sender, displayName: 'Alice' },
+  text, replyTarget: { kind: 'dingtalk' },
+  receivedAt: new Date().toISOString(),
+})
+
+const group = (id, conversationId = 'g1', sender = 'u1') => ({
+  key: id, platform: 'dingtalk', botId: 'b1',
+  conversation: { id: conversationId, type: 'group', title: '测试群' },
+  sender: { platformUserId: sender, displayName: 'Alice' },
+  text: 'hi', replyTarget: { kind: 'dingtalk' },
+  receivedAt: new Date().toISOString(),
+})
+
+test('bot credentials: direct values work, legacy clientIdRef/clientSecretRef values are read as the actual values', async () => {
+  const { service } = await makeService(botConfig())
+  const bot = service.repo.botOf('b1')
+  assert.deepEqual(await service.loadCredentials(bot), { clientId: 'APPKEY', clientSecret: 'APPSECRET' })
+
+  const legacy = await makeService({
+    workspaces: [{
+      workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github',
+      bot: { botId: 'b1', platform: 'dingtalk', clientIdRef: 'LEGACY_ID', clientSecretRef: 'LEGACY_SECRET', allowedUsers: ['yakumioto'], enabled: true },
+    }],
+  })
+  const legacyBot = legacy.service.repo.botOf('b1')
+  assert.deepEqual(await legacy.service.loadCredentials(legacyBot), { clientId: 'LEGACY_ID', clientSecret: 'LEGACY_SECRET' })
+  assert.equal(legacyBot.allowedUsers, undefined)
+})
+
+test('normalizeDraft keeps direct credential fields and drops allowedUsers/allowedGroups', () => {
+  const current = { ...botConfig() }
+  const next = normalizeDraft({
+    webhookPath: '/superagent/github', giteaWebhookPath: '/superagent/gitea', gitlabWebhookPath: '/superagent/gitlab',
+    workspaces: [{
+      workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', triggerLabels: [],
+      bot: { botId: 'b1', platform: 'dingtalk', clientId: 'NEWID', clientSecret: 'NEWSECRET', allowedUsers: ['u1'], allowedGroups: ['g1'], enabled: true },
+    }],
+  }, current, { directoryExists: () => true })
+  assert.equal(next.workspaces[0].bot.clientId, 'NEWID')
+  assert.equal(next.workspaces[0].bot.clientSecret, 'NEWSECRET')
+  assert.equal(next.workspaces[0].bot.clientIdRef, undefined)
+  assert.equal(next.workspaces[0].bot.allowedUsers, undefined)
+  assert.equal(next.workspaces[0].bot.allowedGroups, undefined)
+
+  // A legacy draft naming clientIdRef/clientSecretRef is read as the values.
+  const legacyNext = normalizeDraft({
+    webhookPath: '/superagent/github', giteaWebhookPath: '/superagent/gitea', gitlabWebhookPath: '/superagent/gitlab',
+    workspaces: [{
+      workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', triggerLabels: [],
+      bot: { botId: 'b1', platform: 'dingtalk', clientIdRef: 'OLDID', clientSecretRef: 'OLDSECRET', enabled: true },
+    }],
+  }, current, { directoryExists: () => true })
+  assert.equal(legacyNext.workspaces[0].bot.clientId, 'OLDID')
+  assert.equal(legacyNext.workspaces[0].bot.clientSecret, 'OLDSECRET')
+})
+
+test('authorization helpers pick the sender for dm and the group for group messages', () => {
+  assert.deepEqual(authorizationTarget(dm('x')), { type: 'user', targetId: 'u1', label: 'Alice' })
+  assert.deepEqual(authorizationTarget(group('x', 'g1')), { type: 'group', targetId: 'g1', label: '测试群' })
+  const grants = [{ type: 'user', targetId: 'u1' }, { type: 'group', targetId: 'g1' }]
+  assert.equal(isAuthorizedByGrants(grants, dm('x', 'u1')), true)
+  assert.equal(isAuthorizedByGrants(grants, dm('x', 'u2')), false)
+  assert.equal(isAuthorizedByGrants(grants, group('x', 'g1')), true)
+  assert.equal(isAuthorizedByGrants(grants, group('x', 'g2')), false)
+  // A group grant never authorizes a direct message, nor the reverse.
+  assert.equal(isAuthorizedByGrants([{ type: 'group', targetId: 'g1' }], dm('x', 'u1')), false)
+  assert.equal(isAuthorizedByGrants([{ type: 'user', targetId: 'u1' }], group('x', 'g1')), false)
+})
+
+test('unauthorized dm gets a code, the code authorizes that user, and the next message goes through', async () => {
+  const { service, adapter, delivered } = await makeService(botConfig())
+  await service.handleInbound(dm('m1'))
+  assert.equal(adapter.sent.length, 1)
+  const code = adapter.sent[0].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  const record = service.repo.inbound.get('dingtalk|b1|m1')
+  assert.equal(record.state, 'done')
+  assert.equal(delivered.length, 0)
+
+  const authorized = await service.authorizeCode(code)
+  assert.equal(authorized.ok, true)
+  assert.equal(authorized.grant.type, 'user')
+  assert.equal(authorized.grant.targetId, 'u1')
+
+  await service.handleInbound(dm('m2'))
+  assert.equal(delivered.length, 1)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'dispatched')
+
+  // The same code is single-use.
+  assert.equal((await service.authorizeCode(code)).reason, 'used')
+  assert.equal(service.repo.grantsOfWorkspace('w1').length, 1)
+})
+
+test('group messages issue a group code that authorizes the whole group', async () => {
+  const { service, adapter, delivered } = await makeService(botConfig())
+  await service.handleInbound(group('g-m1', 'g1', 'u1'))
+  const code = adapter.sent[0].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  assert.equal((await service.authorizeCode(code)).grant.type, 'group')
+  const grant = service.repo.grantsOfWorkspace('w1')[0]
+  assert.equal(grant.targetId, 'g1')
+  assert.equal(grant.label, '测试群')
+
+  // Another sender in the same group is now authorized.
+  await service.handleInbound(group('g-m2', 'g1', 'u9'))
+  assert.equal(delivered.length, 1)
+  // A different group is not.
+  await service.handleInbound(group('g-m3', 'g2', 'u9'))
+  assert.equal(delivered.length, 1)
+})
+
+test('codes reuse while unexpired for the same target, and expire and are rejected', async () => {
+  const { service, adapter } = await makeService(botConfig())
+  await service.handleInbound(dm('m1'))
+  await service.handleInbound(dm('m2'))
+  const first = adapter.sent[0].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  const second = adapter.sent[1].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  assert.equal(first, second)
+  // A different target gets a different code.
+  await service.handleInbound(dm('m3', 'u2'))
+  const third = adapter.sent[2].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  assert.notEqual(third, first)
+
+  // Expire the code for u1 directly in storage.
+  const record = service.repo.authCodes.get(first)
+  await service.repo.authCodes.put(first, { ...record, expiresAt: new Date(Date.now() - 1000).toISOString() })
+  assert.equal((await service.authorizeCode(first)).reason, 'expired')
+  // A late reuse request mints a new code rather than the expired one.
+  await service.handleInbound(dm('m4'))
+  const fresh = adapter.sent[3].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  assert.notEqual(fresh, first)
+  assert.equal((await service.authorizeCode('nopezz')).reason, 'unknown')
+  assert.equal((await service.authorizeCode('  ')).reason, 'invalid')
+  // Normalized case-insensitively.
+  assert.equal((await service.authorizeCode(` ${fresh.toLowerCase()} `)).ok, true)
+})
+
+test('grants: multiple users and groups, removal revokes authorization immediately', async () => {
+  const { service, adapter, delivered } = await makeService(botConfig())
+  await service.handleInbound(dm('m1', 'u1'))
+  await service.handleInbound(dm('m2', 'u2'))
+  await service.handleInbound(group('m3', 'g1'))
+  const codes = adapter.sent.map(item => item.text.match(/授权码 ([A-Z0-9]{6})/)[1])
+  for (const code of codes) assert.equal((await service.authorizeCode(code)).ok, true)
+  assert.equal(service.repo.grantsOfWorkspace('w1').length, 3)
+
+  await service.handleInbound(dm('m4', 'u1'))
+  await service.handleInbound(dm('m5', 'u2'))
+  await service.handleInbound(group('m6', 'g1', 'u3'))
+  assert.equal(delivered.length, 3)
+
+  const userGrant = service.repo.grantsOfWorkspace('w1').find(g => g.type === 'user' && g.targetId === 'u1')
+  assert.equal(await service.revokeGrant(userGrant.grantId), true)
+  await service.handleInbound(dm('m7', 'u1'))
+  assert.equal(delivered.length, 3, 'revoked user is no longer dispatched')
+  await service.handleInbound(dm('m8', 'u2'))
+  assert.equal(delivered.length, 4, 'other grants stay')
+  assert.equal(await service.revokeGrant('missing'), false)
+})
+
+test('bot lifecycle: rename keeps grants and leaves one bot record; removal deletes bot and grants; duplicate binding is refused', async () => {
+  const config = botConfig()
+  const { service, domain } = await makeService(config)
+  // Authorize one user under the original bot.
+  await service.handleInbound(dm('m1'))
+  const adapter = service.adapters.get('dingtalk')
+  const code = adapter.sent[0].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  assert.equal((await service.authorizeCode(code)).ok, true)
+  assert.equal(service.repo.allGrants().length, 1)
+
+  // Rename the bot in the same workspace: the old record is replaced, grants stay.
+  config.workspaces[0].bot.botId = 'b2'
+  await service.syncBindings()
+  const bots = [...service.repo.bots.entries()].map(([id, b]) => ({ id, ...b }))
+  assert.equal(bots.length, 1)
+  assert.equal(bots[0].botId, 'b2')
+  assert.equal(bots[0].workspaceId, 'w1')
+  assert.equal(service.repo.grantsOfWorkspace('w1').length, 1)
+  await service.handleInbound({ ...dm('m9'), botId: 'b2' })
+  assert.equal(service.repo.inbound.get('dingtalk|b2|m9').state, 'dispatched')
+
+  // Remove the bot from the config: its record and grants vanish.
+  delete config.workspaces[0].bot
+  await service.syncBindings()
+  assert.equal(service.repo.bots.size, 0)
+  assert.equal(service.repo.allGrants().length, 0)
+  assert.equal([...service.repo.authCodes.entries()].length, 0)
+
+  // Cross-workspace duplicate binding is still refused.
+  const dup = await makeService({
+    workspaces: [
+      { workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', bot: { botId: 'same', platform: 'dingtalk', clientId: 'A', clientSecret: 'B' } },
+      { workspacePath: '/tmp/w2', repository: 'o/r2', forge: 'github', bot: { botId: 'same', platform: 'dingtalk', clientId: 'A', clientSecret: 'B' } },
+    ],
+  })
+  const bound = dup.service.repo.botsOfWorkspace('w2')
+  assert.equal(bound.length, 0)
+  assert.equal(dup.service.repo.botsOfWorkspace('w1').length, 1)
+  assert.ok(domain)
+})
+
+test('admin RPC: authorize and revokeGrant require the owner and validate their payloads', async () => {
+  const { service } = await makeService(botConfig())
+  await service.handleInbound(dm('m1'))
+  const adapter = service.adapters.get('dingtalk')
+  const code = adapter.sent[0].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+
+  const admin = createAdmin({ config: { workspaces: [] }, revision: 'r', isWritable: () => true, service: () => service })
+  const rpc = createAdminRpc(admin)
+
+  const denied = await rpc('authorize', { code }, undefined, { principal: { kind: 'viewer' } })
+  assert.equal(denied.error.code, 'superagent/forbidden')
+  const deniedRevoke = await rpc('revokeGrant', { grantId: 'x' }, undefined, { principal: { kind: 'viewer' } })
+  assert.equal(deniedRevoke.error.code, 'superagent/forbidden')
+
+  assert.equal((await rpc('authorize', {}, undefined, { principal: { kind: 'owner' } })).error.code, 'superagent/invalid-request')
+  assert.equal((await rpc('authorize', 'nope', undefined, { principal: { kind: 'owner' } })).error.code, 'superagent/invalid-request')
+  assert.equal((await rpc('authorize', { code: 'NOPE00' }, undefined, { principal: { kind: 'owner' } })).error.code, 'superagent/code-unknown')
+
+  const ok = await rpc('authorize', { code }, undefined, { principal: { kind: 'owner' } })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.value.grant.targetId, 'u1')
+  assert.equal((await rpc('authorize', { code }, undefined, { principal: { kind: 'owner' } })).error.code, 'superagent/code-used')
+
+  const described = await rpc('describe', {}, undefined, { principal: { kind: 'owner' } })
+  assert.equal(described.value.grants.length, 1)
+  assert.equal(described.value.status.grants.length, 1)
+
+  assert.equal((await rpc('revokeGrant', {}, undefined, { principal: { kind: 'owner' } })).error.code, 'superagent/invalid-request')
+  assert.equal((await rpc('revokeGrant', { grantId: 'nope' }, undefined, { principal: { kind: 'owner' } })).error.code, 'superagent/unknown-grant')
+  const revoked = await rpc('revokeGrant', { grantId: ok.value.grant.grantId }, undefined, { principal: { kind: 'owner' } })
+  assert.equal(revoked.ok, true)
+  assert.equal(service.repo.grantsOfWorkspace('w1').length, 0)
+})
+
+test('auth code helper: code shape, case normalization and prompt text', () => {
+  assert.match(generateAuthCode(), /^[A-Z2-9]{6}$/)
+  assert.equal(normalizeAuthCode(' ab12cd '), 'AB12CD')
+  assert.match(authPromptText('ABC234'), /ABC234.*10 分钟/)
+  const now = Date.now()
+  const codes = [{ code: 'A', type: 'user', targetId: 'u1', expiresAt: new Date(now + 60000).toISOString() }, { code: 'B', type: 'user', targetId: 'u1', expiresAt: new Date(now + 60000).toISOString(), usedAt: new Date(now).toISOString() }]
+  assert.equal(reusableCode(codes, { type: 'user', targetId: 'u1' }, now)?.code, 'A')
+  assert.equal(reusableCode(codes, { type: 'user', targetId: 'u2' }, now), null)
+})

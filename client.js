@@ -35,6 +35,9 @@ window.__ModuleLoader__.load({
       'session': '会话 {id}',
       'status.bots': 'IM 机器人',
       'status.botStopped': '已停用',
+      'status.waiting': '等待中的 Ticket',
+      'status.requeue': '重新排队',
+      'status.requeueFailed': '重新排队失败：{message}',
       'refresh': '刷新',
       'tab.overview': '总览',
       'tab.config': '配置',
@@ -84,20 +87,41 @@ window.__ModuleLoader__.load({
       'field.workerTimeoutMs': 'Worker 超时（毫秒）',
       'field.reviewExternalPr': '只读审查外部 PR',
       'field.reclaimWorktrees': '自动回收 worktree',
-      'field.modelProvider': 'Provider',
-      'field.modelModel': '模型',
-      'field.modelHint': '留空则使用主机默认模型；两者需同时填写。',
+      'field.model': '模型',
+      'field.modelHint': '留空则跟随主机默认模型。',
+      'field.modelFollow': '跟随主机默认',
+      'field.modelStale': '{model}（不在模型目录中）',
+      'field.modelStaleHint': '当前选择的模型已不在 DSH 模型目录中，原值会保留；可以重新选择，或改为跟随主机默认。',
+      'field.modelEffort': '推理强度',
+      'field.modelEffortDefault': '默认',
+      'field.modelCatalogLoading': '正在读取模型目录…',
+      'field.modelCatalogFailed': '读取模型目录失败：{message}',
+      'field.modelCatalogEmpty': '模型目录中没有可用模型。',
+      'field.modelProviderAccount': 'DeepSeek 账号',
+      'field.modelGroupFailed': '{name} 的模型目录读取失败：{message}',
       'bot.enable': '绑定 DingTalk 机器人',
       'bot.hint': '一个机器人只服务一个工作区。',
       'field.botId': '机器人 ID',
       'field.botPlatform': '平台',
-      'field.clientIdRef': 'Client ID 引用',
-      'field.clientSecretRef': 'Client Secret 引用',
-      'field.allowedUsers': '允许的用户',
-      'field.allowedGroups': '允许的群',
-      'field.allowedUsersHint': '逗号分隔的平台用户 ID。',
-      'field.allowedGroupsHint': '逗号分隔；留空表示不限群。',
+      'field.clientId': 'Client ID（AppKey）',
+      'field.clientSecret': 'Client Secret（AppSecret）',
       'field.botEnabled': '启用该机器人',
+      'field.botRemove': '移除机器人',
+      'auth.title': '授权',
+      'auth.hint': '未授权的会话会收到一次性授权码；在下方输入授权码即可授权该用户或该群。',
+      'auth.code': '授权码',
+      'auth.codePlaceholder': 'XXXXXX',
+      'auth.add': '添加授权',
+      'auth.adding': '正在添加…',
+      'auth.added': '已授权。',
+      'auth.failed': '授权失败：{message}',
+      'auth.grants': '已授权的用户与群',
+      'auth.noGrants': '还没有授权任何用户或群。',
+      'auth.type.user': '用户',
+      'auth.type.group': '群',
+      'auth.remove': '移除',
+      'auth.removed': '已移除授权。',
+      'auth.removeFailed': '移除授权失败：{message}',
       'credential.configured': '已配置',
       'credential.missing': '未配置',
       'credential.source': '来源：{source}',
@@ -128,6 +152,9 @@ window.__ModuleLoader__.load({
       'session': 'Session {id}',
       'status.bots': 'IM bots',
       'status.botStopped': 'Stopped',
+      'status.waiting': 'Waiting tickets',
+      'status.requeue': 'Requeue',
+      'status.requeueFailed': 'Could not requeue: {message}',
       'refresh': 'Refresh',
       'tab.overview': 'Overview',
       'tab.config': 'Configuration',
@@ -177,20 +204,41 @@ window.__ModuleLoader__.load({
       'field.workerTimeoutMs': 'Worker timeout (ms)',
       'field.reviewExternalPr': 'Read-only review of external PRs',
       'field.reclaimWorktrees': 'Reclaim worktrees automatically',
-      'field.modelProvider': 'Provider',
-      'field.modelModel': 'Model',
-      'field.modelHint': 'Empty uses the host default; fill both or neither.',
+      'field.model': 'Model',
+      'field.modelHint': 'Empty follows the host default model.',
+      'field.modelFollow': 'Follow the host default',
+      'field.modelStale': '{model} (not in the model catalog)',
+      'field.modelStaleHint': 'The chosen model is not in the DSH model catalog right now; its value is kept. Pick another model or follow the host default.',
+      'field.modelEffort': 'Reasoning effort',
+      'field.modelEffortDefault': 'Default',
+      'field.modelCatalogLoading': 'Reading the model catalog…',
+      'field.modelCatalogFailed': 'Could not read the model catalog: {message}',
+      'field.modelCatalogEmpty': 'The model catalog lists no models.',
+      'field.modelProviderAccount': 'DeepSeek Account',
+      'field.modelGroupFailed': 'Could not read the models of {name}: {message}',
       'bot.enable': 'Bind a DingTalk bot',
       'bot.hint': 'One bot serves exactly one workspace.',
       'field.botId': 'Bot ID',
       'field.botPlatform': 'Platform',
-      'field.clientIdRef': 'Client ID reference',
-      'field.clientSecretRef': 'Client Secret reference',
-      'field.allowedUsers': 'Allowed users',
-      'field.allowedGroups': 'Allowed groups',
-      'field.allowedUsersHint': 'Comma separated platform user ids.',
-      'field.allowedGroupsHint': 'Comma separated; empty means any group.',
+      'field.clientId': 'Client ID (AppKey)',
+      'field.clientSecret': 'Client Secret (AppSecret)',
       'field.botEnabled': 'Bot enabled',
+      'field.botRemove': 'Remove bot',
+      'auth.title': 'Authorization',
+      'auth.hint': 'Unauthorized conversations receive a one-time authorization code; enter it below to authorize that user or group.',
+      'auth.code': 'Authorization code',
+      'auth.codePlaceholder': 'XXXXXX',
+      'auth.add': 'Add authorization',
+      'auth.adding': 'Adding…',
+      'auth.added': 'Authorized.',
+      'auth.failed': 'Authorization failed: {message}',
+      'auth.grants': 'Authorized users and groups',
+      'auth.noGrants': 'No user or group is authorized yet.',
+      'auth.type.user': 'User',
+      'auth.type.group': 'Group',
+      'auth.remove': 'Remove',
+      'auth.removed': 'Authorization removed.',
+      'auth.removeFailed': 'Could not remove the authorization: {message}',
       'credential.configured': 'Configured',
       'credential.missing': 'Not configured',
       'credential.source': 'Source: {source}',
@@ -276,6 +324,39 @@ window.__ModuleLoader__.load({
     const listText = (value) => (Array.isArray(value) ? value.join(', ') : '')
     const parseList = (text) => String(text ?? '').split(',').map(item => item.trim()).filter(item => item !== '')
 
+    // One option value carries both ids, like the DSH model selector, so a
+    // provider or model id may contain anything but NUL.
+    const MODEL_KEY_SEP = '\u0000'
+    const modelKeyOf = (provider, model) => {
+      const p = String(provider ?? '').trim()
+      const m = String(model ?? '').trim()
+      // A partial pair is kept as-is so a save still reports the Host's
+      // "model requires both provider and model" instead of dropping it.
+      return p === '' && m === '' ? '' : `${p}${MODEL_KEY_SEP}${m}`
+    }
+    const splitModelKey = (key) => {
+      const at = String(key).indexOf(MODEL_KEY_SEP)
+      return at === -1 ? ['', ''] : [key.slice(0, at), key.slice(at + 1)]
+    }
+
+    /** The catalog entry for one provider/model pair, or undefined when it is stale. */
+    function findCatalogModel(catalog, provider, model) {
+      for (const group of catalog?.groups ?? []) {
+        if (group.id !== provider) continue
+        const hit = (group.models ?? []).find(candidate => candidate.id === model)
+        if (hit) return { group, model: hit }
+      }
+      return undefined
+    }
+
+    // Same provider order as DSH's own model selector: the two DeepSeek routes
+    // first, the rest in catalog order.
+    const PROVIDER_ORDER = ['deepseek-account', 'deepseek-official']
+    function orderedGroups(catalog) {
+      const rank = id => { const at = PROVIDER_ORDER.indexOf(id); return at === -1 ? PROVIDER_ORDER.length : at }
+      return [...(catalog?.groups ?? [])].sort((a, b) => rank(a.id) - rank(b.id))
+    }
+
     /** One workspace row in the form; every field is a string/bool so input changes are simple. */
     function fromConfig(config) {
       const rows = Array.isArray(config?.workspaces) ? config.workspaces : []
@@ -309,15 +390,13 @@ window.__ModuleLoader__.load({
         workerTimeoutMs: String(row.workerTimeoutMs ?? 1800000),
         reviewExternalPr: row.reviewExternalPr !== false,
         reclaimWorktrees: row.reclaimWorktrees !== false,
-        modelProvider: row.model?.provider ?? '',
-        modelModel: row.model?.model ?? '',
+        modelKey: modelKeyOf(row.model?.provider, row.model?.model),
+        modelEffort: typeof row.model?.reasoningEffort === 'string' ? row.model.reasoningEffort : '',
         bot: bot !== null,
         botId: bot?.botId ?? '',
         botPlatform: bot?.platform ?? 'dingtalk',
-        clientIdRef: bot?.clientIdRef ?? '',
-        clientSecretRef: bot?.clientSecretRef ?? '',
-        botAllowedUsers: listText(bot?.allowedUsers ?? []),
-        botAllowedGroups: listText(bot?.allowedGroups ?? []),
+        clientId: bot?.clientId ?? bot?.clientIdRef ?? '',
+        clientSecret: bot?.clientSecret ?? bot?.clientSecretRef ?? '',
         botEnabled: bot?.enabled !== false,
       }
     }
@@ -350,17 +429,18 @@ window.__ModuleLoader__.load({
             reviewExternalPr: row.reviewExternalPr,
             reclaimWorktrees: row.reclaimWorktrees,
           }
-          if (row.modelProvider.trim() !== '' || row.modelModel.trim() !== '') {
-            next.model = { provider: row.modelProvider.trim(), model: row.modelModel.trim() }
+          if (row.modelKey !== '') {
+            const [provider, model] = splitModelKey(row.modelKey)
+            // The effort field is always sent: an empty value means the
+            // model's default, which must clear a previously saved effort.
+            next.model = { provider, model, reasoningEffort: row.modelEffort.trim() }
           }
           if (row.bot) {
             next.bot = {
               botId: row.botId.trim(),
               platform: row.botPlatform,
-              clientIdRef: row.clientIdRef.trim(),
-              clientSecretRef: row.clientSecretRef.trim(),
-              allowedUsers: parseList(row.botAllowedUsers),
-              allowedGroups: parseList(row.botAllowedGroups),
+              clientId: row.clientId.trim(),
+              clientSecret: row.clientSecret.trim(),
               enabled: row.botEnabled,
             }
           }
@@ -411,12 +491,15 @@ window.__ModuleLoader__.load({
     }
 
     function selectInput(id, value, options, onChange) {
+      const option = item => h('option', { key: item.value, value: item.value }, item.label)
       return h('select', {
         id,
         className: 'wsa-select',
         value,
         onChange: (event) => onChange(event.currentTarget.value),
-      }, options.map(option => h('option', { key: option.value, value: option.value }, option.label)))
+      }, options.map(item => (Array.isArray(item.options)
+        ? h('optgroup', { key: item.key ?? item.label, label: item.label }, item.options.map(option))
+        : option(item))))
     }
 
     function checkboxInput(id, checked, onChange, label) {
@@ -434,7 +517,78 @@ window.__ModuleLoader__.load({
         ok ? t('credential.configured') : t('credential.missing'))
     }
 
+    function AuthorizationSection({ state, authState, call, t, alive }) {
+      const [code, setCode] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState(null)
+      const [notice, setNotice] = useState(null)
+      const authKey = authState.map(g => g.grantId).join('|')
+      const [local, setLocal] = useState({ key: authKey, grants: authState })
+      // Derive from the fresh describe result unless local edits match its key.
+      const grants = local.key === authKey ? local.grants : authState
+      const update = (next) => setLocal({ key: authKey, grants: next })
+
+      const add = async () => {
+        if (busy || code.trim() === '') return
+        setBusy(true); setError(null); setNotice(null)
+        try {
+          const value = await call('authorize', { code: code.trim() })
+          if (!alive.current) return
+          const grant = value?.grant
+          if (grant) update([...grants.filter(g => g.grantId !== grant.grantId), grant])
+          setCode('')
+          setNotice(t('auth.added'))
+        } catch (err) {
+          if (!alive.current) return
+          setError(t('auth.failed', { message: messageOf(err) }))
+        } finally {
+          if (alive.current) setBusy(false)
+        }
+      }
+      const remove = async (grantId) => {
+        setError(null); setNotice(null)
+        try {
+          await call('revokeGrant', { grantId })
+          if (!alive.current) return
+          update(grants.filter(g => g.grantId !== grantId))
+          setNotice(t('auth.removed'))
+        } catch (err) {
+          if (!alive.current) return
+          setError(t('auth.removeFailed', { message: messageOf(err) }))
+        }
+      }
+      const canManage = state.writable === true
+      return h('section', { className: 'wsa-section' },
+        h('h3', { className: 'wsa-heading' }, t('auth.title')),
+        h('p', { className: 'wsa-hint' }, t('auth.hint')),
+        h('div', { className: 'wsa-card' },
+          h('div', { className: 'wsa-grid' },
+            h(Field, { id: 'wsa-auth-code', label: t('auth.code') },
+              textInput('wsa-auth-code', code, setCode, { placeholder: t('auth.codePlaceholder') }),
+            ),
+            h('div', { className: 'wsa-field' },
+              h('label', { className: 'wsa-label', htmlFor: 'wsa-auth-add' }, ' '),
+              h('button', { id: 'wsa-auth-add', type: 'button', className: 'wsa-btn wsa-btn-primary', disabled: !canManage || busy || code.trim() === '', onClick: () => { void add() } },
+                busy ? t('auth.adding') : t('auth.add')),
+            ),
+          ),
+          notice ? h('p', { className: 'wsa-notice', role: 'status' }, notice) : null,
+          error ? h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, error) : null,
+          h('h4', { className: 'wsa-heading' }, t('auth.grants')),
+          grants.length === 0
+            ? h('p', { className: 'wsa-hint' }, t('auth.noGrants'))
+            : grants.map(grant => h('div', { key: grant.grantId, className: 'wsa-rowhead' },
+              h('span', { className: 'wsa-rowsub' },
+                `${t(grant.type === 'group' ? 'auth.type.group' : 'auth.type.user')} · ${grant.label && grant.label !== grant.targetId ? `${grant.label} (${grant.targetId})` : grant.targetId}`),
+              h('button', { type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: !canManage, onClick: () => { void remove(grant.grantId) } }, t('auth.remove')),
+            )),
+        ),
+      )
+    }
+
     function makePage(ctx) {
+      // Catalog text (badges) is LocalizedText; literal strings pass through.
+      const resolveText = text => (text == null ? '' : ctx.locale.resolveText(text))
       const call = async (endpoint, payload) => {
         const result = await ctx.connection.rpc.call(CHANNEL, endpoint, payload ?? {})
         if (!result.ok) throw result.error
@@ -452,9 +606,30 @@ window.__ModuleLoader__.load({
         const [saving, setSaving] = useState(false)
         const [saveError, setSaveError] = useState(null)
         const [saved, setSaved] = useState(false)
+        const [requeueError, setRequeueError] = useState(null)
+        const [requeueing, setRequeueing] = useState(null)
         const [tab, setTab] = useState('overview')
+        const [catalogPhase, setCatalogPhase] = useState('loading')
+        const [catalog, setCatalog] = useState(null)
+        const [catalogError, setCatalogError] = useState(null)
         const alive = useRef(true)
         useEffect(() => () => { alive.current = false }, [])
+
+        const loadCatalog = useCallback(async () => {
+          setCatalogPhase('loading')
+          setCatalogError(null)
+          try {
+            const result = await ctx.remote.models.catalog()
+            if (!result.ok) throw result.error
+            if (!alive.current) return
+            setCatalog(result.value ?? { groups: [] })
+            setCatalogPhase('ready')
+          } catch (error) {
+            if (!alive.current) return
+            setCatalogError(messageOf(error))
+            setCatalogPhase('failed')
+          }
+        }, [])
 
         const load = useCallback(async (attempts = 1) => {
           setLoadError(null)
@@ -480,7 +655,7 @@ window.__ModuleLoader__.load({
           }
         }, [])
 
-        useEffect(() => { void load() }, [load])
+        useEffect(() => { void load(); void loadCatalog() }, [load, loadCatalog])
 
         const dirty = useMemo(() => form !== null && initial !== null && JSON.stringify(form) !== JSON.stringify(initial), [form, initial])
 
@@ -489,6 +664,10 @@ window.__ModuleLoader__.load({
         const updateRow = (index, field, value) => setForm(current => ({
           ...current,
           workspaces: current.workspaces.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
+        }))
+        const patchRow = (index, patch) => setForm(current => ({
+          ...current,
+          workspaces: current.workspaces.map((row, i) => (i === index ? { ...row, ...patch } : row)),
         }))
         const addRow = () => setForm(current => ({
           ...current,
@@ -500,6 +679,20 @@ window.__ModuleLoader__.load({
         }))
 
         const discard = () => { setForm(initial); setSaveError(null); setSaved(false) }
+
+        const requeue = async (ticketId) => {
+          if (requeueing !== null) return
+          setRequeueing(ticketId)
+          setRequeueError(null)
+          try {
+            await call('requeue', { ticketId })
+            if (alive.current) await load()
+          } catch (error) {
+            if (alive.current) setRequeueError(messageOf(error))
+          } finally {
+            if (alive.current) setRequeueing(null)
+          }
+        }
 
         const save = async () => {
           if (saving || !dirty) return
@@ -561,6 +754,12 @@ window.__ModuleLoader__.load({
         const presetItems = Array.isArray(state.options?.presets) ? state.options.presets : []
         const presetOptions = [...new Set(['standard', ...presetItems.map(item => item.id).filter(Boolean), ...form.workspaces.map(row => row.agentPreset).filter(Boolean)])]
         const credentials = state.credentials ?? {}
+        const catalogGroups = orderedGroups(catalog)
+        const catalogFailures = Array.isArray(catalog?.failures) ? catalog.failures : []
+        const failedProviders = new Set(catalogFailures.map(failure => failure.id))
+        const providerName = group => (group.id === 'deepseek-account' ? t('field.modelProviderAccount') : group.name)
+        const providerNameOfId = id => (id === 'deepseek-account' ? t('field.modelProviderAccount')
+          : catalogGroups.find(group => group.id === id)?.name ?? id)
         const issues = saveError?.details?.issues ?? []
         const issueMessages = issues.map(issue => issue.message).filter(Boolean)
 
@@ -598,6 +797,17 @@ window.__ModuleLoader__.load({
                   status.bots.map(bot => h('div', { key: bot.botId, className: 'wsa-rowsub' },
                     `${bot.botId} · ${bot.status && bot.status !== 'stopped' ? bot.status : t('status.botStopped')}`)))
                 : null,
+              status.ready && Array.isArray(status.waitingTickets) && status.waitingTickets.length > 0
+                ? h('div', { className: 'wsa-section' },
+                  h('h4', { className: 'wsa-heading' }, t('status.waiting')),
+                  requeueError ? h('p', { className: 'wsa-error', role: 'alert' }, t('status.requeueFailed', { message: requeueError })) : null,
+                  status.waitingTickets.map(ticket => h('div', { key: ticket.ticketId, className: 'wsa-rowhead' },
+                    h('span', { className: 'wsa-rowname' }, `${ticket.repository} ${ticket.objectType} #${ticket.number} · ${ticket.waitReason ?? ''}`),
+                    h('button', {
+                      type: 'button', className: 'wsa-btn', disabled: requeueing !== null,
+                      onClick: () => { void requeue(ticket.ticketId) },
+                    }, t('status.requeue')))))
+                : null,
             ),
           ))
         const pollSection = (          h('section', { className: 'wsa-section' },
@@ -626,6 +836,12 @@ window.__ModuleLoader__.load({
         const workspacesSection = (          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('workspaces.title')),
             h('p', { className: 'wsa-hint' }, t('general.pathHint')),
+            catalogPhase === 'loading' ? h('p', { className: 'wsa-hint' }, t('field.modelCatalogLoading')) : null,
+            catalogPhase === 'failed' ? h('p', { className: 'wsa-error', role: 'alert' }, t('field.modelCatalogFailed', { message: catalogError ?? '' })) : null,
+            catalogPhase === 'ready' && catalogGroups.length === 0 && catalogFailures.length === 0
+              ? h('p', { className: 'wsa-hint' }, t('field.modelCatalogEmpty')) : null,
+            ...catalogFailures.map(failure => h('p', { key: failure.id, className: 'wsa-error', role: 'status' },
+              t('field.modelGroupFailed', { name: providerNameOfId(failure.id), message: failure.message ?? '' }))),
             form.workspaces.length === 0 ? h('p', { className: 'wsa-hint' }, t('workspaces.empty')) : null,
             form.workspaces.map((row, index) => {
               const rowPrefix = makeId(prefix, 'w', index)
@@ -640,9 +856,59 @@ window.__ModuleLoader__.load({
                     selectInput(id, value, opts.options, v => updateRow(index, name, v)))
                 }
                 return h(Field, { key: name, id, label, hint, error, wide: opts.wide, credential },
-                  textInput(id, value, v => updateRow(index, name, v), { placeholder: opts.placeholder }))
+                  textInput(id, value, v => updateRow(index, name, v), { placeholder: opts.placeholder, type: opts.kind === 'secret' ? 'password' : undefined }))
               }
               const presetChoices = presetOptions.includes(row.agentPreset) ? presetOptions : [...presetOptions, row.agentPreset]
+
+              const [modelProvider, modelName] = splitModelKey(row.modelKey)
+              const catalogReady = catalogPhase === 'ready'
+              const hit = catalogReady && row.modelKey !== '' ? findCatalogModel(catalog, modelProvider, modelName) : undefined
+              // A provider whose group lookup failed is absent from groups, so
+              // its saved model is unknown rather than stale.
+              const stale = catalogReady && row.modelKey !== '' && hit === undefined && !failedProviders.has(modelProvider)
+              const efforts = hit?.model?.reasoning?.efforts ?? []
+              const modelId = makeId(rowPrefix, 'model')
+              const effortId = makeId(rowPrefix, 'modelEffort')
+              const modelOptions = [{ value: '', label: t('field.modelFollow') }]
+              const savedLabel = `${providerNameOfId(modelProvider)} · ${modelName}`
+              if (stale) {
+                modelOptions.push({ value: row.modelKey, label: t('field.modelStale', { model: savedLabel }) })
+              } else if (row.modelKey !== '' && (stale || hit === undefined)) {
+                // The catalog is still loading, failed, or lacks this provider:
+                // show the saved value as-is so the dropdown never clears it.
+                modelOptions.push({ value: row.modelKey, label: savedLabel })
+              }
+              for (const group of catalogGroups) {
+                modelOptions.push({
+                  key: group.id,
+                  label: providerName(group),
+                  options: (group.models ?? []).map(model => ({
+                    value: modelKeyOf(group.id, model.id),
+                    label: model.name + (model.badge === undefined ? '' : ` · ${resolveText(model.badge.text)}`),
+                  })),
+                })
+              }
+              const effortOptions = [{ value: '', label: t('field.modelEffortDefault') }, ...efforts.map(effort => ({ value: effort.id, label: effort.name }))]
+              if (row.modelEffort !== '' && !efforts.some(effort => effort.id === row.modelEffort)) {
+                effortOptions.push({ value: row.modelEffort, label: row.modelEffort })
+              }
+              const modelHint = stale ? t('field.modelStaleHint') : t('field.modelHint')
+              const modelFields = h('div', { className: 'wsa-grid' },
+                h(Field, { id: modelId, label: t('field.model'), hint: modelHint },
+                  selectInput(modelId, row.modelKey, modelOptions, (value) => {
+                    if (value === '') {
+                      patchRow(index, { modelKey: '', modelEffort: '' })
+                      return
+                    }
+                    const [provider, model] = splitModelKey(value)
+                    const chosen = findCatalogModel(catalog, provider, model)
+                    patchRow(index, { modelKey: value, modelEffort: chosen?.model?.reasoning?.defaultEffort ?? '' })
+                  }),
+                ),
+                efforts.length === 0 ? null : h(Field, { id: effortId, label: t('field.modelEffort') },
+                  selectInput(effortId, row.modelEffort, effortOptions, value => updateRow(index, 'modelEffort', value)),
+                ),
+              )
               return h('div', { key: index, className: 'wsa-card' },
                 h('div', { className: 'wsa-rowhead' },
                   h('h4', { className: 'wsa-rowname' }, row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${row.workspacePath || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })),
@@ -668,20 +934,18 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reviewExternalPr'), row.reviewExternalPr, v => updateRow(index, 'reviewExternalPr', v), t('field.reviewExternalPr'))),
                   h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reclaimWorktrees'), row.reclaimWorktrees, v => updateRow(index, 'reclaimWorktrees', v), t('field.reclaimWorktrees'))),
                 ),
-                h('div', { className: 'wsa-grid' },
-                  field('modelProvider', t('field.modelProvider'), { hint: t('field.modelHint') }),
-                  field('modelModel', t('field.modelModel'), {}),
-                ),
+                modelFields,
                 h('div', { className: 'wsa-section' },
-                  checkboxInput(makeId(rowPrefix, 'bot'), row.bot, v => updateRow(index, 'bot', v), t('bot.enable')),
+                  h('div', { className: 'wsa-rowhead' },
+                    h('div', { style: { flex: '1 1 auto' } }, checkboxInput(makeId(rowPrefix, 'bot'), row.bot, v => updateRow(index, 'bot', v), t('bot.enable'))),
+                    row.bot ? h('button', { type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: !writable, onClick: () => updateRow(index, 'bot', false) }, t('field.botRemove')) : null,
+                  ),
                   h('p', { className: 'wsa-hint' }, t('bot.hint')),
                   row.bot ? h('div', { className: 'wsa-grid' },
                     field('botId', t('field.botId'), { placeholder: 'my-dingtalk-bot' }),
                     field('botPlatform', t('field.botPlatform'), { kind: 'select', options: PLATFORMS.map(p => ({ value: p, label: p })) }),
-                    field('clientIdRef', t('field.clientIdRef'), { credentialKey: 'clientIdRef' }),
-                    field('clientSecretRef', t('field.clientSecretRef'), { credentialKey: 'clientSecretRef' }),
-                    field('botAllowedUsers', t('field.allowedUsers'), { hint: t('field.allowedUsersHint') }),
-                    field('botAllowedGroups', t('field.allowedGroups'), { hint: t('field.allowedGroupsHint') }),
+                    field('clientId', t('field.clientId'), {}),
+                    field('clientSecret', t('field.clientSecret'), { kind: 'secret' }),
                     h('div', { className: 'wsa-field wsa-field-wide' }, checkboxInput(makeId(rowPrefix, 'botEnabled'), row.botEnabled, v => updateRow(index, 'botEnabled', v), t('field.botEnabled'))),
                   ) : null,
                 ),
@@ -691,6 +955,9 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'wsa-btn', onClick: addRow, disabled: !writable }, t('workspaces.add')),
             ),
           ))
+
+        const authStateOf = () => state.grants ?? state.status?.grants ?? []
+        const authSection = h(AuthorizationSection, { state, authState: authStateOf(), call, t, alive })
 
         const tabBar = props.tabs === true
           ? h('div', { className: 'wsa-tabs', role: 'tablist', 'aria-label': t('title') },
@@ -712,7 +979,7 @@ window.__ModuleLoader__.load({
               h('p', { className: 'wsa-intro' }, t('intro')),
             ),
             h('div', { className: 'wsa-toolbar' },
-              h('button', { type: 'button', className: 'wsa-btn', disabled: saving, onClick: () => { void load() } }, t('refresh')),
+              h('button', { type: 'button', className: 'wsa-btn', disabled: saving, onClick: () => { void load(); void loadCatalog() } }, t('refresh')),
             ),
           ),
           !writable ? h('p', { className: 'wsa-notice', role: 'status' }, t('readOnly')) : null,
@@ -726,8 +993,8 @@ window.__ModuleLoader__.load({
           ) : null,
           tabBar,
           props.tabs === true && tab === 'overview' ? statusSection : null,
-          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, promptsSection, workspacesSection) : null,
-          props.tabs === true ? null : h(React.Fragment, null, statusSection, pollSection, promptsSection, workspacesSection),
+          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, promptsSection, workspacesSection, authSection) : null,
+          props.tabs === true ? null : h(React.Fragment, null, statusSection, pollSection, promptsSection, workspacesSection, authSection),
           h('div', { className: 'wsa-savebar' },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
             h('button', { type: 'button', className: 'wsa-btn', disabled: !dirty || saving, onClick: discard }, t('save.discard')),
@@ -797,7 +1064,7 @@ window.__ModuleLoader__.load({
 
     return {
       name: 'workspace-superagent',
-      inject: ['slots', 'locale', 'connection'],
+      inject: ['slots', 'locale', 'connection', 'remote', 'remote.models'],
       apply,
     }
   },

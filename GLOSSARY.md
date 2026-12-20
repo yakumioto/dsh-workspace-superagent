@@ -4,7 +4,11 @@
 
 **WorkspaceBinding** — The durable record binding a workspace to its project (`forge`, `repository`), its `policy` (trigger labels, allowed identities, concurrency, retry limit, agent preset, base branch, worktree directory) and its Main Session.
 
-**BotBinding** — One IM bot bound to exactly one workspace. A bot serves one workspace; binding the same bot to another workspace is refused.
+**BotBinding** — One IM bot bound to exactly one workspace; a workspace has at most one bot. A bot serves one workspace; binding the same platform + botId to another workspace is refused. Its credentials are the actual AppKey/AppSecret values (`clientId`/`clientSecret`); a botId rename replaces the record and keeps the workspace's grants. Removing the bot deletes the record and its grants.
+
+**Grant** — A durable authorization for one IM target of a workspace: a user (direct message, by `senderStaffId`) or a group (by `conversationId`). Grants are per workspace, multiple per workspace, and removable one by one. Unauthorized messages get a pairing code instead of reaching the Main Session.
+
+**Authorization code (pairing code)** — A short-lived (10 minutes), single-use, persisted code the bot sends in reply to an unauthorized message. Entering it on the configuration page grants the sender (direct message) or the group (group message); an unexpired code is reused for the same target.
 
 **Main Session** — The resident Session for a workspace. It answers IM messages, clarifies, queries issues and PRs, and creates Issues. It never edits code, runs shell commands, starts Runs, approves, or merges.
 

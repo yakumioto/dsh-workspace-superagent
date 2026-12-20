@@ -69,7 +69,7 @@ test('admin save validates a complete draft, drops defaults, and commits it once
       triggerLabels: ['ready-for-agent'],
       maxConcurrency: '4',
       allowedIdentities: [' alice ', 'bob', 'alice'],
-      bot: { botId: 'b1', platform: 'dingtalk', clientIdRef: 'CID', clientSecretRef: 'CSEC', allowedUsers: ['u1'], allowedGroups: [], enabled: true },
+      bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', allowedUsers: ['u1'], allowedGroups: [], enabled: true },
     }],
   }
   const result = await admin.handle('save', { revision: described.value.revision, config: draft })
@@ -80,7 +80,11 @@ test('admin save validates a complete draft, drops defaults, and commits it once
   assert.deepEqual(saved.allowedIdentities, ['alice', 'bob'])
   assert.equal(saved.retryLimit, undefined)
   assert.equal(saved.bot.botId, 'b1')
+  assert.equal(saved.bot.clientId, 'APPKEY')
+  assert.equal(saved.bot.clientSecret, 'APPSECRET')
   assert.equal(saved.bot.allowedGroups, undefined)
+  assert.equal(saved.bot.allowedUsers, undefined)
+  assert.equal(saved.bot.clientIdRef, undefined)
   assert.equal(current().pollIntervalMs, 30000)
 })
 
@@ -181,7 +185,7 @@ test('revisionOf changes when the raw config changes', () => {
   assert.notEqual(revisionOf({ a: 1 }), revisionOf({ a: 2 }))
 })
 
-test('credential references named by a config are reported', async () => {
+test('credential references named by a config are reported; bot credentials are direct values, not references', async () => {
   const seen = []
   const config = {
     ...baseConfig,
@@ -189,7 +193,7 @@ test('credential references named by a config are reported', async () => {
       workspacePath: '/tmp/w1',
       repository: 'o/r',
       tokenRef: 'GH_TOKEN',
-      bot: { botId: 'b1', platform: 'dingtalk', clientIdRef: 'CID', clientSecretRef: 'CSEC' },
+      bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET' },
     }],
   }
   const { admin } = makeAdmin({
@@ -199,8 +203,8 @@ test('credential references named by a config are reported', async () => {
   })
   const result = await admin.handle('describe', {})
   assert.equal(result.ok, true)
-  assert.deepEqual(Object.keys(result.value.credentials).sort(), ['CID', 'CSEC', 'GH_TOKEN'])
-  assert.deepEqual([...new Set(seen)].sort(), ['CID', 'CSEC', 'GH_TOKEN'])
+  assert.deepEqual(Object.keys(result.value.credentials).sort(), ['GH_TOKEN'])
+  assert.deepEqual([...new Set(seen)].sort(), ['GH_TOKEN'])
 })
 
 
@@ -249,6 +253,32 @@ test('admin save preserves fields the page does not show', async () => {
     }],
   }, config)
   assert.deepEqual(next.workspaces[0].model, { provider: 'p2', model: 'm2' })
+
+  // The page sends the effort field; an empty one clears it to the model default.
+  const cleared = normalizeDraft({
+    webhookPath: '/superagent/github',
+    giteaWebhookPath: '/superagent/gitea',
+    gitlabWebhookPath: '/superagent/gitlab',
+    workspaces: [{
+      workspacePath: '/tmp/w1',
+      repository: 'o/r',
+      model: { provider: 'p', model: 'm', reasoningEffort: '' },
+    }],
+  }, config)
+  assert.deepEqual(cleared.workspaces[0].model, { provider: 'p', model: 'm' })
+
+  // A chosen effort is saved as given.
+  const chosen = normalizeDraft({
+    webhookPath: '/superagent/github',
+    giteaWebhookPath: '/superagent/gitea',
+    gitlabWebhookPath: '/superagent/gitlab',
+    workspaces: [{
+      workspacePath: '/tmp/w1',
+      repository: 'o/r',
+      model: { provider: 'p', model: 'm', reasoningEffort: 'low' },
+    }],
+  }, config)
+  assert.deepEqual(chosen.workspaces[0].model, { provider: 'p', model: 'm', reasoningEffort: 'low' })
 })
 
 test('admin save rejects a bot without botId and a negative poll interval', async () => {
@@ -261,7 +291,7 @@ test('admin save rejects a bot without botId and a negative poll interval', asyn
       workspaces: [{
         workspacePath: '/tmp/w1',
         repository: 'o/r',
-        bot: { botId: '', platform: 'dingtalk', clientIdRef: 'CID', clientSecretRef: 'CSEC' },
+        bot: { botId: '', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET' },
       }],
     },
   })
@@ -288,4 +318,67 @@ test('admin save accepts gitlab without an explicit host (runtime default)', () 
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitlab' }],
   }, baseConfig)
   assert.equal(next.workspaces[0].forge, 'gitlab')
+})
+
+test('admin requeue asks the service to requeue the ticket and reports the new Run', async () => {
+  const calls = []
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: {
+        allBindings: () => [{ workspaceId: 'w1', workspacePath: '/tmp/w1', project: { repository: 'o/r', forge: 'github', host: 'github.com' } }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+        ticketsOfState: () => [],
+      },
+      requeueTicket: async (ticketId) => {
+        calls.push(ticketId)
+        return { admit: true, reason: 'requeued', ticketId, runId: 'run-9', workspaceId: 'w1' }
+      },
+    }),
+  })
+  const result = await admin.handle('requeue', { ticketId: 'w1|o/r|issue|2' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value, { requeued: true, ticketId: 'w1|o/r|issue|2', runId: 'run-9' })
+  assert.deepEqual(calls, ['w1|o/r|issue|2'])
+})
+
+test('admin requeue refuses a ticket that is not waiting and reports a missing ticket', async () => {
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: { allBindings: () => [], activeRuns: () => [], queuedRuns: () => [], ticketsOfState: () => [] },
+      requeueTicket: async () => ({ admit: false, reason: 'ticket-not-waiting' }),
+    }),
+  })
+  const refused = await admin.handle('requeue', { ticketId: 'w1|o/r|issue|2' })
+  assert.equal(refused.ok, false)
+  assert.equal(refused.error.code, 'superagent/requeue-refused')
+  assert.equal(refused.error.details.reason, 'ticket-not-waiting')
+  assert.equal((await admin.handle('requeue', {})).error.code, 'superagent/invalid-request')
+})
+
+test('admin status lists waiting tickets that an operator can requeue', async () => {
+  const waiting = {
+    ticketId: 'w1|o/r|issue|2', workspaceId: 'w1', objectType: 'issue', number: 2, repository: 'o/r',
+    title: 'Fix', state: 'waiting_external', waitReason: 'need info', labels: [], links: [],
+  }
+  const externalPr = {
+    ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+    state: 'waiting_external', source: { kind: 'external' },
+  }
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: {
+        allBindings: () => [{ workspaceId: 'w1' }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+        ticketsOfState: () => [waiting, externalPr],
+      },
+    }),
+  })
+  const result = await admin.handle('status', {})
+  assert.deepEqual(result.value.waitingTickets.map(t => t.ticketId), ['w1|o/r|issue|2'])
+  assert.equal(result.value.waitingTickets[0].waitReason, 'need info')
 })

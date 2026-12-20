@@ -21,7 +21,7 @@
 5. **「完成」不由空闲推断**：以 `turn/end.reason` + Worker 主动调用的 `superagent_report` 工具返回的结构化摘要为准；未收到报告即进入「待核对」（需求 §3.2、AT-12）。`agent/status idle` 与 `whenIdle()` 不作为业务成功依据（宿主调研 §3.1-3.2）。
 6. **IM 抽象**：`ImAdapter` 接口只暴露「入站归一化消息 → 出队回调」「按 replyTarget 发送」「停止」。平台差异（Stream/Webhook、ACK 语义、幂等键、回复上下文、身份字段）全部封装在适配器里；上层只认 `InboundMessage` 的稳定字段（钉钉调研 §8）。
 7. **先 ACK 再异步处理**：钉钉 60 s 重试、飞书 3 s 超时、企微 5 s 断连重发 3 次——适配器收到回调立即 ACK，消息进入插件自己的持久队列；队列有积压上限保护。
-8. **Bot 绑定是一等实体**：`BotBinding { botId, platform, workspaceId, credentialsRef, allowedUsers, enabled }`；一 Bot 只能绑一个 Workspace，拒绝重复绑定（需求 §2.3、AT-01）。钉钉侧一个企业内部应用 ≈ 一个机器人，凭据即该应用的 ClientId/ClientSecret。
+8. **Bot 绑定是一等实体**：`BotBinding { botId, platform, workspaceId, clientId, clientSecret, enabled }`；一个工作区最多一个 Bot，一 Bot 只能绑一个 Workspace，跨工作区重复绑定被拒绝（需求 §2.3、AT-01）。凭据直接存该应用的 AppKey/AppSecret（钉钉侧一个企业内部应用 ≈ 一个机器人）。IM 访问控制改为授权码（见 §2.3、§4.1 的 Grant）。
 9. **Worktree 自管**：不改用 `dsh-experimental-worktree`（默认 `.agents/worktrees`、归档自动回收，与需求 `.worktrees/` 及「保留现场」冲突，宿主调研 §2.3）；插件自己用 `git worktree add` 建目录，用 `workingDirectory.set` 把 Worker 放进去，回收与否由插件依据需求 §6.1 判断。
 10. **外部动作带意图账本**：工具执行前经 `tools/pre-execute` 记录意图，执行后经 `tool/result` 与平台查询核对；PR 创建等写操作改由插件专属工具完成，意图—回执—事件三路合并（需求 §4.2、AT-06）。
 11. **Git 平台**：GitHub、GitLab 先查能否复用 DSH 的 `ctx.forge`（宿主调研 §6.3：有 GitHub/GitLab，无 Gitea）；Gitea 没有 forge 扩展点，三平台统一由插件自己的 `ForgePort` 适配器（GitHub 走 `gh`/API、GitLab 走 `glab`/API、Gitea 直连 REST API）实现，接口统一。
@@ -104,8 +104,9 @@ export type ImPlatform = 'dingtalk' | 'feishu' | 'wecom'
 export interface ImBotConfig {
   botId: string                  // 插件内 ID（一 Bot 服务一 Workspace）
   platform: ImPlatform
-  credentialsRef: string         // 指向凭据存储的键，凭据不进模型上下文
-  options?: Record<string, unknown> // 平台私有配置（如 Stream 模式、群白名单）
+  clientId: string               // AppKey，直接存实际值
+  clientSecret: string           // AppSecret，直接存实际值，不进日志/模型上下文
+  options?: Record<string, unknown> // 平台私有配置
 }
 
 export interface InboundMessage {
@@ -143,8 +144,8 @@ export interface ImAdapter {
 
 - **应用类型**：钉钉**企业内部应用 + 机器人能力**（自定义机器人只能单向发群消息，不能收消息、不能单聊，钉钉调研 §0-1、§5）。
 - **收消息**：Stream 模式（应用主动出站 WebSocket 到钉钉，无需公网地址），用 `dingtalk-stream` SDK（调研时 2.1.6-beta.1）。回调里立即 `socketCallBackResponse(messageId)` 再入队。
-- **凭据**：每个 Workspace 一个企业内部应用（AppKey/ClientSecret 绑定一个 `robotCode`）；凭据存插件配置的 `credentialsRef`（`~/.dsh` 下受保护文件或环境变量引用），不进票据、日志、模型上下文（需求 §7.3）。
-- **群路由**：钉钉回调没有「项目」概念，只有 `conversationId`/`conversationType`；由于 Bot 本身已绑定唯一 Workspace，会话不需要再路由到 Workspace——Bot 收到的所有会话都属于该 Workspace；**允许的 IM 会话/用户** 由 `allowedUsers` 与可选群白名单控制，未授权来源直接拒绝并记审计。
+- **凭据**：每个 Workspace 一个企业内部应用（AppKey/AppSecret 绑定一个 `robotCode`）；凭据直接存插件配置的 `clientId`/`clientSecret`（旧配置里的 `clientIdRef`/`clientSecretRef` 若存的是实际值也按实际值读取），不经 `ctx.credentials`/环境变量解析，不进票据、日志、模型上下文（需求 §7.3）。
+- **群路由**：钉钉回调没有「项目」概念，只有 `conversationId`/`conversationType`；由于 Bot 本身已绑定唯一 Workspace，会话不需要再路由到 Workspace——Bot 收到的所有会话都属于该 Workspace；**IM 授权** 由按工作区保存的 Grant 控制，未授权来源的消息仍记录但不进入 Main Session，bot 在原会话回复一次性**授权码**（10 分钟有效、单次使用、持久化；同一目标未过期可复用）。操作者在配置页输入授权码即授权该用户（单聊，`senderStaffId`）或该群（群聊，`conversationId`，标签 `conversationTitle`）；授权可逐条移除，bot 改名不丢授权，移除 bot 则连同授权一并删除。
 - **主动查询人信息**：需要 `unionid`/姓名/部门时调 `topapi/v2/user/get`（需通讯录权限）；首版只用 `senderStaffId` + `senderNick`，查人按需开启。
 - **发送**：优先用回调给的 `sessionWebhook`；过期/主动推送走 API。单聊批量 ≤20 userId，群内最多 10 个机器人，注意月度 Webhook&Stream 配额（标准版 3000 次/月）。
 - **权限点**：`qyapi_base`、`qyapi_robot_sendmsg`、`qyapi_get_member`、单聊发送权限，在开发者后台勾选并发布（钉钉调研 §3.3）。
@@ -160,7 +161,7 @@ export interface ImAdapter {
 
 ### 2.5 IM 入站消息的去向
 
-1. 适配器 ACK → 校验 `botId` 存在且 `enabled`、`sender.platformUserId ∈ allowedUsers`（未配置则拒绝并回复固定文案）。
+1. 适配器 ACK → 校验 `botId` 存在且 `enabled`，再按工作区 Grant 校验（单聊按发送者、群聊按群 ID）；未授权则生成/复用授权码并回复，不进入 Main Session。
 2. 以 `key` 幂等入队（同 key 已处理则忽略）。
 3. Supervisor 把消息转给该 Workspace 的 Main Session：`agent.followup(message)`（或 `sessionController.prompt`），文本前缀附带 `[IM <platform> <conversation> from <user>]` 元信息。Main Session 回复通过插件工具 `superagent_reply`（带 replyTarget 引用）发回，避免 Main Session 直接持有 IM 凭据。
 4. 若 Main Session 正在处理上一条，消息按到达顺序排队（`agent.followup` 入 inbox）；Shutdown 时未投递的消息持久化，重启后补投。
@@ -198,7 +199,9 @@ export interface ImAdapter {
 | 实体 | 唯一键 | 主要字段 |
 |---|---|---|
 | `WorkspaceBinding` | `workspaceId` | `workspacePath`, `projectRef {forge, host, repository}`, `mainSessionId`, `enabled`, `policy {triggerLabels, allowedIdentities, maxConcurrency, retryLimit, worktreeRetentionDays}`, `createdAt` |
-| `BotBinding` | `botId` / 唯一 `workspaceId`（反向唯一） | `platform`, `credentialsRef`, `allowedUsers`, `allowedGroups?`, `enabled` |
+| `BotBinding` | `botId` / 唯一 `workspaceId`（反向唯一） | `platform`, `clientId`, `clientSecret`, `enabled` |
+| `Grant` | `grantId`（按工作区多条） | `workspaceId`, `type`（user / group）, `targetId`, `label?` |
+| `AuthCode` | `code` | `workspaceId`, `type`, `targetId`, `label?`, `expiresAt`, `usedAt?` |
 | `Event` | `(workspaceId, platform, providerEventId)` | `kind`, `objectRef`, `actor`, `version`, `receivedAt`, `payloadHash`, `status` |
 | `Ticket` | `(workspaceId, forge, repository, objectType, objectNumber)` | `state`（§4.2）, `source`, `links [{ticketId, relation, originRunId}]`, `waitReason`, `recoveryCondition`, `lastObservedVersion` |
 | `Run` | `runId`（递增） | `ticketId`, `triggerEventIds`, `sessionId`, `worktreeId?`, `branch`, `baseCommit`, `status`, `startedAt`, `endedAt`, `resultSummary`, `evidence`, `error`, `attemptOf?` |
@@ -328,11 +331,11 @@ RunRunner：
 
 ## 7. 权限与隔离
 
-- **身份与权限分离校验**：IM 用户（`allowedUsers`/`allowedGroups`，按平台稳定 ID）与 Git 事件来源各自校验；项目配置决定是否允许创建 Issue、执行开发、推送指定开发分支、创建 PR、发表审查意见（需求 §7.3）。
+- **身份与权限分离校验**：IM 用户/群（按工作区 Grant，平台稳定 ID：`senderStaffId` 或 `conversationId`）与 Git 事件来源各自校验；项目配置决定是否允许创建 Issue、执行开发、推送指定开发分支、创建 PR、发表审查意见（需求 §7.3）。
 - **不再做技术限制（2026-12-20）**：Worker（work 与 review）、Main Session 都以 `danger-full-access` 运行并使用完整工具集；`tools.restrict`、`tools/pre-execute` guard、`REVIEW_DENY`、`MAIN_DENY`、`agent-instructions` 替换、`superagent_push`/`superagent_create_pr` 的 base 分支拒绝全部删除。合并由人在流程上决定，不由代码阻止。
 - **提示词是配置**：`Config.prompts = { worker, review, main }` 覆盖内置说明文本，配置页可编辑，留空回退默认；`{repository}`、`{worktreePath}`、`{runId}`、`{replyTargetRef}` 等占位符由运行上下文的动态内容渲染。详见 ADR 0006。
 - **沙箱**：Worker（两种 purpose）在 `setup` 中显式写入 `sandbox/mode = danger-full-access` 并（可用时）`permissionPresets.set(session, 'danger-full-access')`，不依赖宿主 `defaultPreset` 自动生效；`approval/policy = never` 保持不变，避免无人值守时阻塞。
-- **凭据**：Bot ClientSecret、Git token 存 `credentialsRef`，不进模型上下文、票据摘要、普通日志（需求 §7.3）；向平台发布内容前过滤私聊敏感细节。
+- **凭据**：Bot ClientSecret 直接存 bot 配置（页面密码框），Git token 存 `tokenRef`，都不进模型上下文、票据摘要、普通日志（需求 §7.3）；向平台发布内容前过滤私聊敏感细节。
 - **沙箱**：Worker 的 `workspaceRoot` 随 `workingDirectory.set` 变为 worktree；插件自定义工具（JS 在 Host 内运行）不在沙箱内，需要受限时通过 `ctx.subprocess`/`ctx.sandbox` 并传入 `sandboxPolicy.resolve()` 结果（宿主调研 §5.1）。
 
 ---

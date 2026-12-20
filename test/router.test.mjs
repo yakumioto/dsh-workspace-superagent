@@ -117,3 +117,52 @@ test('router: run completion sets ticket state, and retry limit moves it to need
   const res = await router.handleEvent(binding, labelEvent('d3', { kind: 'issue_reopened', version: 'v3' }))
   assert.equal(res.reason, 'retry-limit')
 })
+
+test('requeue: an operator can requeue a waiting_external ticket without a new event', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  await repo.runs.put(first.runId, { runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId, triggerEventIds: [], sessionId: '', branch: 'agent/issue-1', status: 'running', startedAt: 't' })
+  await router.finishRun(first.runId, { status: 'unverified', report: { status: 'waiting', summary: 'need info' } })
+  const waiting = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(waiting.state, 'waiting_external')
+  const result = await router.requeueTicket(waiting.ticketId)
+  assert.equal(result.admit, true)
+  assert.equal(result.reason, 'requeued')
+  assert.equal(created.length, 2)
+  assert.equal(created[1].kind, 'manual')
+  assert.equal(created[1].branch, 'agent/issue-1')
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 1).state, 'tracking')
+})
+
+test('requeue: refuses missing, non-waiting, busy or external-PR tickets', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  let runs = 0
+  const router = createRouter({ repo, createRun: async () => { runs += 1; return { runId: 'r' } } })
+  assert.equal((await router.requeueTicket('nope')).reason, 'ticket-missing')
+  const pending = {
+    ticketId: 'w1|o/r|issue|2', workspaceId: 'w1', objectType: 'issue', number: 2, repository: 'o/r',
+    state: 'pending', externalState: 'open', labels: [], links: [], createdAt: 't', updatedAt: 't',
+  }
+  await repo.tickets.put(pending.ticketId, pending)
+  assert.equal((await router.requeueTicket(pending.ticketId)).reason, 'ticket-not-waiting')
+  // A busy ticket cannot be requeued twice.
+  await repo.tickets.put(pending.ticketId, { ...pending, state: 'waiting_external' })
+  await repo.runs.put('busy', { runId: 'busy', workspaceId: 'w1', ticketId: pending.ticketId, triggerEventIds: [], sessionId: '', status: 'queued', startedAt: 't' })
+  const busy = await router.requeueTicket(pending.ticketId)
+  assert.equal(busy.admit, false)
+  assert.equal(busy.reason, 'ticket-busy')
+  // An external PR only gets read-only reviews; requeue is for work Runs.
+  const externalPr = {
+    ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+    state: 'waiting_external', externalState: 'open', source: { kind: 'external' }, labels: [], links: [], createdAt: 't', updatedAt: 't',
+  }
+  await repo.tickets.put(externalPr.ticketId, externalPr)
+  const pr = await router.requeueTicket(externalPr.ticketId)
+  assert.equal(pr.admit, false)
+  assert.equal(pr.reason, 'external-pr')
+  assert.equal(runs, 0)
+})
