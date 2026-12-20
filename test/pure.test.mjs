@@ -1,85 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeGithubEvent, verifyGithubSignature } from '../lib/forge/github-events.js'
 import { evaluateAdmission, stateAfterEvent, isNewerVersion, afterRunEnd } from '../lib/core/ticket-logic.js'
 import { guardDecision } from '../lib/tools/guards.js'
 import { normalizeDingtalkFrame } from '../lib/im/dingtalk.js'
 import { authorizationTarget, isAuthorizedByGrants } from '../lib/im/types.js'
 import { redact } from '../lib/util/redact.js'
-
-const delivery = 'd-1'
-
-test('github signature verify accepts the right HMAC and rejects tampering', () => {
-  const raw = Buffer.from('{"a":1}')
-  const { createHmac } = requireHmac()
-  const sig = 'sha256=' + createHmac('sha256', 'secret').update(raw).digest('hex')
-  assert.equal(verifyGithubSignature('secret', raw, sig), true)
-  assert.equal(verifyGithubSignature('secret', raw, 'sha256=00'), false)
-  assert.equal(verifyGithubSignature('', raw, sig), false)
-})
-
-function requireHmac() {
-  // node:crypto is available synchronously; import has no side effects.
-  return globalThis.__hmac ??= { createHmac: (...a) => process.getBuiltinModule('node:crypto').createHmac(...a) }
-}
-
-test('issue label event normalizes with repository, labels, actor and version', () => {
-  const ev = normalizeGithubEvent('issues', {
-    action: 'labeled', sender: { login: 'alice' },
-    repository: { full_name: 'o/r' },
-    issue: { number: 42, title: 'Fix', body: 'b', state: 'open', updated_at: '2026-01-01T00:00:00Z', labels: [{ name: 'ready-for-agent' }] },
-  }, delivery)
-  assert.equal(ev.kind, 'issue_labeled')
-  assert.equal(ev.objectType, 'issue')
-  assert.equal(ev.number, 42)
-  assert.equal(ev.repository, 'o/r')
-  assert.deepEqual(ev.labels, ['ready-for-agent'])
-  assert.equal(ev.version, '2026-01-01T00:00:00Z')
-})
-
-test('issue_comment on a PR is normalized as pr_comment, not issue_commented', () => {
-  const ev = normalizeGithubEvent('issue_comment', {
-    repository: { full_name: 'o/r' },
-    issue: { number: 7, title: 'PR', state: 'open', pull_request: {}, labels: [] },
-    comment: { id: 5, body: 'please fix', user: { login: 'bob' }, updated_at: 't' },
-    sender: { login: 'bob' },
-  }, delivery)
-  assert.equal(ev.kind, 'pr_comment')
-  assert.equal(ev.objectType, 'pr')
-  assert.equal(ev.commentId, 5)
-  assert.equal(ev.actor, 'bob')
-})
-
-test('pull_request closed maps merged vs unmerged', () => {
-  const base = { repository: { full_name: 'o/r' }, sender: { login: 'o' },
-    pull_request: { number: 9, title: 't', body: '', state: 'closed', updated_at: 'u', labels: [], head: { sha: 'abc', ref: 'agent/x' }, base: { ref: 'main' } } }
-  const merged = normalizeGithubEvent('pull_request', { ...base, action: 'closed', pull_request: { ...base.pull_request, merged: true, merged_by: { login: 'owner' } } }, delivery)
-  assert.equal(merged.kind, 'pr_merged')
-  assert.equal(merged.mergedBy, 'owner')
-  const closed = normalizeGithubEvent('pull_request', { ...base, action: 'closed' }, delivery)
-  assert.equal(closed.kind, 'pr_closed')
-  assert.equal(closed.merged, false)
-})
-
-test('review submitted and failed check normalize to PR triggers', () => {
-  const review = normalizeGithubEvent('pull_request_review', {
-    repository: { full_name: 'o/r' }, sender: { login: 'bob' },
-    review: { id: 1, state: 'changes_requested', body: 'add tests', user: { login: 'bob' }, submitted_at: 'v' },
-    pull_request: { number: 3, title: 't', state: 'open', labels: [], head: { sha: 'h', ref: 'agent/x' }, base: { ref: 'main' } },
-  }, delivery)
-  assert.equal(review.kind, 'pr_review_submitted')
-  assert.equal(review.reviewState, 'changes_requested')
-  const check = normalizeGithubEvent('check_run', {
-    repository: { full_name: 'o/r' }, sender: { login: 'ci' },
-    check_run: { id: 2, name: 'test', conclusion: 'failure', head_sha: 'h', completed_at: 'v', pull_requests: [{ number: 3 }] },
-  }, delivery)
-  assert.equal(check.kind, 'pr_check_failed')
-  assert.equal(check.number, 3)
-})
-
-test('unknown event name is not tracked', () => {
-  assert.equal(normalizeGithubEvent('ping', {}, delivery), null)
-})
 
 const policy = { triggerLabels: ['ready-for-agent'], allowedIdentities: [], maxConcurrency: 2, retryLimit: 3 }
 const issueTicket = { ticketId: 't1', objectType: 'issue', number: 42, repository: 'o/r', state: 'pending', labels: [] }

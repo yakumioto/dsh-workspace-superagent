@@ -16,9 +16,9 @@
 
 **Processed** — An Issue whose linked PR satisfies the readiness rule: CI has passed (or the project runs no CI) and the code has no merge conflict. Marking it comments on the Issue, adds the `已处理` label, and (for an IM-created Issue) replies in the originating IM conversation. The plugin never closes the Issue itself; the PR body carries `Closes #<n>` so the platform closes it when a human merges. A reopened Issue leaves `processed` and may be processed again.
 
-**Event** — One normalized Git platform notification (webhook), stored once per `(workspace, providerEventId)`. A platform is GitHub, GitLab or Gitea; each has its own ForgePort adapter and webhook route.
+**Event** — One normalized Git platform change discovered by polling, stored once per `(workspace, providerEventId)`. A platform is GitHub, GitLab or Gitea; each has its own ForgePort adapter and poll fetcher. Events are synthesized by diffing an Issue/PR snapshot against the previous poll, or derived from comment/review/check ids.
 
-**ForgePort** — The plugin's platform-neutral Git interface (createIssue, searchIssues, getIssue, createPr, findPrForBranch, viewPr, comment, addLabel). `viewPr` also reports the facts readiness needs: `hasConflicts`, `draft`, `ciState`. GitHub is served by `gh`; GitLab and Gitea by their REST APIs.
+**ForgePort** — The plugin's platform-neutral Git interface (createIssue, searchIssues, getIssue, createPr, findPrForBranch, viewPr, comment, addLabel, pollOpenObjects, pollChanges). `viewPr` also reports the facts readiness needs: `hasConflicts`, `draft`, `ciState`. GitHub is served by `gh`; GitLab and Gitea by their REST APIs.
 
 **Run** — One model execution for a Ticket, with a fresh Worker Session. Run status: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted`, `unverified`. A Run without a Worker report is `unverified`. A Run has a purpose: `work` (Issue or internal PR) or `review` (external PR).
 
@@ -29,3 +29,5 @@
 **CallIntent** — The ledger entry recorded before an external action (issue creation, PR creation, comment). A confirmed CallIntent receipt matching the PR is the only proof that a PR is internal; an unconfirmed PR-creation intent for a branch is `provenance-unknown`.
 
 **Admission** — The decision, made by pure rules, whether an Event should start a new Run: trigger labels (empty = no gate: an opened Issue starts a Run), allowed identities, ticket state, ticket/branch locks, PR provenance and retry limit. The bot's own comment echoes are suppressed on Issues and PRs alike. Concurrency does not deny admission: the Run is created queued.
+
+**Poll cursor** — The last successful poll start for a workspace (`pollState`), persisted so a restart resumes without replaying. Each poll asks for changes since the cursor minus an overlap window. A workspace's `pollSnapshots` hold the last observed Issue/PR state used to derive change kinds.

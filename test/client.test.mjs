@@ -179,9 +179,7 @@ test('page loads config, edits it and saves a complete draft with its revision',
   const calls = []
   const state = {
     config: {
-      webhookPath: '/superagent/github',
-      giteaWebhookPath: '/superagent/gitea',
-      gitlabWebhookPath: '/superagent/gitlab',
+      pollIntervalMs: 60000,
       workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', triggerLabels: ['ready-for-agent'] }],
     },
     revision: 'rev-1',
@@ -234,6 +232,7 @@ test('page loads config, edits it and saves a complete draft with its revision',
   assert.equal(saveCall.payload.config.workspaces[0].repository, 'o/r2')
   assert.equal(saveCall.payload.config.workspaces[1].workspacePath, '/tmp/w2')
   assert.equal(saveCall.payload.config.workspaces[1].repository, 'o/w2')
+  assert.equal(saveCall.payload.config.pollIntervalMs, '60000')
   assert.ok(calls.filter(call => call.endpoint === 'describe').length >= 2, 're-reads after save')
   assert.ok(findAll(tree, node => node.props?.role === 'status' && textOf(node.props.children).includes('save.saved')).length > 0)
 })
