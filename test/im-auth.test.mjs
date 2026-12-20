@@ -299,8 +299,11 @@ test('admin RPC: authorize and revokeGrant require the owner and validate their 
   assert.equal((await rpc('authorize', { code }, undefined, { principal: { kind: 'owner' } })).error.code, 'superagent/code-used')
 
   const described = await rpc('describe', {}, undefined, { principal: { kind: 'owner' } })
-  assert.equal(described.value.grants.length, 1)
-  assert.equal(described.value.status.grants.length, 1)
+  assert.equal(described.value.grants, undefined, 'grants are not flattened at the top level')
+  assert.equal(described.value.status.grants, undefined)
+  assert.equal(described.value.status.bindings[0].workspaceId, 'w1')
+  assert.equal(described.value.status.bindings[0].grants.length, 1)
+  assert.equal(described.value.status.bindings[0].grants[0].workspaceId, 'w1')
 
   assert.equal((await rpc('revokeGrant', {}, undefined, { principal: { kind: 'owner' } })).error.code, 'superagent/invalid-request')
   assert.equal((await rpc('revokeGrant', { grantId: 'nope' }, undefined, { principal: { kind: 'owner' } })).error.code, 'superagent/unknown-grant')
@@ -317,4 +320,84 @@ test('auth code helper: code shape, case normalization and prompt text', () => {
   const codes = [{ code: 'A', type: 'user', targetId: 'u1', expiresAt: new Date(now + 60000).toISOString() }, { code: 'B', type: 'user', targetId: 'u1', expiresAt: new Date(now + 60000).toISOString(), usedAt: new Date(now).toISOString() }]
   assert.equal(reusableCode(codes, { type: 'user', targetId: 'u1' }, now)?.code, 'A')
   assert.equal(reusableCode(codes, { type: 'user', targetId: 'u2' }, now), null)
+})
+
+test('grants are isolated per workspace: A authorizes only A, revoking in A leaves B intact', async () => {
+  const config = {
+    workspaces: [
+      { workspacePath: '/tmp/w1', repository: 'o/r1', forge: 'github', bot: { botId: 'b1', platform: 'dingtalk', clientId: 'A', clientSecret: 'B', enabled: true } },
+      { workspacePath: '/tmp/w2', repository: 'o/r2', forge: 'github', bot: { botId: 'b2', platform: 'dingtalk', clientId: 'C', clientSecret: 'D', enabled: true } },
+    ],
+  }
+  const { service, adapter, delivered } = await makeService(config)
+  const msg = (id, botId) => ({ ...dm(id, 'u1'), botId })
+
+  // Pair and authorize user u1 in workspace A only.
+  await service.handleInbound(msg('a1', 'b1'))
+  const code = adapter.sent[0].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  const authorized = await service.authorizeCode(code, { workspaceId: 'w1' })
+  assert.equal(authorized.ok, true)
+  assert.equal(authorized.grant.workspaceId, 'w1')
+  assert.equal(service.grantsOf('w1').length, 1)
+  assert.equal(service.grantsOf('w2').length, 0)
+
+  // Workspace A's grant does not authorize the same sender in workspace B:
+  // B's bot replies with its own pairing code instead.
+  await service.handleInbound(msg('b1', 'b2'))
+  assert.equal(delivered.length, 0)
+  assert.equal(adapter.sent.length, 2)
+  assert.equal(service.repo.inbound.get('dingtalk|b2|b1').state, 'done')
+
+  // A's code cannot be redeemed for B, and its grant cannot be reclaimed as B's.
+  await service.handleInbound(msg('a2', 'b1'))
+  assert.equal(delivered.length, 1, 'workspace A still admits its authorized sender')
+  await service.handleInbound(msg('b2', 'b2'))
+  // Authorize B separately.
+  const codeB = adapter.sent.at(-1).text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  assert.equal((await service.authorizeCode(codeB, { workspaceId: 'w1' })).reason, 'workspace-mismatch')
+  const okB = await service.authorizeCode(codeB, { workspaceId: 'w2' })
+  assert.equal(okB.ok, true)
+  assert.equal(service.grantsOf('w2')[0].workspaceId, 'w2')
+  await service.handleInbound(msg('b3', 'b2'))
+  assert.equal(delivered.length, 2, 'workspace B now admits its authorized sender')
+
+  // Revoking A's grant leaves B's grant and traffic intact.
+  const grantA = service.grantsOf('w1')[0]
+  assert.equal(await service.revokeGrant(grantA.grantId), true)
+  assert.equal(service.grantsOf('w1').length, 0)
+  assert.equal(service.grantsOf('w2').length, 1)
+  await service.handleInbound(msg('a3', 'b1'))
+  assert.equal(delivered.length, 2, 'revoked sender in A is no longer dispatched')
+  await service.handleInbound(msg('b4', 'b2'))
+  assert.equal(delivered.length, 3, 'B still admits its own grant')
+})
+
+test('admin RPC scopes authorize and revokeGrant to a workspace when workspaceId is given', async () => {
+  const config = {
+    workspaces: [
+      { workspacePath: '/tmp/w1', repository: 'o/r1', forge: 'github', bot: { botId: 'b1', platform: 'dingtalk', clientId: 'A', clientSecret: 'B', enabled: true } },
+      { workspacePath: '/tmp/w2', repository: 'o/r2', forge: 'github', bot: { botId: 'b2', platform: 'dingtalk', clientId: 'C', clientSecret: 'D', enabled: true } },
+    ],
+  }
+  const { service, adapter } = await makeService(config)
+  const admin = createAdmin({ config, revision: 'r', isWritable: () => true, service: () => service })
+  const rpc = createAdminRpc(admin)
+  const owner = { principal: { kind: 'owner' } }
+
+  await service.handleInbound({ ...dm('a1', 'u1'), botId: 'b1' })
+  const code = adapter.sent[0].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  assert.equal((await rpc('authorize', { code, workspaceId: 'w2' }, undefined, owner)).error.code, 'superagent/code-workspace-mismatch')
+  assert.equal(service.grantsOf('w1').length, 0)
+  assert.equal(service.grantsOf('w2').length, 0)
+  const authorized = await rpc('authorize', { code, workspaceId: 'w1' }, undefined, owner)
+  assert.equal(authorized.ok, true)
+  assert.equal(authorized.value.grant.workspaceId, 'w1')
+  assert.equal((await rpc('authorize', { code: 'ABC234', workspaceId: '' }, undefined, owner)).error.code, 'superagent/invalid-request')
+
+  const grantId = authorized.value.grant.grantId
+  assert.equal((await rpc('revokeGrant', { grantId, workspaceId: 'w2' }, undefined, owner)).error.code, 'superagent/unknown-grant')
+  assert.equal(service.grantsOf('w1').length, 1, 'a mismatched workspaceId cannot revoke the grant')
+  const revoked = await rpc('revokeGrant', { grantId, workspaceId: 'w1' }, undefined, owner)
+  assert.equal(revoked.ok, true)
+  assert.equal(service.grantsOf('w1').length, 0)
 })

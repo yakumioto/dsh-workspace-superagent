@@ -129,10 +129,12 @@ same conversation with a one-time code:
   labelled with `conversationTitle`).
 - Codes are short-lived (10 minutes), single-use, persisted in the storage domain, and reused
   for the same target while unexpired.
-- An operator enters the code on the configuration page (owner-only admin RPC `authorize`);
-  grants are stored per workspace, so renaming the bot keeps them, and can be removed one by one
-  (`revokeGrant`). The next message from an authorized user or group enters the Main Session
-  immediately.
+- An operator enters the code on the configuration page in that workspace's authorization area
+  (owner-only admin RPC `authorize` with the workspace's `workspaceId`); grants are stored per
+  workspace, so renaming the bot keeps them, and can be removed one by one (`revokeGrant` with the
+  same `workspaceId`). A grant applies only to its workspace: the bot of another workspace does
+  not admit the same user or group. The next message from an authorized user or group enters the
+  Main Session immediately.
 - Removing the bot from the config (unbinding or removing the workspace row) deletes its durable
   bot record together with that workspace's grants and codes; renaming `botId` replaces the
   record and keeps the grants.
@@ -264,9 +266,14 @@ The page:
   a password input) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile
   patch and restarts the plugin;
-- manages IM authorization: an authorization-code input plus **Add
-  authorization** button (calls the owner-only admin RPC `authorize`) and the
-  list of authorized users and groups, each removable (`revokeGrant`);
+- manages IM authorization **per workspace**, inside each workspace card: a
+  collapsible authorization area with an authorization-code input plus **Add
+  authorization** button (calls the owner-only admin RPC `authorize` with that
+  workspace's `workspaceId`) and that workspace's list of authorized users and
+  groups, each removable (`revokeGrant` with the same `workspaceId`). Grants of
+  different workspaces are never mixed: a grant authorizes only its own
+  workspace's bot, and a code issued by one workspace's bot cannot be redeemed
+  for another workspace;
 - picks the model override from the DSH model catalog
   (`ctx.remote.models.catalog()`, the same catalog as DSH's own model
   selector): one dropdown grouped by provider, an empty "follow the host
@@ -290,4 +297,9 @@ a model's `reasoningEffort`) keeps the value the raw row carried.
 Saving a config restarts the plugin (the Config has no volatile fields); runs in
 progress go through the normal recovery path. The RPC channel requires an
 authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`,
-`requeue`, `authorize`, `revokeGrant`.
+`requeue`, `authorize`, `revokeGrant`. `describe` and `status` report grants per binding
+(`status.bindings[].grants`) rather than as one global list; `authorize` and `revokeGrant` accept
+an optional `workspaceId` that scopes the operation to that workspace (a code from another
+workspace is refused with `superagent/code-workspace-mismatch`, and a grant not in that workspace
+with `superagent/unknown-grant`). Without `workspaceId` the endpoints keep their previous
+behavior.

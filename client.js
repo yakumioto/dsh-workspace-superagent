@@ -113,7 +113,7 @@ window.__ModuleLoader__.load({
       'field.botEnabled': '启用该机器人',
       'field.botRemove': '移除机器人',
       'auth.title': '授权',
-      'auth.hint': '未授权的会话会收到一次性授权码；在下方输入授权码即可授权该用户或该群。',
+      'auth.hint': '该工作区未授权的会话会收到一次性授权码；输入授权码即可授权该工作区内的用户或群。授权只对所属工作区生效。',
       'auth.code': '授权码',
       'auth.codePlaceholder': 'XXXXXX',
       'auth.add': '添加授权',
@@ -122,6 +122,10 @@ window.__ModuleLoader__.load({
       'auth.failed': '授权失败：{message}',
       'auth.grants': '已授权的用户与群',
       'auth.noGrants': '还没有授权任何用户或群。',
+      'auth.expand': '展开授权',
+      'auth.collapse': '折叠授权',
+      'auth.saveFirst': '保存并绑定该工作区后，才能管理它的授权。',
+      'auth.notReady': '服务尚未就绪，暂时无法管理授权。',
       'auth.type.user': '用户',
       'auth.type.group': '群',
       'auth.remove': '移除',
@@ -235,7 +239,7 @@ window.__ModuleLoader__.load({
       'field.botEnabled': 'Bot enabled',
       'field.botRemove': 'Remove bot',
       'auth.title': 'Authorization',
-      'auth.hint': 'Unauthorized conversations receive a one-time authorization code; enter it below to authorize that user or group.',
+      'auth.hint': 'Unauthorized conversations of this workspace receive a one-time authorization code; enter it to authorize that user or group in this workspace. A grant applies only to its workspace.',
       'auth.code': 'Authorization code',
       'auth.codePlaceholder': 'XXXXXX',
       'auth.add': 'Add authorization',
@@ -244,6 +248,10 @@ window.__ModuleLoader__.load({
       'auth.failed': 'Authorization failed: {message}',
       'auth.grants': 'Authorized users and groups',
       'auth.noGrants': 'No user or group is authorized yet.',
+      'auth.expand': 'Expand authorization',
+      'auth.collapse': 'Collapse authorization',
+      'auth.saveFirst': 'Save and bind this workspace before managing its authorization.',
+      'auth.notReady': 'The service is not ready; authorization cannot be managed right now.',
       'auth.type.user': 'User',
       'auth.type.group': 'Group',
       'auth.remove': 'Remove',
@@ -554,7 +562,7 @@ window.__ModuleLoader__.load({
         ok ? t('credential.configured') : t('credential.missing'))
     }
 
-    function AuthorizationSection({ state, authState, call, t, alive }) {
+    function AuthorizationSection({ id, workspaceId, state, authState, call, t, alive, expanded, onToggle, panelId }) {
       const [code, setCode] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState(null)
@@ -569,7 +577,7 @@ window.__ModuleLoader__.load({
         if (busy || code.trim() === '') return
         setBusy(true); setError(null); setNotice(null)
         try {
-          const value = await call('authorize', { code: code.trim() })
+          const value = await call('authorize', { code: code.trim(), workspaceId })
           if (!alive.current) return
           const grant = value?.grant
           if (grant) update([...grants.filter(g => g.grantId !== grant.grantId), grant])
@@ -585,7 +593,7 @@ window.__ModuleLoader__.load({
       const remove = async (grantId) => {
         setError(null); setNotice(null)
         try {
-          await call('revokeGrant', { grantId })
+          await call('revokeGrant', { grantId, workspaceId })
           if (!alive.current) return
           update(grants.filter(g => g.grantId !== grantId))
           setNotice(t('auth.removed'))
@@ -595,15 +603,31 @@ window.__ModuleLoader__.load({
         }
       }
       const canManage = state.writable === true
-      return h('section', { className: 'wsa-section' },
-        h('h3', { className: 'wsa-heading' }, t('auth.title')),
-        h('p', { className: 'wsa-hint' }, t('auth.hint')),
-        h('div', { className: 'wsa-card' },
+      const headingId = makeId(id, 'auth-heading')
+      return h('div', { className: 'wsa-section' },
+        h('div', { className: 'wsa-rowhead' },
+          h('h4', { className: 'wsa-rowname wsa-rowname-toggle' },
+            h('button', {
+              type: 'button',
+              className: 'wsa-rowtoggle',
+              'data-toggle': 'auth',
+              'aria-expanded': expanded ? 'true' : 'false',
+              'aria-controls': panelId,
+              onClick: onToggle,
+            },
+              h('span', { className: 'wsa-chevron', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
+              h('span', { id: headingId, className: 'wsa-rowtitle' }, t('auth.title')),
+              h('span', { className: 'wsa-sr' }, t(expanded ? 'auth.collapse' : 'auth.expand')),
+            ),
+          ),
+        ),
+        h('div', { id: panelId, className: 'wsa-stack', role: 'group', 'aria-labelledby': headingId, hidden: !expanded },
+          h('p', { className: 'wsa-hint' }, t('auth.hint')),
           h('div', { className: 'wsa-field' },
-            h('label', { className: 'wsa-label', htmlFor: 'wsa-auth-code' }, t('auth.code')),
+            h('label', { className: 'wsa-label', htmlFor: makeId(id, 'auth-code') }, t('auth.code')),
             h('div', { className: 'wsa-auth-row' },
-              textInput('wsa-auth-code', code, setCode, { placeholder: t('auth.codePlaceholder') }),
-              h('button', { id: 'wsa-auth-add', type: 'button', className: 'wsa-btn wsa-btn-primary', disabled: !canManage || busy || code.trim() === '', onClick: () => { void add() } },
+              textInput(makeId(id, 'auth-code'), code, setCode, { placeholder: t('auth.codePlaceholder') }),
+              h('button', { id: makeId(id, 'auth-add'), type: 'button', className: 'wsa-btn wsa-btn-primary', disabled: !canManage || busy || code.trim() === '', onClick: () => { void add() } },
                 busy ? t('auth.adding') : t('auth.add')),
             ),
           ),
@@ -646,6 +670,7 @@ window.__ModuleLoader__.load({
         const [tab, setTab] = useState('overview')
         const [rowKeys, setRowKeys] = useState([])
         const [expandedRows, setExpandedRows] = useState(() => new Set())
+        const [expandedAuth, setExpandedAuth] = useState(() => new Set())
         const [expandedPrompts, setExpandedPrompts] = useState(() => new Set())
         const rowKeySeq = useRef(0)
         const nextRowKey = () => {
@@ -686,6 +711,7 @@ window.__ModuleLoader__.load({
               setInitial(next)
               setRowKeys(next.workspaces.map(() => nextRowKey()))
               setExpandedRows(new Set())
+              setExpandedAuth(new Set())
               setExpandedPrompts(new Set())
               setPhase('ready')
               return
@@ -744,6 +770,12 @@ window.__ModuleLoader__.load({
           else next.add(key)
           return next
         })
+        const toggleAuth = (key) => setExpandedAuth(current => {
+          const next = new Set(current)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return next
+        })
         const togglePrompt = (role) => setExpandedPrompts(current => {
           const next = new Set(current)
           if (next.has(role)) next.delete(role)
@@ -755,6 +787,7 @@ window.__ModuleLoader__.load({
           setForm(initial)
           setRowKeys(initial.workspaces.map(() => nextRowKey()))
           setExpandedRows(new Set())
+          setExpandedAuth(new Set())
           setExpandedPrompts(new Set())
           setSaveError(null)
           setSaved(false)
@@ -831,6 +864,14 @@ window.__ModuleLoader__.load({
         const prefix = makeId(uid)
         const writable = state.writable === true
         const status = state.status ?? { ready: false }
+        const statusBindings = Array.isArray(status.bindings) ? status.bindings : []
+        // The binding records the config row's workspace path, so the card's
+        // row maps to its workspaceId and that workspace's grants.
+        const bindingOfPath = (path) => {
+          const trimmed = String(path ?? '').trim()
+          if (trimmed === '') return undefined
+          return statusBindings.find(binding => String(binding.workspacePath ?? '').trim() === trimmed)
+        }
         const presetItems = Array.isArray(state.options?.presets) ? state.options.presets : []
         const presetOptions = [...new Set(['standard', ...presetItems.map(item => item.id).filter(Boolean), ...form.workspaces.map(row => row.agentPreset).filter(Boolean)])]
         const credentials = state.credentials ?? {}
@@ -1023,7 +1064,12 @@ window.__ModuleLoader__.load({
               )
               const key = rowKeys[index]
               const expanded = key !== undefined && expandedRows.has(key)
+              const authExpanded = key !== undefined && expandedAuth.has(key)
               const panelId = makeId(rowPrefix, 'panel')
+              const authPanelId = makeId(rowPrefix, 'auth-panel')
+              const binding = bindingOfPath(row.workspacePath)
+              const workspaceId = typeof binding?.workspaceId === 'string' ? binding.workspaceId : ''
+              const authGrants = Array.isArray(binding?.grants) ? binding.grants : []
               const title = row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${row.workspacePath || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })
               return h('div', { key, className: 'wsa-card' },
                 h('div', { className: 'wsa-rowhead' },
@@ -1078,6 +1124,13 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'wsa-field wsa-field-wide' }, checkboxInput(makeId(rowPrefix, 'botEnabled'), row.botEnabled, v => updateRow(index, 'botEnabled', v), t('field.botEnabled'))),
                   ) : null,
                 ),
+                workspaceId !== ''
+                  ? h(AuthorizationSection, {
+                    id: rowPrefix, workspaceId, state, authState: authGrants, call, t, alive,
+                    expanded: authExpanded, panelId: authPanelId,
+                    onToggle: () => { if (key !== undefined) toggleAuth(key) },
+                  })
+                  : h('p', { className: 'wsa-hint' }, t(status.ready === true ? 'auth.saveFirst' : 'auth.notReady')),
                 ),
               )
             }),
@@ -1085,9 +1138,6 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'wsa-btn', onClick: addRow, disabled: !writable }, t('workspaces.add')),
             ),
           ))
-
-        const authStateOf = () => state.grants ?? state.status?.grants ?? []
-        const authSection = h(AuthorizationSection, { state, authState: authStateOf(), call, t, alive })
 
         const tabBar = props.tabs === true
           ? h('div', { className: 'wsa-tabs', role: 'tablist', 'aria-label': t('title') },
@@ -1123,8 +1173,8 @@ window.__ModuleLoader__.load({
           ) : null,
           tabBar,
           props.tabs === true && tab === 'overview' ? statusSection : null,
-          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, promptsSection, workspacesSection, authSection) : null,
-          props.tabs === true ? null : h(React.Fragment, null, statusSection, pollSection, promptsSection, workspacesSection, authSection),
+          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, promptsSection, workspacesSection) : null,
+          props.tabs === true ? null : h(React.Fragment, null, statusSection, pollSection, promptsSection, workspacesSection),
           h('div', { className: 'wsa-savebar' },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
             h('button', { type: 'button', className: 'wsa-btn', disabled: !dirty || saving, onClick: discard }, t('save.discard')),

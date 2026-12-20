@@ -37,7 +37,12 @@ The IM bot was unusable for three reasons found in the live web profile:
    code on the configuration page; **Grants are stored per workspace**, so a
    `botId` rename keeps them, and they can be revoked individually. New admin
    RPC endpoints `authorize` and `revokeGrant` (owner-only) serve the page;
-   `describe` returns the grants.
+   `describe` and `status` report each workspace's grants on its binding
+   (`status.bindings[].grants`), never as one global list. The page manages a
+   workspace's grants inside that workspace's card. `authorize` and
+   `revokeGrant` accept the workspace's `workspaceId`: a code issued for
+   another workspace is refused (`superagent/code-workspace-mismatch`), and a
+   grant outside that workspace cannot be revoked through it.
 3. **Bot lifecycle is explicit.** A workspace has at most one bot (existing
    structure), and a `(platform, botId)` binding in two workspaces is still
    refused. Changing a workspace's `botId` replaces the bot record and keeps

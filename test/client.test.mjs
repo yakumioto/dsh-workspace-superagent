@@ -703,19 +703,26 @@ test('config page edits direct bot credentials and manages authorization codes a
     writable: true,
     options: {},
     credentials: {},
-    grants: [{ grantId: 'grant:u1', workspaceId: 'w1', type: 'user', targetId: 'u1', label: 'Alice' }],
-    status: { ready: true, bindings: [], bots: [], grants: [], activeRuns: 0, queuedRuns: 0 },
+    status: {
+      ready: true, activeRuns: 0, queuedRuns: 0,
+      bots: [],
+      bindings: [{
+        workspaceId: 'w1', workspacePath: '/tmp/w1',
+        grants: [{ grantId: 'grant:u1', workspaceId: 'w1', type: 'user', targetId: 'u1', label: 'Alice' }],
+      }],
+    },
   }
   const ctx = makeCtx(async (_channel, endpoint, payload) => {
     calls.push({ endpoint, payload })
     if (endpoint === 'describe') return { ok: true, value: structuredClone(state) }
     if (endpoint === 'authorize') {
-      const grant = { grantId: 'grant:g1', workspaceId: 'w1', type: 'group', targetId: 'g1', label: '测试群' }
-      state = { ...state, grants: [...state.grants, grant] }
+      const grant = { grantId: 'grant:g1', workspaceId: payload.workspaceId, type: 'group', targetId: 'g1', label: '测试群' }
+      const binding = state.status.bindings.find(b => b.workspaceId === payload.workspaceId)
+      binding.grants = [...binding.grants, grant]
       return { ok: true, value: { grant } }
     }
     if (endpoint === 'revokeGrant') {
-      state = { ...state, grants: state.grants.filter(g => g.grantId !== payload.grantId) }
+      for (const binding of state.status.bindings) binding.grants = binding.grants.filter(g => g.grantId !== payload.grantId)
       return { ok: true, value: { removed: true } }
     }
     if (endpoint === 'save') return { ok: true, value: { saved: true } }
@@ -739,17 +746,19 @@ test('config page edits direct bot credentials and manages authorization codes a
   // The code input and the add button share one row, so they line up.
   const authRow = findAll(tree, node => node.props?.className === 'wsa-auth-row')[0]
   assert.ok(authRow, 'authorization input and button are in one row')
-  assert.ok(findAll(authRow, node => node.props?.id === 'wsa-auth-code').length === 1)
-  assert.ok(findAll(authRow, node => node.props?.id === 'wsa-auth-add').length === 1)
+  assert.ok(findAll(authRow, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-auth-code')).length === 1)
+  assert.ok(findAll(authRow, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-auth-add')).length === 1)
 
-  // Enter a code and add it.
-  byId(tree, 'wsa-auth-code').props.onChange({ currentTarget: { value: 'ABC234' } })
+  // Enter a code and add it to this workspace.
+  const authCodeId = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-auth-code'))[0].props.id
+  const authAddId = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-auth-add'))[0].props.id
+  byId(tree, authCodeId).props.onChange({ currentTarget: { value: 'ABC234' } })
   tree = await react.render(element)
-  await byId(tree, 'wsa-auth-add').props.onClick()
+  await byId(tree, authAddId).props.onClick()
   await settle()
   tree = await react.render(element)
   const authCall = calls.find(call => call.endpoint === 'authorize')
-  assert.deepEqual(authCall.payload, { code: 'ABC234' })
+  assert.deepEqual(authCall.payload, { code: 'ABC234', workspaceId: 'w1' })
   assert.ok(findAll(tree, node => textOf(node.props?.children).includes('测试群')).length > 0)
 
   // Remove the user grant.
@@ -757,7 +766,7 @@ test('config page edits direct bot credentials and manages authorization codes a
   await removeUser.props.onClick()
   await settle()
   tree = await react.render(element)
-  assert.equal(calls.find(call => call.endpoint === 'revokeGrant').payload.grantId, 'grant:u1')
+  assert.deepEqual(calls.find(call => call.endpoint === 'revokeGrant').payload, { grantId: 'grant:u1', workspaceId: 'w1' })
   assert.ok(findAll(tree, node => textOf(node.props?.children).includes('Alice')).length === 0)
 
   // Editing credentials saves the direct values.
@@ -771,6 +780,121 @@ test('config page edits direct bot credentials and manages authorization codes a
   assert.equal(saved.clientSecret, 'NEWSECRET')
   assert.equal(saved.clientIdRef, undefined)
   assert.equal(saved.allowedUsers, undefined)
+})
+
+test('each workspace card lists, adds and removes only its own grants, collapsible by default', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const calls = []
+  const state = {
+    config: {
+      workspaces: [
+        { workspacePath: '/tmp/w1', repository: 'o/r1', forge: 'github' },
+        { workspacePath: '/tmp/w2', repository: 'o/r2', forge: 'github' },
+      ],
+    },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: {
+      ready: true, activeRuns: 0, queuedRuns: 0, bots: [],
+      bindings: [
+        { workspaceId: 'w1', workspacePath: '/tmp/w1', grants: [
+          { grantId: 'grant:a', workspaceId: 'w1', type: 'user', targetId: 'u1', label: 'Alice' },
+        ] },
+        { workspaceId: 'w2', workspacePath: '/tmp/w2', grants: [
+          { grantId: 'grant:b', workspaceId: 'w2', type: 'group', targetId: 'g2', label: 'BetaGroup' },
+        ] },
+      ],
+    },
+  }
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'describe') return { ok: true, value: structuredClone(state) }
+    if (endpoint === 'authorize') {
+      const grant = { grantId: 'grant:new', workspaceId: payload.workspaceId, type: 'user', targetId: 'u9', label: 'NewUser' }
+      state.status.bindings.find(b => b.workspaceId === payload.workspaceId).grants.push(grant)
+      return { ok: true, value: { grant } }
+    }
+    if (endpoint === 'revokeGrant') {
+      const binding = state.status.bindings.find(b => b.workspaceId === payload.workspaceId)
+      binding.grants = binding.grants.filter(g => g.grantId !== payload.grantId)
+      return { ok: true, value: { removed: true } }
+    }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  // Each workspace card owns its grant list: Alice under w1, BetaGroup under w2.
+  const stringsOf = (node, out = []) => {
+    if (typeof node === 'string') out.push(node)
+    else if (node && typeof node === 'object') {
+      if (Array.isArray(node)) node.forEach(child => stringsOf(child, out))
+      else stringsOf(node.props?.children, out)
+    }
+    return out
+  }
+  const cardOf = (fragment) => findAll(tree, node => node.props?.className === 'wsa-card'
+    && stringsOf(node).some(text => text.includes(fragment)))[0]
+  const cardText = fragment => stringsOf(cardOf(fragment)).join('')
+  assert.ok(cardOf('o/r1'), 'workspace 1 card renders')
+  assert.ok(cardText('o/r1').includes('Alice'))
+  assert.ok(!cardText('o/r1').includes('BetaGroup'))
+  assert.ok(cardText('o/r2').includes('BetaGroup'))
+  assert.ok(!cardText('o/r2').includes('Alice'))
+
+  // Authorization areas start collapsed and toggle independently of the card.
+  const authToggles = findAll(tree, node => node.type === 'button' && node.props['data-toggle'] === 'auth')
+  assert.equal(authToggles.length, 2, 'one authorization toggle per bound workspace')
+  for (const toggle of authToggles) {
+    assert.equal(toggle.props['aria-expanded'], 'false')
+    assert.equal(byId(tree, toggle.props['aria-controls']).props.hidden, true)
+  }
+  authToggles[0].props.onClick()
+  tree = await react.render(element)
+  const after = findAll(tree, node => node.type === 'button' && node.props['data-toggle'] === 'auth')
+  assert.equal(after[0].props['aria-expanded'], 'true')
+  assert.equal(after[1].props['aria-expanded'], 'false')
+
+  // Add a code in workspace 1 only.
+  const w1CodeId = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-auth-code'))[0].props.id
+  const w1AddId = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-auth-add'))[0].props.id
+  byId(tree, w1CodeId).props.onChange({ currentTarget: { value: 'ABC234' } })
+  tree = await react.render(element)
+  await byId(tree, w1AddId).props.onClick()
+  await settle()
+  tree = await react.render(element)
+  assert.deepEqual(calls.find(call => call.endpoint === 'authorize').payload, { code: 'ABC234', workspaceId: 'w1' })
+  assert.ok(cardText('o/r1').includes('NewUser'))
+  assert.ok(!cardText('o/r2').includes('NewUser'))
+
+  // Remove Alice from workspace 1: workspace 2's grant is untouched.
+  const w1Card = cardOf('o/r1')
+  const removeButton = findAll(w1Card, node => node.type === 'button' && textOf(node.props.children) === 'auth.remove')[0]
+  await removeButton.props.onClick()
+  await settle()
+  tree = await react.render(element)
+  assert.deepEqual(calls.find(call => call.endpoint === 'revokeGrant').payload, { grantId: 'grant:a', workspaceId: 'w1' })
+  assert.ok(!cardText('o/r1').includes('Alice'))
+  assert.ok(cardText('o/r2').includes('BetaGroup'))
+})
+
+test('authorization locale strings exist in both languages', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    for (const key of ['auth.expand', 'auth.collapse', 'auth.saveFirst', 'auth.notReady']) {
+      assert.equal(typeof dict[key], 'string')
+      assert.notEqual(dict[key], '')
+    }
+  }
+  assert.notEqual(zh['auth.expand'], en['auth.expand'])
 })
 
 test('removing the bot from a workspace row drops its bot block from the saved draft', async () => {
