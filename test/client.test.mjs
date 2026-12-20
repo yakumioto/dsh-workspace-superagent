@@ -129,7 +129,9 @@ function makeModule(react) {
   })
 }
 
-function makeCtx(call, t = noopT) {
+const EMPTY_CATALOG = { default: { provider: 'p', model: 'm' }, groups: [] }
+
+function makeCtx(call, t = noopT, catalog = EMPTY_CATALOG) {
   const ctx = {
     registered: null,
     effect(fn) { return fn() ?? (() => {}) },
@@ -137,6 +139,7 @@ function makeCtx(call, t = noopT) {
       dicts: [],
       register(ns, dict) { this.dicts.push({ ns, langs: Object.keys(dict) }); return () => {} },
       bind() { return key => t(key) },
+      resolveText(text) { return typeof text === 'string' ? text : text?.en ?? text?.zh ?? '' },
     },
     slots: {
       registrations: [],
@@ -145,6 +148,16 @@ function makeCtx(call, t = noopT) {
       find(name) { return ctx.slots.registrations.find(entry => entry.def.name === name) },
     },
     connection: { rpc: { call } },
+    remote: {
+      calls: 0,
+      models: {
+        catalog: async () => {
+          ctx.remote.calls += 1
+          if (typeof catalog === 'function') return catalog()
+          return { ok: true, value: catalog }
+        },
+      },
+    },
   }
   return ctx
 }
@@ -153,7 +166,7 @@ test('client module declares services and registers its settings section', () =>
   const react = makeReact()
   const mod = makeModule(react)
   assert.equal(mod.name, 'workspace-superagent')
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'connection'])
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'connection', 'remote', 'remote.models'])
 
   const ctx = makeCtx(async () => ({ ok: true, value: {} }))
   mod.apply(ctx)
@@ -354,4 +367,229 @@ test('sidebar row and settings nav icon render an svg at the requested size', ()
   assert.equal(node.props.height, 18)
   assert.equal(node.props['aria-hidden'], 'true')
   assert.equal(ctx.slots.find('settings.section.icon').comp, Icon)
+})
+
+
+const MODEL_CATALOG = {
+  default: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' },
+  groups: [
+    {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      models: [
+        { id: 'chat', name: 'DeepSeek Chat' },
+        {
+          id: 'reasoner',
+          name: 'DeepSeek Reasoner',
+          reasoning: { efforts: [{ id: 'high', name: 'High' }, { id: 'low', name: 'Low' }], defaultEffort: 'high' },
+        },
+      ],
+    },
+    { id: 'other', name: 'Other provider', models: [{ id: 'x', name: 'Model X', badge: { text: { en: 'Beta', zh: '测试版' }, tone: 'info' } }] },
+  ],
+}
+
+const modelKey = (provider, model) => `${provider}\u0000${model}`
+
+test('workspace model is one dropdown from the DSH model catalog, with effort and clearing to default', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      webhookPath: '/superagent/github',
+      giteaWebhookPath: '/superagent/gitea',
+      gitlabWebhookPath: '/superagent/gitlab',
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', triggerLabels: [] }],
+    },
+    revision: 'rev-1',
+    writable: true,
+    options: {},
+    credentials: {},
+    status: { ready: false },
+  }
+  const saves = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') {
+      saves.push(payload)
+      state.revision = `rev-${saves.length + 1}`
+      state.config = payload.config
+      return { ok: true, value: { saved: true } }
+    }
+    return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
+  }, noopT, MODEL_CATALOG)
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  // No free-text provider/model inputs remain.
+  assert.equal(field(tree, 0, 'modelProvider'), undefined)
+  assert.equal(field(tree, 0, 'modelModel'), undefined)
+  const modelSelect = field(tree, 0, 'model')
+  assert.equal(modelSelect.type, 'select')
+  assert.equal(modelSelect.props.value, '')
+
+  // Options are grouped by provider, matching the catalog.
+  const optgroups = findAll(tree, node => node.type === 'optgroup')
+  assert.deepEqual(optgroups.map(group => group.props.label), ['DeepSeek', 'Other provider'])
+  const deepseekOptions = findAll(optgroups[0], node => node.type === 'option')
+  assert.deepEqual(deepseekOptions.map(option => option.props.value), [modelKey('deepseek', 'chat'), modelKey('deepseek', 'reasoner')])
+  assert.equal(deepseekOptions[0].props.children[0], 'DeepSeek Chat')
+  const otherOptions = findAll(optgroups[1], node => node.type === 'option')
+  assert.equal(otherOptions[0].props.children.join(''), 'Model X · Beta')
+  assert.equal(findAll(modelSelect, node => node.type === 'option')[0].props.value, '', 'follow-host-default option is empty')
+  assert.equal(field(tree, 0, 'modelEffort'), undefined, 'no effort field for an unset model')
+
+  // Pick a model with reasoning efforts: the default effort is selected and can be changed.
+  modelSelect.props.onChange({ currentTarget: { value: modelKey('deepseek', 'reasoner') } })
+  tree = await react.render(element)
+  let effortSelect = field(tree, 0, 'modelEffort')
+  assert.equal(effortSelect.type, 'select')
+  assert.equal(effortSelect.props.value, 'high')
+  assert.deepEqual(findAll(effortSelect, node => node.type === 'option').map(option => option.props.value), ['', 'high', 'low'])
+  effortSelect.props.onChange({ currentTarget: { value: 'low' } })
+  tree = await react.render(element)
+
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  tree = await react.render(element)
+  assert.deepEqual(saves[0].config.workspaces[0].model, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'low' })
+
+  // Saved model is shown on the reloaded form.
+  const modelSelectAfterSave = field(tree, 0, 'model')
+  assert.equal(modelSelectAfterSave.props.value, modelKey('deepseek', 'reasoner'))
+
+  // Back to "follow the host default": the model key is removed, including its effort.
+  modelSelectAfterSave.props.onChange({ currentTarget: { value: '' } })
+  tree = await react.render(element)
+  assert.equal(field(tree, 0, 'modelEffort'), undefined)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  tree = await react.render(element)
+  assert.equal('model' in saves[1].config.workspaces[0], false)
+  assert.equal(saves[1].config.workspaces[0].model, undefined)
+})
+
+test('a stale workspace model stays visible and keeps its value with a warning', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      webhookPath: '/superagent/github',
+      giteaWebhookPath: '/superagent/gitea',
+      gitlabWebhookPath: '/superagent/gitlab',
+      workspaces: [{
+        workspacePath: '/tmp/w1',
+        repository: 'o/r',
+        forge: 'github',
+        triggerLabels: [],
+        model: { provider: 'retired', model: 'old-model', reasoningEffort: 'max' },
+      }],
+    },
+    revision: 'rev-1',
+    writable: true,
+    options: {},
+    credentials: {},
+    status: { ready: false },
+  }
+  let saved
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') { saved = payload; state.revision = 'rev-2'; return { ok: true, value: { saved: true } } }
+    return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
+  }, noopT, MODEL_CATALOG)
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  const modelSelect = field(tree, 0, 'model')
+  assert.equal(modelSelect.props.value, modelKey('retired', 'old-model'))
+  const staleOption = findAll(modelSelect, node => node.type === 'option' && node.props.value === modelKey('retired', 'old-model'))[0]
+  assert.ok(staleOption, 'stale model has its own option so the value is not lost')
+  assert.ok(textOf(staleOption.props.children).includes('field.modelStale'))
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'field.modelStaleHint').length > 0, 'stale warning is shown')
+  assert.equal(field(tree, 0, 'modelEffort'), undefined, 'directory has no efforts for a model it does not list')
+
+  // Editing another field and saving keeps the stale model and its effort.
+  field(tree, 0, 'repository').props.onChange({ currentTarget: { value: 'o/r2' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  assert.deepEqual(saved.config.workspaces[0].model, { provider: 'retired', model: 'old-model', reasoningEffort: 'max' })
+})
+
+test('model catalog failure shows a readable error instead of an empty dropdown', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r',
+    writable: true,
+    options: {},
+    credentials: {},
+    status: { ready: false },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    return { ok: true, value: {} }
+  }, noopT, () => ({ ok: false, error: { code: 'models/unavailable', message: 'catalog offline' } }))
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  const alert = findAll(tree, node => node.props?.role === 'alert' && textOf(node.props?.children).includes('field.modelCatalogFailed'))
+  assert.ok(alert.length > 0, 'catalog failure is explained')
+  // The form is still usable and the dropdown still offers the default.
+  const modelSelect = field(tree, 0, 'model')
+  assert.equal(modelSelect.type, 'select')
+  assert.ok(findAll(modelSelect, node => node.type === 'option' && node.props.value === '').length > 0)
+})
+
+
+test('model dropdown puts the DeepSeek routes first, names the account provider, and explains a failed provider', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const catalog = {
+    default: { provider: 'deepseek-account', model: 'acct' },
+    groups: [
+      { id: 'deepseek', name: 'DeepSeek', models: [{ id: 'chat', name: 'Chat' }] },
+      { id: 'deepseek-account', name: 'DeepSeek Account', models: [{ id: 'acct', name: 'Account model' }] },
+    ],
+    failures: [{ id: 'broken', name: 'Broken', message: 'provider timed out' }],
+  }
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', model: { provider: 'broken', model: 'kept' } }] },
+    revision: 'r',
+    writable: true,
+    options: {},
+    credentials: {},
+    status: { ready: false },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }), noopT, catalog)
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  const groups = findAll(tree, node => node.type === 'optgroup')
+  assert.deepEqual(groups.map(group => group.props.label), ['field.modelProviderAccount', 'DeepSeek'])
+  // A model of a provider whose catalog lookup failed is not called stale.
+  const select = field(tree, 0, 'model')
+  assert.ok(findAll(select, node => node.type === 'option' && node.props.value === modelKey('broken', 'kept')).length > 0)
+  assert.equal(findAll(tree, node => textOf(node.props?.children) === 'field.modelStaleHint').length, 0)
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'field.modelGroupFailed').length > 0)
 })

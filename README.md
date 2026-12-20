@@ -187,12 +187,21 @@ The page:
   bot binding) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile
   patch and restarts the plugin;
+- picks the model override from the DSH model catalog
+  (`ctx.remote.models.catalog()`, the same catalog as DSH's own model
+  selector): one dropdown grouped by provider, an empty "follow the host
+  default" choice that removes the `model` key, and a reasoning-effort dropdown
+  when the chosen model offers efforts (choosing "default" clears
+  `reasoningEffort` to the model's default). A saved provider/model that is no
+  longer in the catalog stays selected and is kept on save, with a warning;
+  when the catalog, or one provider's part of it, cannot be read the page says
+  so and keeps the saved value;
 - guards saves with a revision hash and surfaces schema/conflict errors.
 
 Removing a workspace row (or turning a bot off) disables that durable binding
 and bot at the next start, so its webhook events and IM messages stop; the
-ticket and run history stays. A field the page does not show (`ghCommand`, and
-a model's `reasoningEffort`) keeps the value the raw row carried.
+ticket and run history stays. A field the page does not show (`ghCommand`)
+keeps the value the raw row carried.
 
 Saving a config restarts the plugin (the Config has no volatile fields); runs in
 progress go through the normal recovery path. The RPC channel requires an
