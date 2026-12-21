@@ -101,7 +101,7 @@ while the configuration form has unsaved changes.
 ```yaml
 - id: workspace-superagent
   config:
-    readinessPollMs: 60000                   # poll internal PRs for mergeability/CI
+    readinessPollMs: 60000                   # poll internal PRs for mergeability/CI, and re-check blocked worktrees
     pollIntervalMs: 60000                    # poll Git platforms for events (0 disables)
     prompts:                                 # optional instruction overrides; empty = default
       worker: '...'                          # {repository} {baseBranch} {worktreePath} {branch}
@@ -240,8 +240,11 @@ same conversation with a one-time code:
   reviewed commit, with the same full access and tools as any Worker; what the review should do
   and not do is stated by `prompts.review`. Its events never grant write access to the branch.
 - **Human merge**: a poll sees the merge/close and updates the PR ticket (`closed`/`merged`); a delivered,
-  clean worktree with no live Session is reclaimed with `git worktree remove` (never `--force`);
-  unmerged close, failed runs, dirty trees and missing directories keep the scene.
+  clean worktree with no live Session (other than a subagent) pointing at it is reclaimed with
+  `git worktree remove` (never `--force`); unmerged close, failed runs, dirty trees and missing
+  directories keep the scene. A Worker's derived subagent Sessions are drained when its Run ends and
+  never hold a worktree; a blocked worktree is re-evaluated when a Session is disposed and on the
+  periodic reclaim sweep.
 - **Post-merge release** (`release: true` by default, per workspace): when a human merges an
   internal PR into the base branch, the plugin reads `package.json` `version` at the merge commit
   (strict `X.Y.Z`; tags are `vX.Y.Z`, the v0.0.0 rule) and creates the tag plus the platform
