@@ -28,6 +28,9 @@ function fakeWorkspace(id, path) {
     async detachSession(sessionId) {
       this.sessionIds = this.sessionIds.filter(existing => existing !== sessionId)
     },
+    async attachSession(sessionId) {
+      if (!this.sessionIds.includes(sessionId)) this.sessionIds.unshift(sessionId)
+    },
   }
 }
 
@@ -38,6 +41,8 @@ async function makeService({ boundMain, eventsBySession = {} } = {}) {
   const delivered = []
   const blank = new Set()
   const liveAgents = new Map()
+  const titles = new Map()
+  const listeners = new Map()
   const makeAgent = id => ({
     id,
     session: { id, readEvents: async () => eventsBySession[id] ?? [] },
@@ -68,6 +73,10 @@ async function makeService({ boundMain, eventsBySession = {} } = {}) {
       },
       resolveAgent: async sessionId => ({ agent: liveAgents.get(sessionId) }),
     },
+    sessionTitle: {
+      get: session => titles.get(session.id),
+      rename: (session, title) => { titles.set(session.id, { title, source: { kind: 'user' } }) },
+    },
     workingDirectory: { get: () => undefined, set: async () => {} },
     agentPresets: { list: async () => [], mount: async () => {} },
     workspaceRegistry: {
@@ -79,7 +88,15 @@ async function makeService({ boundMain, eventsBySession = {} } = {}) {
   const ctx = {
     ...services,
     get(name) { return services[name] },
-    on: () => () => {},
+    on(type, fn) {
+      const list = listeners.get(type) ?? []
+      list.push(fn)
+      listeners.set(type, list)
+      return () => listeners.set(type, list.filter(f => f !== fn))
+    },
+    emit(type, ...args) {
+      for (const fn of [...(listeners.get(type) ?? [])]) fn(...args)
+    },
     logger: { info() {} },
     storageDomain: { open: async () => domain },
   }
@@ -105,7 +122,7 @@ async function makeService({ boundMain, eventsBySession = {} } = {}) {
     const created = await services.sessionController.create({ workspaceId: workspace.id })
     return created.sessionId
   }
-  return { service, workspace, delivered, liveAgents, guiNewSession }
+  return { service, workspace, delivered, liveAgents, guiNewSession, titles, ctx }
 }
 
 test('a freshly created Main Session is not a member of the workspace blank-session pool', async () => {
@@ -173,4 +190,14 @@ test('a bound Main Session with only IM and plugin messages is kept on resume', 
   const agent = await service.ensureMain(service.repo.bindingOf('w1'))
   assert.equal(agent.id, 'session-clean')
   assert.deepEqual(workspace.sessionIds, [])
+})
+
+test('a Main Session joins its workspace after its first turn and is titled', async () => {
+  const { service, workspace, ctx, titles } = await makeService()
+  const agent = await service.ensureMain(service.repo.bindingOf('w1'))
+  assert.equal(workspace.sessionIds.includes(agent.id), false)
+  assert.equal(titles.get(agent.id)?.title, 'SuperAgent Main · o/r')
+  ctx.emit('session/event', agent.session, { type: 'turn/start' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(workspace.sessionIds.includes(agent.id), true)
 })

@@ -1,6 +1,6 @@
 # ADR 0008 — The Main Session is not a Workspace member
 
-Date: 2026-12-20 · Status: accepted · Stage: Main Session lifecycle
+Date: 2026-12-20 · Status: superseded by ADR 0010 · Stage: Main Session lifecycle
 
 ## Context
 
