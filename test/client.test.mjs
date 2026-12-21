@@ -1337,12 +1337,88 @@ test('update locale strings exist in both languages', () => {
   mod.apply(ctx)
   const { zh, en } = ctx.locale.dicts[0].dict
   for (const dict of [zh, en]) {
-    for (const key of ['update.title', 'update.hint', 'update.current', 'update.latest', 'update.available', 'update.upToDate', 'update.unknown', 'update.unsupported', 'update.check', 'update.checking', 'update.apply', 'update.applying', 'update.applied', 'update.failed', 'update.checkFailed', 'update.dirty', 'update.checkedAt']) {
+    for (const key of ['update.title', 'update.hint', 'update.current', 'update.latest', 'update.available', 'update.newVersion', 'update.notes', 'update.commitSummary', 'update.upToDate', 'update.unknown', 'update.unsupported', 'update.check', 'update.checking', 'update.apply', 'update.applying', 'update.applied', 'update.failed', 'update.checkFailed', 'update.dirty', 'update.checkedAt']) {
       assert.equal(typeof dict[key], 'string', key)
       assert.notEqual(dict[key], '', key)
     }
   }
   assert.notEqual(zh['update.apply'], en['update.apply'])
+})
+
+test('update section shows the new version and update notes for an available update', async () => {
+  const react = makeReact()
+  const update = {
+    ...UPDATE_INFO,
+    version: '0.6.0',
+    tag: 'v0.6.0',
+    notes: '## v0.6.0\n\n- Issue #47: 版本检查\n- PR #48: feat(release)',
+    notesSource: 'release',
+  }
+  const { ctx } = makeUpdateCtx(update)
+  const { tree } = await renderUpdatePage(react, ctx)
+  const pageText = JSON.stringify(tree)
+  assert.ok(pageText.includes('update.newVersion'))
+  assert.ok(pageText.includes('v0.6.0'))
+  assert.ok(pageText.includes('update.notes'))
+  assert.ok(pageText.includes('Issue #47: 版本检查'))
+  assert.ok(pageText.includes('PR #48: feat(release)'))
+})
+
+test('update notes disappear after the update has been applied', async () => {
+  const react = makeReact()
+  const update = {
+    ...UPDATE_INFO,
+    version: '0.6.0',
+    tag: 'v0.6.0',
+    notes: 'REMOVED_AFTER_UPDATE',
+    notesSource: 'release',
+  }
+  const { ctx } = makeUpdateCtx(update)
+  const { tree: before, element } = await renderUpdatePage(react, ctx)
+  assert.ok(JSON.stringify(before).includes('REMOVED_AFTER_UPDATE'))
+
+  await button(before, 'update.apply').props.onClick()
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  const pageText = JSON.stringify(tree)
+  assert.ok(!pageText.includes('REMOVED_AFTER_UPDATE'))
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.applied').length > 0)
+})
+
+test('update section falls back to the version and commit summaries without a Release', async () => {
+  const react = makeReact()
+  const update = {
+    ...UPDATE_INFO,
+    version: '0.6.0',
+    tag: null,
+    notes: '- fix(update): show notes',
+    notesSource: 'commits',
+  }
+  const { ctx } = makeUpdateCtx(update)
+  const { tree } = await renderUpdatePage(react, ctx)
+  const pageText = JSON.stringify(tree)
+  assert.ok(pageText.includes('v0.6.0'))
+  assert.ok(pageText.includes('update.commitSummary'))
+  assert.ok(pageText.includes('- fix(update): show notes'))
+  assert.ok(!pageText.includes('"update.notes"'))
+})
+
+test('update notes stay hidden when the plugin is already up to date', async () => {
+  const react = makeReact()
+  const update = {
+    ...UPDATE_INFO,
+    available: false,
+    version: '0.6.0',
+    tag: 'v0.6.0',
+    notes: 'STALE_NOTES',
+    notesSource: 'release',
+  }
+  const { ctx } = makeUpdateCtx(update)
+  const { tree } = await renderUpdatePage(react, ctx)
+  const pageText = JSON.stringify(tree)
+  assert.ok(!pageText.includes('STALE_NOTES'))
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.upToDate').length > 0)
 })
 
 test('workspace path is chosen from DSH workspaces and named by their titles', async () => {

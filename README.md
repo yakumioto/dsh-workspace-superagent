@@ -91,8 +91,10 @@ commit recorded in the profile's `pnpm-lock.yaml`) and, when a newer commit exis
 **Update now** runs `dsh plugin --profile <profile> update @local/dsh-workspace-superagent`
 and reloads the plugin through HMR. Only a floating Git install can update this way; a
 local `link:` or commit-pinned install shows "unsupported". The page shows the installed
-and latest commits, the last check time and any failure; the update is disabled while the
-configuration form has unsaved changes.
+and latest commits, the last check time, any failure, and for an available update the
+remote version and update notes (the GitHub Release notes between the installed and latest
+commits, falling back to commit summaries when no Release exists); the update is disabled
+while the configuration form has unsaved changes.
 
 ## Configuration
 
@@ -362,7 +364,9 @@ The page:
   so and keeps the saved value;
 - guards saves with a revision hash and surfaces schema/conflict errors.
 - shows a **Plugin update** section on the overview: the installed and latest Git
-  commits, the last check time, **Check for updates** and **Update now** (see
+  commits, the last check time, for an available update the new version and update notes
+  (sourced from GitHub Releases between the installed and latest commits, or commit
+  summaries when no Release exists), **Check for updates** and **Update now** (see
   [Update](#update)).
 
 The IM bot block has an explicit **Remove bot** button (and the bind checkbox)
@@ -378,7 +382,10 @@ Saving a config restarts the plugin (the Config has no volatile fields); runs in
 progress go through the normal recovery path. The RPC channel requires an
 authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`,
 `requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`, `ilinkQrStart`, `ilinkQrStatus`, `ilinkQrVerify`, `ilinkQrCancel`. The four `ilinkQr*` endpoints run the WeChat iLink QR-code login; an unknown session is refused with `superagent/ilink-qr-unknown`. `describe`
-includes the plugin update snapshot (`update`: supported, current, latest, available, checkedAt, error)
+includes the plugin update snapshot (`update`: supported, current, latest, available, checkedAt, error,
+plus version, tag, notes and notesSource for the remote update — the version from the remote
+`package.json` and GitHub Release notes between the installed and latest commits, falling back to
+commit summaries when no Release exists)
 and `checkUpdate` / `updatePlugin` return the same snapshot; `updatePlugin` rejects with
 `superagent/update-unsupported` for a non-Git install and `superagent/update-failed` when the
 update command fails. `describe` and `status` report grants per binding
