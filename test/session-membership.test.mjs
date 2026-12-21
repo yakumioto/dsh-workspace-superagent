@@ -104,17 +104,17 @@ test('a Session without a title yet gets the plugin title even after an automati
   const { host, titles, makeAgent } = makeHost()
   const agent = makeAgent('session-a', { openTurnStartSeq: null, lastTurn: 1 })
   titles.set('session-a', { title: 'Automatic title', source: { kind: 'fallback' } })
-  await host.ensureTitle(agent, 'SuperAgent Worker Issue #1 · Fix')
-  assert.equal(titles.get('session-a').title, 'SuperAgent Worker Issue #1 · Fix')
+  await host.ensureTitle(agent, 'WSA#1 - Fix')
+  assert.equal(titles.get('session-a').title, 'WSA#1 - Fix')
 })
 
 test('a Worker is titled and joins its workspace on its first turn', async () => {
   const { host, workspace, titles, emit } = makeHost()
   const handle = await host.createWorker({
-    sessionId: 'session-w', workspacePath: '/tmp/w1', title: 'SuperAgent Issue #3 · Fix',
+    sessionId: 'session-w', workspacePath: '/tmp/w1', title: 'WSA#3 - Fix',
   })
   await host.ensureMember('w1', handle.agent)
-  assert.equal(titles.get('session-w').title, 'SuperAgent Issue #3 · Fix')
+  assert.equal(titles.get('session-w').title, 'WSA#3 - Fix')
   assert.deepEqual(workspace.sessionIds, [])
   emit('session/event', handle.agent.session, { type: 'turn/start' })
   await new Promise(resolve => setTimeout(resolve, 0))
@@ -140,7 +140,7 @@ test('a failed attach is retried on the next turn start', async () => {
 })
 
 test('titles are capped to the host UTF-8 byte budget without splitting characters', () => {
-  const long = 'SuperAgent Issue #3 · ' + '修复'.repeat(40)
+  const long = 'WSA#3 - ' + '修复'.repeat(40)
   const title = truncateSessionTitle(long, 80)
   assert.ok(Buffer.byteLength(title, 'utf8') <= 80)
   assert.ok(!title.includes('\uFFFD'))

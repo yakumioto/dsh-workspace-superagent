@@ -126,9 +126,9 @@ configuration form has unsaved changes.
         model: { provider: ..., model: ... }   # optional Worker/Main model override
         bot:
           botId: my-dingtalk-bot
-          platform: dingtalk
-          clientId: APPKEY                       # DingTalk AppKey, the actual value
-          clientSecret: APPSECRET                # DingTalk AppSecret, the actual value (password input on the page)
+          platform: dingtalk                     # dingtalk | ilink
+          clientId: APPKEY                       # DingTalk AppKey; for ilink the ilink_bot_id
+          clientSecret: APPSECRET                # DingTalk AppSecret; for ilink the bot_token (password input on the page)
           enabled: true
 ```
 
@@ -169,18 +169,27 @@ same conversation with a one-time code:
   Stream frame synchronously with its `headers.messageId`, dedupes by that key durably, checks
   the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized
   target), and delivers an authorized message to the workspace Main Session.
+- **IM inbound (WeChat iLink)**: `platform: ilink` binds a WeChat personal-account bot
+  (`clientId` = `ilink_bot_id`, `clientSecret` = `bot_token`). The adapter long-polls
+  `/ilink/bot/getupdates` with the bot token, normalizes text direct messages (iLink has no
+  groups), dedupes by the uint64 `message_id`, and replies with `/ilink/bot/sendmessage`
+  carrying the inbound `context_token`. See `docs/research/ilink-im-capabilities.md`; QR login is
+  done once with the OpenClaw CLI, media and group chat are out of scope.
 - **Main Session**: answers questions, searches/reads issues, creates issues
-  (`superagent_create_issue`, idempotent by title) and replies (`superagent_reply`). It runs
+  (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the
+  `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs
   with the complete tool set (`tools.restrict` is not used); the default `prompts.main` forbids
   editing code or files and running development commands, and directs code-change requests to
-  an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. It is
+  an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. The
+  repository ships GitHub Issue templates (`.github/ISSUE_TEMPLATE/feature_request.md` and
+  `bug_report.md`) whose labels match the labels `superagent_create_issue` applies by kind. It is
   created with the workspace path as `cwd`, kept out of the Workspace's session membership until
   its first turn starts (so the GUI's "New Session" blank-session reuse never picks it), and then
   attached to its repository Workspace under the title `SuperAgent Main · <repository>`. Worker
-  Sessions are titled `SuperAgent Worker|Review <Issue|PR> #<n> · <ticket title>` and join the
-  same Workspace on their first turn. If a bound Main Session already contains a human GUI message, the next start replaces
-  it with a fresh dedicated Main Session instead of delivering IM into it; a human's own GUI
-  sessions are never used for IM delivery.
+  Issues are titled `WSA#<n> - <ticket title>` and PRs `WSA!<n> - <ticket title>`; they join the
+  same Workspace on their first turn. If a bound Main Session already contains a human GUI message, or a human archived it,
+  the next start replaces it with a fresh dedicated Main Session instead of delivering IM into
+  it; a human's own GUI sessions are never used for IM delivery.
 - **Git polling** (`pollIntervalMs`, default 60 s): the plugin calls the platform API itself
   (`issues?since=/updated_after=`, comments, reviews of tracked PRs, CI of their head commits),
   diffs each Issue/PR against the last snapshot, and turns the changes into the same normalized
@@ -249,7 +258,7 @@ lib/config.js         Config schema
 lib/admin.js          operator RPC (config, grants, requeue)
 lib/update.js         plugin self-update (remote HEAD vs lockfile, dsh plugin update)
 lib/store/            storage domain (zod) + repo access
-lib/im/               IM contract + DingTalk Stream adapter
+lib/im/               IM contract + DingTalk Stream and WeChat iLink adapters
 lib/forge/            GitHub/Gitea/GitLab ForgePorts + poll event synthesis
 lib/core/             service, router/admission, runner, worktrees, session host, prompts, release,
                       provenance (CallIntent matching)
@@ -267,7 +276,8 @@ npm test
 ```
 
 Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk
-adapter contract (ACK-first, frame messageId dedupe), prompt assembly and the router.
+adapter contract (ACK-first, frame messageId dedupe), the WeChat iLink adapter contract
+(long-poll cursor, uint64 message ids, context_token reply), prompt assembly and the router.
 The stage-1 integration harness is described in `experiments/stage1/README.md`.
 
 ## Known limitations
@@ -282,6 +292,8 @@ The stage-1 integration harness is described in `experiments/stage1/README.md`.
   `unknown` (never posted twice) rather than being searched for on the platform.
 - Real GitHub API and real DingTalk gateway are not exercised by the integration harness
   (fake `gh`, injected IM; the gateway was verified in stage 0).
+- WeChat iLink has no group chat, only text items are handled (media is skipped), and the bot
+  token is obtained once with the OpenClaw CLI rather than a QR-code login page.
 
 ## Configuration page
 
@@ -311,6 +323,9 @@ The page:
   default) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile
   patch and restarts the plugin;
+- chooses each workspace row's DSH workspace from a dropdown of the registered
+  DSH Workspaces, labelled by their DSH titles; a saved path that is no longer
+  registered stays selectable so it is never silently cleared;
 - manages IM authorization **per workspace**, inside each workspace card: a
   collapsible authorization area with an authorization-code input plus **Add
   authorization** button (calls the owner-only admin RPC `authorize` with that
