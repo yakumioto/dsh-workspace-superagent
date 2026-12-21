@@ -242,7 +242,7 @@ export interface ImAdapter {
 1. IM 消息 → 校验 → `Main Session.followup`（附会话上下文与用户身份）。
 2. Main Session 用**插件工具**完成外部动作，不直接持有 Git/IM 凭据：
    - `superagent_search_issues(project, query)` / `superagent_get_ticket(...)`：只读查询（经 ForgePort）。
-   - `superagent_create_issue(project, kind: 'feature'|'bug', title, body, acceptance?)`：插件做幂等（同标题/同描述重复请求返回已有 Issue 链接，需求 §2.3「已有同一需求时优先返回原链接」）、做权限校验、记录来源用户。
+   - `superagent_create_issue(project, kind: 'feature'|'bug', title, body, acceptance?)`：插件做幂等（同标题/同描述重复请求返回已有 Issue 链接，需求 §2.3「已有同一需求时优先返回原链接」）、做权限校验、记录来源用户；创建后按类型自动打 label：`feature` → `enhancement`，`bug` → `bug`（与仓库 `.github/ISSUE_TEMPLATE/` 的模板 label 一致，写 label 失败只记日志，不影响已创建的 Issue）。
    - `superagent_reply(replyTargetRef, text)`：经 Outbox 发回 IM。
 3. Main Session 自 2026-12-20 起使用完整工具集（不再 `tools.restrict`）；它做什么由可配置的 `prompts.main` 说明。默认 `prompts.main` 明确禁止 Main Session 修改代码或文件、执行开发命令；需要改代码的请求由它调用 `superagent_create_issue` 建单，再用 `superagent_reply` 把 Issue 链接回复给用户。
 4. 创建成功返回真实 Issue 编号和链接；失败/结果不明先经 ForgePort 查询核对，不因重试重复建单（需求 §2.3）。
