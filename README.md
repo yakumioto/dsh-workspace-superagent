@@ -314,6 +314,9 @@ The page:
   default) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile
   patch and restarts the plugin;
+- chooses each workspace row's DSH workspace from a dropdown of the registered
+  DSH Workspaces, labelled by their DSH titles; a saved path that is no longer
+  registered stays selectable so it is never silently cleared;
 - manages IM authorization **per workspace**, inside each workspace card: a
   collapsible authorization area with an authorization-code input plus **Add
   authorization** button (calls the owner-only admin RPC `authorize` with that
