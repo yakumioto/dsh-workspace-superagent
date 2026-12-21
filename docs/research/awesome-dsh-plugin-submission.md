@@ -49,6 +49,15 @@ DSH_HOME=/tmp/dsh-market-test dsh plugin --profile web add github:yakumioto/dsh-
 `private: true` 不阻止 pnpm 从 Git 安装；README 已写明市场/公开安装命令，并说明
 该包名只是历史名称。
 
+profile 的 `pnpm-workspace.yaml` 固定 `nodeLinker: hoisted`、`autoInstallPeers: false`，
+所以把 schemastery 改成 peer 后 pnpm 会给出 peer 警告且不在 profile 里安装它；
+DSH 的运行时解析层会把 `@deepseek-ai/schemastery` 指向宿主安装自带的副本
+（`dsh-app-boot/lib/index.js:9228` 的 `collectInstallationScopePackages` 沿宿主依赖图
+收集，`routeLinked` 对 peer 名走 interception）。实测在临时 profile 上运行
+`DSH_HOME=/tmp/dsh-market-test2 dsh --profile web --dump-config-schema`，输出里
+`workspace-superagent` 行的 `status` 为 `schema`、`configRef` 为 `#/$defs/config120`，
+没有模块缺失错误（该命令因 0.3.0-rc.1 自带条目的无关 warning 返回 1）。
+
 ## 尚未做的可选项
 
 贡献指南把 npm 发布、`assets/icon-180.png`、仓库根 `screenshots.json`、GitHub Release
