@@ -99,7 +99,7 @@ export function apply(ctx, config) { ... }
 
 ```ts
 // src/im/types.ts
-export type ImPlatform = 'dingtalk' | 'feishu' | 'wecom'
+export type ImPlatform = 'dingtalk' | 'ilink' | 'feishu' | 'wecom'
 
 export interface ImBotConfig {
   botId: string                  // 插件内 ID（一 Bot 服务一 Workspace）

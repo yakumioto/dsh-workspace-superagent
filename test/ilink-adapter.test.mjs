@@ -13,12 +13,6 @@ function textResponse(text, { ok = true, status = 200 } = {}) {
   return { ok, status, async text() { return text } }
 }
 
-function rawUpdates(text, msgs = [], cursor = '') {
-  const body = msgs.length === 0 ? { ret: 0, msgs: [], get_updates_buf: cursor } : null
-  if (body) return textResponse(JSON.stringify(body))
-  return textResponse(text)
-}
-
 const USER_MESSAGE = (messageId) =>
   `{"message_id":${messageId},"from_user_id":"u1@im.wechat","to_user_id":"bot@im.bot","message_type":1,"message_state":2,"context_token":"ctx-1","create_time_ms":1766300000000,"item_list":[{"type":1,"text_item":{"text":"你好"}}]}`
 
@@ -66,6 +60,7 @@ test('parseIlinkJson keeps uint64 ids as strings and normalizeIlinkMessage extra
   assert.equal(normalizeIlinkMessage({ message_id: 1, from_user_id: 'u', item_list: [{ type: 2, image_item: {} }] }), null)
   assert.equal(normalizeIlinkMessage({ message_id: 1, from_user_id: 'u', message_type: 2, item_list: [{ type: 1, text_item: { text: 'self' } }] }), null)
   assert.equal(normalizeIlinkMessage({ from_user_id: 'u', message_type: 1, item_list: [{ type: 1, text_item: { text: 'no id' } }] }), null)
+  assert.equal(normalizeIlinkMessage({ message_id: 1, from_user_id: 'u', message_type: 1, message_state: 1, item_list: [{ type: 1, text_item: { text: 'generating' } }] }), null)
 })
 
 test('adapter long-polls getupdates with bot auth, advances the cursor, and delivers normalized inbound', async () => {
