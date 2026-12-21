@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'workspace-superagent'
     const CHANNEL = '/workspace-superagent-admin'
     const FORGES = ['github', 'gitlab', 'gitea']
-    const PLATFORMS = ['dingtalk']
+    const PLATFORMS = ['dingtalk', 'ilink']
 
     const zh = {
       'nav': '工作区 SuperAgent',
@@ -87,9 +87,11 @@ window.__ModuleLoader__.load({
       'workspaces.expand': '展开工作区',
       'workspaces.collapse': '折叠工作区',
       'workspace.name': '工作区 {n}',
-      'workspace.unnamed': '未填写路径',
-      'field.workspacePath': '工作区路径',
-      'field.workspacePathHint': '已注册的 DSH 工作区或任意已存在的绝对目录。',
+      'workspace.unnamed': '未选择工作区',
+      'field.workspacePath': 'DSH 工作区',
+      'field.workspacePathHint': '从 DSH 已注册的工作区中选择。',
+      'field.workspacePathPlaceholder': '选择工作区',
+      'field.workspacePathMissing': '{path}（不在 DSH 工作区中）',
       'field.forge': 'Git 平台',
       'field.host': '主机',
       'field.hostHint': 'GitLab 与 Gitea 必填，如 git.example.com。',
@@ -125,13 +127,32 @@ window.__ModuleLoader__.load({
       'field.modelCatalogEmpty': '模型目录中没有可用模型。',
       'field.modelProviderAccount': 'DeepSeek 账号',
       'field.modelGroupFailed': '{name} 的模型目录读取失败：{message}',
-      'bot.enable': '绑定 DingTalk 机器人',
+      'bot.enable': '绑定 IM 机器人',
       'bot.hint': '一个机器人只服务一个工作区。',
       'field.botId': '机器人 ID',
       'field.botPlatform': '平台',
       'field.clientId': 'Client ID（AppKey）',
+      'field.clientIdIlink': 'ilink_bot_id（微信 iLink 机器人 ID）',
       'field.clientSecret': 'Client Secret（AppSecret）',
+      'field.clientSecretIlink': 'bot_token（微信 iLink 机器人令牌）',
+      'field.platformHint.dingtalk': '钉钉企业内部应用机器人（Stream 模式，支持单聊与群聊）。',
+      'field.platformHint.ilink': '微信 iLink 机器人（点“扫码绑定微信”得到 ilink_bot_id 与 bot_token；仅单聊、仅文本）。',
       'field.botEnabled': '启用该机器人',
+      'ilink.qrStart': '扫码绑定微信',
+      'ilink.qrHint': '用手机微信扫描二维码完成绑定，成功后会自动填入 ilink_bot_id 与 bot_token。',
+      'ilink.qrScan': '请用微信扫描二维码',
+      'ilink.qrScanned': '已扫码，请在手机上确认。',
+      'ilink.qrOpen': '在手机上打开二维码链接',
+      'ilink.qrCodePlaceholder': '手机微信显示的数字',
+      'ilink.qrVerify': '提交验证码',
+      'ilink.qrVerifyHint': '请输入手机微信上显示的数字以继续连接。',
+      'ilink.qrCancel': '取消扫码',
+      'ilink.qrConfirmed': '已绑定 {botId}，保存配置后生效。',
+      'ilink.qrFailed': '扫码绑定失败：{message}',
+      'ilink.qrStatus.expired': '二维码已过期，请重新扫码。',
+      'ilink.qrStatus.verify_code_blocked': '验证码错误次数过多，请重新扫码。',
+      'ilink.qrStatus.binded_redirect': '该微信已绑定到别的实例，无需重复扫码。',
+      'ilink.qrStatus.failed': '扫码绑定未完成，请重新扫码。',
       'field.botRemove': '移除机器人',
       'auth.title': '授权',
       'auth.hint': '该工作区未授权的会话会收到一次性授权码；输入授权码即可授权该工作区内的用户或群。授权只对所属工作区生效。',
@@ -234,9 +255,11 @@ window.__ModuleLoader__.load({
       'workspaces.expand': 'Expand workspace',
       'workspaces.collapse': 'Collapse workspace',
       'workspace.name': 'Workspace {n}',
-      'workspace.unnamed': 'No path yet',
-      'field.workspacePath': 'Workspace path',
-      'field.workspacePathHint': 'A registered DSH workspace or any existing absolute directory.',
+      'workspace.unnamed': 'No workspace selected',
+      'field.workspacePath': 'DSH workspace',
+      'field.workspacePathHint': 'Choose one of the workspaces registered in DSH.',
+      'field.workspacePathPlaceholder': 'Choose a workspace',
+      'field.workspacePathMissing': '{path} (not a DSH workspace)',
       'field.forge': 'Git platform',
       'field.host': 'Host',
       'field.hostHint': 'Required for GitLab and Gitea, e.g. git.example.com.',
@@ -272,13 +295,32 @@ window.__ModuleLoader__.load({
       'field.modelCatalogEmpty': 'The model catalog lists no models.',
       'field.modelProviderAccount': 'DeepSeek Account',
       'field.modelGroupFailed': 'Could not read the models of {name}: {message}',
-      'bot.enable': 'Bind a DingTalk bot',
+      'bot.enable': 'Bind an IM bot',
       'bot.hint': 'One bot serves exactly one workspace.',
       'field.botId': 'Bot ID',
       'field.botPlatform': 'Platform',
       'field.clientId': 'Client ID (AppKey)',
+      'field.clientIdIlink': 'ilink_bot_id (WeChat iLink bot ID)',
       'field.clientSecret': 'Client Secret (AppSecret)',
+      'field.clientSecretIlink': 'bot_token (WeChat iLink bot token)',
+      'field.platformHint.dingtalk': 'DingTalk internal-app bot (Stream mode; direct and group chats).',
+      'field.platformHint.ilink': 'WeChat iLink bot (use “Bind with WeChat QR” for ilink_bot_id and bot_token; direct text chats only).',
       'field.botEnabled': 'Bot enabled',
+      'ilink.qrStart': 'Bind with WeChat QR',
+      'ilink.qrHint': 'Scan the QR code with WeChat to bind the bot; ilink_bot_id and bot_token are filled in automatically.',
+      'ilink.qrScan': 'Scan the QR code with WeChat',
+      'ilink.qrScanned': 'Scanned. Confirm on your phone.',
+      'ilink.qrOpen': 'Open the QR link on your phone',
+      'ilink.qrCodePlaceholder': 'Number shown in WeChat',
+      'ilink.qrVerify': 'Submit code',
+      'ilink.qrVerifyHint': 'Enter the number shown in WeChat to continue.',
+      'ilink.qrCancel': 'Cancel QR login',
+      'ilink.qrConfirmed': 'Bound {botId}. Save the configuration to apply.',
+      'ilink.qrFailed': 'QR binding failed: {message}',
+      'ilink.qrStatus.expired': 'The QR code expired. Start again.',
+      'ilink.qrStatus.verify_code_blocked': 'Too many wrong codes. Start again.',
+      'ilink.qrStatus.binded_redirect': 'This WeChat is already bound to the bot; no need to scan again.',
+      'ilink.qrStatus.failed': 'QR binding did not finish. Start again.',
       'field.botRemove': 'Remove bot',
       'auth.title': 'Authorization',
       'auth.hint': 'Unauthorized conversations of this workspace receive a one-time authorization code; enter it to authorize that user or group in this workspace. A grant applies only to its workspace.',
@@ -387,6 +429,8 @@ window.__ModuleLoader__.load({
       .wsa-prompt-tools { display: flex; justify-content: flex-end; }
       .wsa-auth-row { display: flex; align-items: center; gap: 8px; }
       .wsa-auth-row .wsa-input { flex: 1 1 auto; width: auto; min-width: 0; }
+      .wsa-ilink-qr-image { display: block; width: 220px; height: 220px; border-radius: var(--dsw-radius-md, 10px); background: #fff; padding: 6px; box-sizing: border-box; }
+      .wsa-ilink-qr-link a { color: var(--dsw-alias-brand-primary); overflow-wrap: anywhere; }
       @media (max-width: 640px) { .wsa-grid { grid-template-columns: minmax(0, 1fr); } }
     `
 
@@ -686,6 +730,143 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: !canManage, onClick: () => { void remove(grant.grantId) } }, t('auth.remove')),
             )),
         ),
+      )
+    }
+
+    /** WeChat iLink QR-code login: shows the QR, waits for the phone PIN, fills credentials. */
+    function IlinkQrLogin({ id, call, t, alive, onConfirmed }) {
+      const [session, setSession] = useState(null)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState(null)
+      const [code, setCode] = useState('')
+      const timer = useRef(null)
+      const activeSession = useRef(null)
+
+      const stopTimer = () => {
+        if (timer.current !== null) { clearTimeout(timer.current); timer.current = null }
+      }
+      // Unmounting the component (platform switch, page reload) ends the Host's polling loop.
+      useEffect(() => () => {
+        stopTimer()
+        const id = activeSession.current
+        activeSession.current = null
+        if (id) { void call('ilinkQrCancel', { sessionId: id }).catch(() => {}) }
+      }, [])
+      const apply = (value) => {
+        if (!alive.current || !value) return
+        activeSession.current = value.sessionId ?? null
+        setSession(value)
+        if (value.status === 'confirmed' && value.ilinkBotId) {
+          stopTimer()
+          activeSession.current = null
+          onConfirmed({ ilinkBotId: value.ilinkBotId, botToken: value.botToken ?? '' })
+          return
+        }
+        if (value.status === 'wait' || value.status === 'scaned') {
+          stopTimer()
+          timer.current = setTimeout(() => { void refresh(value.sessionId) }, 1500)
+          if (timer.current?.unref) timer.current.unref()
+        }
+        if (value.status !== 'wait' && value.status !== 'scaned' && value.status !== 'need_verifycode') {
+          activeSession.current = null
+        }
+      }
+      const refresh = async (sessionId) => {
+        try {
+          const value = await call('ilinkQrStatus', { sessionId })
+          apply(value)
+        } catch (err) {
+          if (!alive.current) return
+          stopTimer()
+          setError(t('ilink.qrFailed', { message: messageOf(err) }))
+        }
+      }
+      const start = async () => {
+        if (busy) return
+        setBusy(true); setError(null)
+        const previous = session
+        stopTimer()
+        if (previous) {
+          setSession(null)
+          try { await call('ilinkQrCancel', { sessionId: previous.sessionId }) } catch {}
+        }
+        try {
+          const value = await call('ilinkQrStart')
+          if (!alive.current) return
+          setCode('')
+          apply(value)
+          if (value?.sessionId) await refresh(value.sessionId)
+        } catch (err) {
+          if (!alive.current) return
+          setError(t('ilink.qrFailed', { message: messageOf(err) }))
+        } finally {
+          if (alive.current) setBusy(false)
+        }
+      }
+      const verify = async () => {
+        if (busy || !session || code.trim() === '') return
+        setBusy(true); setError(null)
+        try {
+          await call('ilinkQrVerify', { sessionId: session.sessionId, code: code.trim() })
+          if (!alive.current) return
+          setCode('')
+          await refresh(session.sessionId)
+        } catch (err) {
+          if (!alive.current) return
+          setError(t('ilink.qrFailed', { message: messageOf(err) }))
+        } finally {
+          if (alive.current) setBusy(false)
+        }
+      }
+      const cancel = async () => {
+        const current = session
+        stopTimer()
+        activeSession.current = null
+        setSession(null); setCode(''); setError(null)
+        if (!current) return
+        try { await call('ilinkQrCancel', { sessionId: current.sessionId }) } catch {}
+      }
+
+      const status = session?.status
+      return h('div', { className: 'wsa-field wsa-field-wide wsa-ilink-qr' },
+        h('div', { className: 'wsa-rowhead' },
+          h('button', {
+            id: makeId(id, 'ilinkQrStart'), type: 'button', className: 'wsa-btn wsa-btn-primary',
+            disabled: busy, onClick: () => { void start() },
+          }, t('ilink.qrStart')),
+          session && status !== 'confirmed'
+            ? h('button', { id: makeId(id, 'ilinkQrCancel'), type: 'button', className: 'wsa-btn', onClick: () => { void cancel() } }, t('ilink.qrCancel'))
+            : null,
+        ),
+        h('p', { className: 'wsa-hint' }, t('ilink.qrHint')),
+        session?.image
+          ? h('img', { className: 'wsa-ilink-qr-image', src: session.image, alt: t('ilink.qrScan'), width: 220, height: 220 })
+          : null,
+        session?.qrcodeUrl
+          ? h('p', { className: 'wsa-rowsub wsa-ilink-qr-link' }, h('a', { href: session.qrcodeUrl, target: '_blank', rel: 'noreferrer' }, t('ilink.qrOpen')))
+          : null,
+        status === 'wait' || status === 'scaned'
+          ? h('p', { className: 'wsa-hint', role: 'status' }, t(status === 'scaned' ? 'ilink.qrScanned' : 'ilink.qrScan'))
+          : null,
+        status === 'need_verifycode'
+          ? h('div', { className: 'wsa-auth-row' },
+            textInput(makeId(id, 'ilinkQrCode'), code, setCode, { placeholder: t('ilink.qrCodePlaceholder') }),
+            h('button', {
+              id: makeId(id, 'ilinkQrVerify'), type: 'button', className: 'wsa-btn wsa-btn-primary',
+              disabled: busy || code.trim() === '', onClick: () => { void verify() },
+            }, t('ilink.qrVerify')),
+          )
+          : null,
+        status === 'need_verifycode' ? h('p', { className: 'wsa-hint' }, t('ilink.qrVerifyHint')) : null,
+        status === 'confirmed'
+          ? h('p', { className: 'wsa-notice', role: 'status' }, t('ilink.qrConfirmed', { botId: session.ilinkBotId }))
+          : null,
+        ['expired', 'verify_code_blocked', 'binded_redirect'].includes(status)
+          ? h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, t(`ilink.qrStatus.${status}`))
+          : status === 'failed'
+            ? h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, t('ilink.qrStatus.failed'))
+            : null,
+        error ? h('p', { className: 'wsa-error', role: 'alert' }, error) : null,
       )
     }
 
@@ -991,6 +1172,14 @@ window.__ModuleLoader__.load({
         }
         const presetItems = Array.isArray(state.options?.presets) ? state.options.presets : []
         const presetOptions = [...new Set(['standard', ...presetItems.map(item => item.id).filter(Boolean), ...form.workspaces.map(row => row.agentPreset).filter(Boolean)])]
+        const workspaceTitleByPath = new Map((Array.isArray(state.options?.workspaces) ? state.options.workspaces : [])
+          .filter(item => typeof item?.path === 'string' && item.path !== '')
+          .map(item => [item.path, typeof item.title === 'string' && item.title !== '' ? item.title : item.path]))
+        const workspaceChoices = [...workspaceTitleByPath].map(([value, label]) => ({ value, label }))
+        const workspaceTitleOf = (path) => {
+          const key = String(path ?? '')
+          return key === '' ? '' : workspaceTitleByPath.get(key) ?? key
+        }
         const credentials = state.credentials ?? {}
         const catalogGroups = orderedGroups(catalog)
         const catalogFailures = Array.isArray(catalog?.failures) ? catalog.failures : []
@@ -1027,7 +1216,7 @@ window.__ModuleLoader__.load({
               ) : null,
               status.ready && Array.isArray(status.bindings) && status.bindings.length > 0
                 ? h('div', { className: 'wsa-section' }, status.bindings.filter(binding => binding.enabled !== false).map(binding => h('div', { key: binding.workspaceId, className: 'wsa-rowsub' },
-                  `${binding.repository} · ${binding.workspacePath} · ${binding.mainSessionId ? t('session', { id: binding.mainSessionId }) : t('status.none')}`)))
+                  `${binding.repository} · ${workspaceTitleOf(binding.workspacePath)} · ${binding.mainSessionId ? t('session', { id: binding.mainSessionId }) : t('status.none')}`)))
                 : null,
               status.ready && Array.isArray(status.bots) && status.bots.length > 0
                 ? h('div', { className: 'wsa-section' },
@@ -1224,7 +1413,12 @@ window.__ModuleLoader__.load({
               const binding = bindingOfPath(row.workspacePath)
               const workspaceId = typeof binding?.workspaceId === 'string' ? binding.workspaceId : ''
               const authGrants = Array.isArray(binding?.grants) ? binding.grants : []
-              const title = row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${row.workspacePath || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })
+              const workspaceLabel = row.workspacePath === '' ? '' : workspaceTitleOf(row.workspacePath)
+              const title = row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${workspaceLabel || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })
+              const pathChoices = [{ value: '', label: t('field.workspacePathPlaceholder') }, ...workspaceChoices]
+              if (row.workspacePath !== '' && !workspaceTitleByPath.has(row.workspacePath)) {
+                pathChoices.push({ value: row.workspacePath, label: t('field.workspacePathMissing', { path: row.workspacePath }) })
+              }
               return h('div', { key, className: 'wsa-card' },
                 h('div', { className: 'wsa-rowhead' },
                   h('h4', { className: 'wsa-rowname wsa-rowname-toggle' },
@@ -1244,7 +1438,7 @@ window.__ModuleLoader__.load({
                 ),
                 h('div', { id: panelId, className: 'wsa-stack', hidden: !expanded },
                 h('div', { className: 'wsa-grid' },
-                  field('workspacePath', t('field.workspacePath'), { wide: true, hint: t('field.workspacePathHint'), placeholder: '/home/mioto/workspace/project' }),
+                  field('workspacePath', t('field.workspacePath'), { wide: true, hint: t('field.workspacePathHint'), kind: 'select', options: pathChoices }),
                   field('repository', t('field.repository'), { hint: t('field.repositoryHint'), placeholder: 'owner/name' }),
                   field('forge', t('field.forge'), { kind: 'select', options: FORGES.map(forge => ({ value: forge, label: forge })) }),
                   field('host', t('field.host'), { hint: t('field.hostHint'), placeholder: 'git.example.com' }),
@@ -1275,9 +1469,15 @@ window.__ModuleLoader__.load({
                   row.bot ? h('div', { className: 'wsa-grid' },
                     field('botId', t('field.botId'), { placeholder: 'my-dingtalk-bot' }),
                     field('botPlatform', t('field.botPlatform'), { kind: 'select', options: PLATFORMS.map(p => ({ value: p, label: p })) }),
-                    field('clientId', t('field.clientId'), {}),
-                    field('clientSecret', t('field.clientSecret'), { kind: 'secret' }),
+                    field('clientId', t(row.botPlatform === 'ilink' ? 'field.clientIdIlink' : 'field.clientId'), { hint: t(`field.platformHint.${row.botPlatform === 'ilink' ? 'ilink' : 'dingtalk'}`) }),
+                    field('clientSecret', t(row.botPlatform === 'ilink' ? 'field.clientSecretIlink' : 'field.clientSecret'), { kind: 'secret' }),
                     h('div', { className: 'wsa-field wsa-field-wide' }, checkboxInput(makeId(rowPrefix, 'botEnabled'), row.botEnabled, v => updateRow(index, 'botEnabled', v), t('field.botEnabled'))),
+                    row.botPlatform === 'ilink'
+                      ? h(IlinkQrLogin, {
+                        id: rowPrefix, call, t, alive,
+                        onConfirmed: ({ ilinkBotId, botToken }) => patchRow(index, { clientId: ilinkBotId, clientSecret: botToken }),
+                      })
+                      : null,
                   ) : null,
                 ),
                 workspaceId !== ''
