@@ -181,9 +181,9 @@ same conversation with a one-time code:
   its first turn starts (so the GUI's "New Session" blank-session reuse never picks it), and then
   attached to its repository Workspace under the title `SuperAgent Main · <repository>`. Worker
   Sessions are titled `SuperAgent Worker|Review <Issue|PR> #<n> · <ticket title>` and join the
-  same Workspace on their first turn. If a bound Main Session already contains a human GUI message, the next start replaces
-  it with a fresh dedicated Main Session instead of delivering IM into it; a human's own GUI
-  sessions are never used for IM delivery.
+  same Workspace on their first turn. If a bound Main Session already contains a human GUI message, or a human archived it,
+  the next start replaces it with a fresh dedicated Main Session instead of delivering IM into
+  it; a human's own GUI sessions are never used for IM delivery.
 - **Git polling** (`pollIntervalMs`, default 60 s): the plugin calls the platform API itself
   (`issues?since=/updated_after=`, comments, reviews of tracked PRs, CI of their head commits),
   diffs each Issue/PR against the last snapshot, and turns the changes into the same normalized
