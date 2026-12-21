@@ -1,5 +1,10 @@
 # dsh-workspace-superagent
 
+Binds DSH workspaces to Git repositories and IM bots; turns messages into
+organized Issues, Worker Runs, and pull requests for human review.
+
+将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Worker Run 和待人工评审的 Pull Request。
+
 Per-workspace resident development assistant for DeepSeek Harness (DSH 0.3.0-rc.1).
 One DSH Workspace is one Git project. An IM bot talks to that workspace's resident
 **Main Session**; Git Issue events that meet the admission policy trigger a fresh
@@ -30,18 +35,27 @@ experiments it rests on.
 
 ## Install
 
-The source lives here and is installed as a local bundle through the DSH plugin manager
-(do not edit the profile by hand):
+The plugin is distributed from this GitHub repository (there is no npm package).
+Install it into a DSH profile with the DSH CLI:
 
 ```
-plugin_manager install_bundle({ target: "/home/mioto/workspace/me/dsh-workspace-superagent" })
+dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
 ```
 
-The same bundle can be installed from GitHub instead, which saves a floating `github:`
-dependency in the profile:
+Or through the DSH plugin manager (do not edit the profile by hand):
 
 ```
 plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })
+```
+
+The profile records the bundle under its package name
+`@local/dsh-workspace-superagent` with a floating `github:` dependency; the
+package name is historical and does not change how it is installed.
+
+For local development, install the checkout instead:
+
+```
+plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
 ```
 
 `package.json` declares `dsh.bundle.patch = ./cordis.patch.yml`, which inserts one Host row

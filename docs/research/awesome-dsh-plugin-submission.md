@@ -1,0 +1,58 @@
+# 收录到 awesome-dsh-plugin 的准备
+
+日期：2026-12-21（Asia/Shanghai）。对照来源：
+<https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md>
+（2026-12-21 读取，仓库共 308 行）；宿主版本 DSH 0.3.0-rc.1，另核对 npm 上
+0.3.0-rc.4 的 `@deepseek-ai/dsh` 依赖。
+
+## 收录条件核对
+
+- `package.json` 声明 `dsh.bundle.patch = ./cordis.patch.yml`，`cordis.patch.yml` 里有
+  一行 `insert`（id `workspace-superagent`，name 等于包名）。
+- 仓库创建于 2026-12-14，满足「至少 1 天」；有 `lib/`、`client.js`、`test/` 中的真实代码。
+- GitHub topic `dsh-plugin` 已添加（`gh repo edit --add-topic dsh-plugin`）；仓库描述改为
+  事实描述。
+- 官方 `@deepseek-ai/*` 依赖只放在 `peerDependencies`，不再出现在 `dependencies`。
+- 仓库有 MIT `LICENSE`，`package.json` 的 `license` 与 `repository` 指回本仓库。
+- README 顶部有中英文一句功能描述，安装说明以 GitHub 公开安装方式为主。
+
+## 为什么 `@deepseek-ai/schemastery` 用 `>=3.20.0-0 <4.0.0`
+
+DSH 各版本自带的 schemastery 版本：0.2.0-rc.1 `~3.18.4`、0.2.2-rc.5 `~3.19.0`、
+0.3.0-rc.1 `~3.20.0`、0.3.0-rc.4 `~3.20.1`。本插件 README 面向 0.3.0-rc.1，旧版
+`^3.20.0` 会把 `3.20.0-alpha.*` 这类预发布版本排除在外；`>=3.20.0-0 <4.0.0` 在 3.20.0
+元组上带预发布比较符，可匹配 `3.20.0-alpha.1`、`3.20.0`、`3.20.1` 及后续 3.x
+（node-semver 规则，见贡献指南 174–182 行）。
+
+DSH 的兼容性预检只读取 `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-*` 的 peer
+（DSH 0.3.0-rc.1 的 `dsh-app-boot/lib/index.js:8002`：
+`if (name !== "@deepseek-ai/dsh" && !name.startsWith("@deepseek-ai/dsh-")) continue`），
+因此 `@deepseek-ai/schemastery` 放进 `peerDependencies` 不会被误当作 DSH 版本范围。
+`devDependencies` 保留同一范围，本地测试安装仍能解析到同一份 schemastery。
+
+## 安装形态
+
+本插件不发布 npm 包，公开安装形态是直接从 GitHub 源码安装。贡献指南的站点脚本对
+GitHub 条目生成的就是 `dsh plugin --profile web add github:owner/repo`
+（awesome-dsh-plugin `scripts/build-site.mjs:446-447`）。
+
+在临时 `DSH_HOME=/tmp/dsh-market-test` 的全新 profile 实测：
+
+```sh
+DSH_HOME=/tmp/dsh-market-test dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
+```
+
+退出码 0；profile 的 `package.json` 记录
+`"@local/dsh-workspace-superagent": "github:yakumioto/dsh-workspace-superagent"`，
+`dsh.profile.bundles` 包含 `@local/dsh-workspace-superagent`，`node_modules` 下装好
+`lib/`、`client.js`、`cordis.patch.yml`、`locale/`。`@local/...` 包名与
+`private: true` 不阻止 pnpm 从 Git 安装；README 已写明市场/公开安装命令，并说明
+该包名只是历史名称。
+
+## 尚未做的可选项
+
+贡献指南把 npm 发布、`assets/icon-180.png`、仓库根 `screenshots.json`、GitHub Release
+预构建 tarball 都列为可选/建议项。本次没有发布 npm、没有新增图标和截图，也没有附加
+tarball；后续需要时再补。提交 awesome-dsh-plugin 的条目数据（
+`data/plugins/yakumioto__dsh-workspace-superagent.yml`，category `workflow`）由后续 issue
+单独处理。
