@@ -1,9 +1,9 @@
 # dsh-workspace-superagent
 
 Binds DSH workspaces to Git repositories and IM bots; turns messages into
-organized Issues, Worker Runs, and pull requests for human review.
+Issues, Runs, and pull requests for human review.
 
-将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Worker Run 和待人工评审的 Pull Request。
+将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Run 和待人工评审的 Pull Request。
 
 Per-workspace resident development assistant for DeepSeek Harness (DSH 0.3.0-rc.1).
 One DSH Workspace is one Git project. An IM bot talks to that workspace's resident
