@@ -170,17 +170,20 @@ same conversation with a one-time code:
   the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized
   target), and delivers an authorized message to the workspace Main Session.
 - **Main Session**: answers questions, searches/reads issues, creates issues
-  (`superagent_create_issue`, idempotent by title) and replies (`superagent_reply`). It runs
+  (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the
+  `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs
   with the complete tool set (`tools.restrict` is not used); the default `prompts.main` forbids
   editing code or files and running development commands, and directs code-change requests to
-  an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. It is
+  an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. The
+  repository ships GitHub Issue templates (`.github/ISSUE_TEMPLATE/feature_request.md` and
+  `bug_report.md`) whose labels match the labels `superagent_create_issue` applies by kind. It is
   created with the workspace path as `cwd`, kept out of the Workspace's session membership until
   its first turn starts (so the GUI's "New Session" blank-session reuse never picks it), and then
   attached to its repository Workspace under the title `SuperAgent Main · <repository>`. Worker
-  Sessions are titled `SuperAgent Worker|Review <Issue|PR> #<n> · <ticket title>` and join the
-  same Workspace on their first turn. If a bound Main Session already contains a human GUI message, the next start replaces
-  it with a fresh dedicated Main Session instead of delivering IM into it; a human's own GUI
-  sessions are never used for IM delivery.
+  Issues are titled `WSA#<n> - <ticket title>` and PRs `WSA!<n> - <ticket title>`; they join the
+  same Workspace on their first turn. If a bound Main Session already contains a human GUI message, or a human archived it,
+  the next start replaces it with a fresh dedicated Main Session instead of delivering IM into
+  it; a human's own GUI sessions are never used for IM delivery.
 - **Git polling** (`pollIntervalMs`, default 60 s): the plugin calls the platform API itself
   (`issues?since=/updated_after=`, comments, reviews of tracked PRs, CI of their head commits),
   diffs each Issue/PR against the last snapshot, and turns the changes into the same normalized
@@ -311,6 +314,9 @@ The page:
   default) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile
   patch and restarts the plugin;
+- chooses each workspace row's DSH workspace from a dropdown of the registered
+  DSH Workspaces, labelled by their DSH titles; a saved path that is no longer
+  registered stays selectable so it is never silently cleared;
 - manages IM authorization **per workspace**, inside each workspace card: a
   collapsible authorization area with an authorization-code input plus **Add
   authorization** button (calls the owner-only admin RPC `authorize` with that

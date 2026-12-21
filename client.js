@@ -87,9 +87,11 @@ window.__ModuleLoader__.load({
       'workspaces.expand': '展开工作区',
       'workspaces.collapse': '折叠工作区',
       'workspace.name': '工作区 {n}',
-      'workspace.unnamed': '未填写路径',
-      'field.workspacePath': '工作区路径',
-      'field.workspacePathHint': '已注册的 DSH 工作区或任意已存在的绝对目录。',
+      'workspace.unnamed': '未选择工作区',
+      'field.workspacePath': 'DSH 工作区',
+      'field.workspacePathHint': '从 DSH 已注册的工作区中选择。',
+      'field.workspacePathPlaceholder': '选择工作区',
+      'field.workspacePathMissing': '{path}（不在 DSH 工作区中）',
       'field.forge': 'Git 平台',
       'field.host': '主机',
       'field.hostHint': 'GitLab 与 Gitea 必填，如 git.example.com。',
@@ -234,9 +236,11 @@ window.__ModuleLoader__.load({
       'workspaces.expand': 'Expand workspace',
       'workspaces.collapse': 'Collapse workspace',
       'workspace.name': 'Workspace {n}',
-      'workspace.unnamed': 'No path yet',
-      'field.workspacePath': 'Workspace path',
-      'field.workspacePathHint': 'A registered DSH workspace or any existing absolute directory.',
+      'workspace.unnamed': 'No workspace selected',
+      'field.workspacePath': 'DSH workspace',
+      'field.workspacePathHint': 'Choose one of the workspaces registered in DSH.',
+      'field.workspacePathPlaceholder': 'Choose a workspace',
+      'field.workspacePathMissing': '{path} (not a DSH workspace)',
       'field.forge': 'Git platform',
       'field.host': 'Host',
       'field.hostHint': 'Required for GitLab and Gitea, e.g. git.example.com.',
@@ -991,6 +995,14 @@ window.__ModuleLoader__.load({
         }
         const presetItems = Array.isArray(state.options?.presets) ? state.options.presets : []
         const presetOptions = [...new Set(['standard', ...presetItems.map(item => item.id).filter(Boolean), ...form.workspaces.map(row => row.agentPreset).filter(Boolean)])]
+        const workspaceTitleByPath = new Map((Array.isArray(state.options?.workspaces) ? state.options.workspaces : [])
+          .filter(item => typeof item?.path === 'string' && item.path !== '')
+          .map(item => [item.path, typeof item.title === 'string' && item.title !== '' ? item.title : item.path]))
+        const workspaceChoices = [...workspaceTitleByPath].map(([value, label]) => ({ value, label }))
+        const workspaceTitleOf = (path) => {
+          const key = String(path ?? '')
+          return key === '' ? '' : workspaceTitleByPath.get(key) ?? key
+        }
         const credentials = state.credentials ?? {}
         const catalogGroups = orderedGroups(catalog)
         const catalogFailures = Array.isArray(catalog?.failures) ? catalog.failures : []
@@ -1027,7 +1039,7 @@ window.__ModuleLoader__.load({
               ) : null,
               status.ready && Array.isArray(status.bindings) && status.bindings.length > 0
                 ? h('div', { className: 'wsa-section' }, status.bindings.filter(binding => binding.enabled !== false).map(binding => h('div', { key: binding.workspaceId, className: 'wsa-rowsub' },
-                  `${binding.repository} · ${binding.workspacePath} · ${binding.mainSessionId ? t('session', { id: binding.mainSessionId }) : t('status.none')}`)))
+                  `${binding.repository} · ${workspaceTitleOf(binding.workspacePath)} · ${binding.mainSessionId ? t('session', { id: binding.mainSessionId }) : t('status.none')}`)))
                 : null,
               status.ready && Array.isArray(status.bots) && status.bots.length > 0
                 ? h('div', { className: 'wsa-section' },
@@ -1224,7 +1236,12 @@ window.__ModuleLoader__.load({
               const binding = bindingOfPath(row.workspacePath)
               const workspaceId = typeof binding?.workspaceId === 'string' ? binding.workspaceId : ''
               const authGrants = Array.isArray(binding?.grants) ? binding.grants : []
-              const title = row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${row.workspacePath || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })
+              const workspaceLabel = row.workspacePath === '' ? '' : workspaceTitleOf(row.workspacePath)
+              const title = row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${workspaceLabel || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })
+              const pathChoices = [{ value: '', label: t('field.workspacePathPlaceholder') }, ...workspaceChoices]
+              if (row.workspacePath !== '' && !workspaceTitleByPath.has(row.workspacePath)) {
+                pathChoices.push({ value: row.workspacePath, label: t('field.workspacePathMissing', { path: row.workspacePath }) })
+              }
               return h('div', { key, className: 'wsa-card' },
                 h('div', { className: 'wsa-rowhead' },
                   h('h4', { className: 'wsa-rowname wsa-rowname-toggle' },
@@ -1244,7 +1261,7 @@ window.__ModuleLoader__.load({
                 ),
                 h('div', { id: panelId, className: 'wsa-stack', hidden: !expanded },
                 h('div', { className: 'wsa-grid' },
-                  field('workspacePath', t('field.workspacePath'), { wide: true, hint: t('field.workspacePathHint'), placeholder: '/home/mioto/workspace/project' }),
+                  field('workspacePath', t('field.workspacePath'), { wide: true, hint: t('field.workspacePathHint'), kind: 'select', options: pathChoices }),
                   field('repository', t('field.repository'), { hint: t('field.repositoryHint'), placeholder: 'owner/name' }),
                   field('forge', t('field.forge'), { kind: 'select', options: FORGES.map(forge => ({ value: forge, label: forge })) }),
                   field('host', t('field.host'), { hint: t('field.hostHint'), placeholder: 'git.example.com' }),
