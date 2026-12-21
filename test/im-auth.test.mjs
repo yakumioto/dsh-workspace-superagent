@@ -36,7 +36,7 @@ function fakeAdapter() {
   }
 }
 
-async function makeService(config, { tables } = {}) {
+async function makeService(config, { tables, adapters } = {}) {
   const delivered = []
   const agent = {
     id: 'main-1',
@@ -60,7 +60,7 @@ async function makeService(config, { tables } = {}) {
     workspaceRegistry: { create: async path => ({ id: path.endsWith('/w2') ? 'w2' : 'w1' }) },
   }
   const adapter = fakeAdapter()
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]) })
+  const service = await createService({ ctx, config, log: () => {}, adapters: adapters ?? new Map([['dingtalk', adapter]]) })
   await service.syncBindings()
   return { service, adapter, delivered, domain }
 }
@@ -400,4 +400,40 @@ test('admin RPC scopes authorize and revokeGrant to a workspace when workspaceId
   const revoked = await rpc('revokeGrant', { grantId, workspaceId: 'w1' }, undefined, owner)
   assert.equal(revoked.ok, true)
   assert.equal(service.grantsOf('w1').length, 0)
+})
+
+test('an ilink bot uses the ilink adapter and authorizes by sender id (direct messages only)', async () => {
+  const sent = []
+  const ilink = {
+    platform: 'ilink',
+    async start() {},
+    async stop() {},
+    async send(bot, target, text) { sent.push({ bot, target, text }); return { messageId: 'm' } },
+    status() { return 'running' },
+  }
+  const config = {
+    workspaces: [{
+      workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github',
+      bot: { botId: 'wx', platform: 'ilink', clientId: 'bot@im.bot', clientSecret: 'TOKEN', enabled: true },
+    }],
+  }
+  const { service, delivered } = await makeService(config, { adapters: new Map([['ilink', ilink]]) })
+  assert.equal(service.repo.botsOfWorkspace('w1')[0].platform, 'ilink')
+  const msg = (id, sender) => ({
+    key: id, platform: 'ilink', botId: 'wx',
+    conversation: { id: sender, type: 'dm' },
+    sender: { platformUserId: sender },
+    text: 'hi', replyTarget: { kind: 'ilink', userId: sender, contextToken: 'ctx' },
+    receivedAt: new Date().toISOString(),
+  })
+  await service.handleInbound(msg('m1', 'u1@im.wechat'))
+  assert.equal(delivered.length, 0)
+  const code = sent[0].text.match(/授权码 ([A-Z0-9]{6})/)[1]
+  const authorized = await service.authorizeCode(code)
+  assert.equal(authorized.ok, true)
+  assert.equal(authorized.grant.type, 'user')
+  assert.equal(authorized.grant.targetId, 'u1@im.wechat')
+  assert.equal(authorized.grant.platform, 'ilink')
+  await service.handleInbound(msg('m2', 'u1@im.wechat'))
+  assert.equal(delivered.length, 1)
 })

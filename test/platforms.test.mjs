@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { evaluateAdmission } from '../lib/core/ticket-logic.js'
 import { createGiteaForge } from '../lib/forge/gitea.js'
 import { createGitlabForge } from '../lib/forge/gitlab.js'
 import { createGithubForge } from '../lib/forge/github.js'

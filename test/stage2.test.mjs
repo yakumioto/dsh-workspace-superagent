@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { matchPrIntent, hasUnresolvedPrIntent, issueRefsInPr, intentMatchesPr } from '../lib/core/provenance.js'
+import { matchPrIntent, hasUnresolvedPrIntent, issueRefsInPr } from '../lib/core/provenance.js'
 import { evaluateAdmission, afterRunEnd, failureCount, isFailureRun, isNewerVersion, isOlderVersion } from '../lib/core/ticket-logic.js'
 import { createRepo } from '../lib/store/repo.js'
 import { createRouter } from '../lib/core/router.js'
@@ -59,7 +59,7 @@ test('provenance: a PR event arriving before its creation receipt waits for prov
     status: 'confirmed', receipt: { prNumber: 8, url: 'u' }, createdAt: 't',
   })
   // Re-evaluating the pending event now sees an internal PR: no review Run.
-  const again = await router.handleEvent(binding, prOpened('d1'))
+  await router.handleEvent(binding, prOpened('d1'))
   assert.equal(runs.length, 0)
   assert.equal(repo.ticketOf('w1', 'o/r', 'pr', 8).source.kind, 'run')
   assert.equal(repo.ticketOf('w1', 'o/r', 'pr', 8).source.runId, 'run-real')
@@ -267,7 +267,6 @@ test('events: two commit SHAs are not ordered against each other, so only the ex
 test('events: a failed check for a superseded commit never starts a PR run', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
-  const router = createRouter({ repo, createRun: async () => ({ runId: 'r' }) })
   await repo.tickets.put('w1|o/r|pr|8', {
     ticketId: 'w1|o/r|pr|8', workspaceId: 'w1', objectType: 'pr', number: 8, repository: 'o/r',
     state: 'tracking', externalState: 'open', source: { kind: 'run', runId: 'r1' }, labels: [],

@@ -91,8 +91,10 @@ commit recorded in the profile's `pnpm-lock.yaml`) and, when a newer commit exis
 **Update now** runs `dsh plugin --profile <profile> update @local/dsh-workspace-superagent`
 and reloads the plugin through HMR. Only a floating Git install can update this way; a
 local `link:` or commit-pinned install shows "unsupported". The page shows the installed
-and latest commits, the last check time and any failure; the update is disabled while the
-configuration form has unsaved changes.
+and latest commits, the last check time, any failure, and for an available update the
+remote version and update notes (the GitHub Release notes between the installed and latest
+commits, falling back to commit summaries when no Release exists); the update is disabled
+while the configuration form has unsaved changes.
 
 ## Configuration
 
@@ -126,9 +128,9 @@ configuration form has unsaved changes.
         model: { provider: ..., model: ... }   # optional Worker/Main model override
         bot:
           botId: my-dingtalk-bot
-          platform: dingtalk
-          clientId: APPKEY                       # DingTalk AppKey, the actual value
-          clientSecret: APPSECRET                # DingTalk AppSecret, the actual value (password input on the page)
+          platform: dingtalk                     # dingtalk | ilink
+          clientId: APPKEY                       # DingTalk AppKey; for ilink the ilink_bot_id
+          clientSecret: APPSECRET                # DingTalk AppSecret; for ilink the bot_token (password input on the page)
           enabled: true
 ```
 
@@ -169,18 +171,29 @@ same conversation with a one-time code:
   Stream frame synchronously with its `headers.messageId`, dedupes by that key durably, checks
   the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized
   target), and delivers an authorized message to the workspace Main Session.
+- **IM inbound (WeChat iLink)**: `platform: ilink` binds a WeChat personal-account bot
+  (`clientId` = `ilink_bot_id`, `clientSecret` = `bot_token`). The adapter long-polls
+  `/ilink/bot/getupdates` with the bot token, normalizes text direct messages (iLink has no
+  groups), dedupes by the uint64 `message_id`, and replies with `/ilink/bot/sendmessage`
+  carrying the inbound `context_token`. The configuration page's iLink bot row offers a
+  **Bind with WeChat QR** login (`get_bot_qrcode` / `get_qrcode_status`, including the phone's
+  `need_verifycode` digits) that fills `clientId` and `clientSecret` on confirmation. See
+  `docs/research/ilink-im-capabilities.md`; media and group chat are out of scope.
 - **Main Session**: answers questions, searches/reads issues, creates issues
-  (`superagent_create_issue`, idempotent by title) and replies (`superagent_reply`). It runs
+  (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the
+  `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs
   with the complete tool set (`tools.restrict` is not used); the default `prompts.main` forbids
   editing code or files and running development commands, and directs code-change requests to
-  an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. It is
+  an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. The
+  repository ships GitHub Issue templates (`.github/ISSUE_TEMPLATE/feature_request.md` and
+  `bug_report.md`) whose labels match the labels `superagent_create_issue` applies by kind. It is
   created with the workspace path as `cwd`, kept out of the Workspace's session membership until
   its first turn starts (so the GUI's "New Session" blank-session reuse never picks it), and then
   attached to its repository Workspace under the title `SuperAgent Main · <repository>`. Worker
-  Sessions are titled `SuperAgent Worker|Review <Issue|PR> #<n> · <ticket title>` and join the
-  same Workspace on their first turn. If a bound Main Session already contains a human GUI message, the next start replaces
-  it with a fresh dedicated Main Session instead of delivering IM into it; a human's own GUI
-  sessions are never used for IM delivery.
+  Issues are titled `WSA#<n> - <ticket title>` and PRs `WSA!<n> - <ticket title>`; they join the
+  same Workspace on their first turn. If a bound Main Session already contains a human GUI message, or a human archived it,
+  the next start replaces it with a fresh dedicated Main Session instead of delivering IM into
+  it; a human's own GUI sessions are never used for IM delivery.
 - **Git polling** (`pollIntervalMs`, default 60 s): the plugin calls the platform API itself
   (`issues?since=/updated_after=`, comments, reviews of tracked PRs, CI of their head commits),
   diffs each Issue/PR against the last snapshot, and turns the changes into the same normalized
@@ -198,6 +211,9 @@ same conversation with a one-time code:
   created the Issue (IM-created only; a developer-created Issue just gets comment + label). The
   Issue is never closed by the plugin: the PR body carries `Closes #<n>`, so the platform closes
   it when a human merges. Readiness is checked on PR events and by a poll (`readinessPollMs`).
+  When release is on, readiness also checks that `package.json` `version` at the PR head is
+  higher than the latest `vX.Y.Z` tag; a PR that does not raise it is not marked ready, gets one
+  comment on the PR, and starts a version-bump Run on its branch (`pr_version_missing`).
 - **Conflict repair**: when that poll finds an internal PR with a real merge conflict, it ingests a
   synthetic `pr_conflict_detected` event (id bound to the PR head and base commits) which starts a
   work Run on the PR branch asking the Worker to merge the base branch and resolve the conflict.
@@ -232,8 +248,11 @@ same conversation with a one-time code:
   Release (GitHub Release / GitLab Release / Gitea Release) with notes built from the PR title,
   its linked Issue and the PR description. Strong validation: the version must be higher than
   every existing `vX.Y.Z` tag; a merge that does not raise the version is blocked — no tag, no
-  release — and a comment is posted on the PR explaining why. Nothing is guessed: an invalid or
-  missing version blocks the same way. Every write goes through a durable release record
+  release — and a comment is posted on the PR explaining why. The same check runs before the
+  merge in readiness (see Processed marker), so a missing or invalid version is caught on the PR
+  instead of after the merge; a blocked merge is fixed by a follow-up PR that raises the version
+  and merges. Nothing is guessed: an invalid or missing version blocks the same way. Every write
+  goes through a durable release record
   (`pending → tagged → released` or `blocked`), so a restart or the next poll resumes a half-done
   release instead of duplicating a tag or a Release. A tag at another commit is never moved.
   Turn `release: false` off in the workspace card to disable it.
@@ -249,7 +268,7 @@ lib/config.js         Config schema
 lib/admin.js          operator RPC (config, grants, requeue)
 lib/update.js         plugin self-update (remote HEAD vs lockfile, dsh plugin update)
 lib/store/            storage domain (zod) + repo access
-lib/im/               IM contract + DingTalk Stream adapter
+lib/im/               IM contract + DingTalk Stream and WeChat iLink adapters
 lib/forge/            GitHub/Gitea/GitLab ForgePorts + poll event synthesis
 lib/core/             service, router/admission, runner, worktrees, session host, prompts, release,
                       provenance (CallIntent matching)
@@ -260,14 +279,23 @@ experiments/stage2/   stage-2 harness: external review, anomalies, crash recover
 experiments/stage3/   stage-3 harness: real local Gitea e2e, real local GitLab CE e2e, GitLab stub
 ```
 
-## Test
+## Test and lint
+
+Node 24.22.3 or newer is required (`engines.node` in `package.json`).
 
 ```bash
-npm test
+npm test        # unit tests (node --test)
+npm run lint    # static checks with oxlint
+npm run check   # syntax checks, unit tests and lint
 ```
 
+CI runs `npm test` and then `npm run lint` on pushes to `main` and on every pull request
+(`.github/workflows/ci.yml`). Lint uses the single `.oxlintrc.json` configuration
+at the repository root; the defaults check `lib/`, `client.js` and `test/`.
+
 Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk
-adapter contract (ACK-first, frame messageId dedupe), prompt assembly and the router.
+adapter contract (ACK-first, frame messageId dedupe), the WeChat iLink adapter contract
+(long-poll cursor, uint64 message ids, context_token reply), prompt assembly and the router.
 The stage-1 integration harness is described in `experiments/stage1/README.md`.
 
 ## Known limitations
@@ -282,6 +310,8 @@ The stage-1 integration harness is described in `experiments/stage1/README.md`.
   `unknown` (never posted twice) rather than being searched for on the platform.
 - Real GitHub API and real DingTalk gateway are not exercised by the integration harness
   (fake `gh`, injected IM; the gateway was verified in stage 0).
+- WeChat iLink has no group chat and only text items are handled (media is skipped); binding
+  uses the QR-code login on the configuration page.
 
 ## Configuration page
 
@@ -307,10 +337,14 @@ The page:
   main) and workspace rows (forge, repository, token
   reference, trigger labels, concurrency, agent preset, model override, IM
   bot binding with direct `clientId`/`clientSecret` fields, the secret shown as
-  a password input, and the **Tag and release after merge** toggle, on by
+  a password input, an iLink **Bind with WeChat QR** login that fills those two
+  fields, and the **Tag and release after merge** toggle, on by
   default) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile
   patch and restarts the plugin;
+- chooses each workspace row's DSH workspace from a dropdown of the registered
+  DSH Workspaces, labelled by their DSH titles; a saved path that is no longer
+  registered stays selectable so it is never silently cleared;
 - manages IM authorization **per workspace**, inside each workspace card: a
   collapsible authorization area with an authorization-code input plus **Add
   authorization** button (calls the owner-only admin RPC `authorize` with that
@@ -330,7 +364,9 @@ The page:
   so and keeps the saved value;
 - guards saves with a revision hash and surfaces schema/conflict errors.
 - shows a **Plugin update** section on the overview: the installed and latest Git
-  commits, the last check time, **Check for updates** and **Update now** (see
+  commits, the last check time, for an available update the new version and update notes
+  (sourced from GitHub Releases between the installed and latest commits, or commit
+  summaries when no Release exists), **Check for updates** and **Update now** (see
   [Update](#update)).
 
 The IM bot block has an explicit **Remove bot** button (and the bind checkbox)
@@ -345,8 +381,11 @@ a model's `reasoningEffort`) keeps the value the raw row carried.
 Saving a config restarts the plugin (the Config has no volatile fields); runs in
 progress go through the normal recovery path. The RPC channel requires an
 authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`,
-`requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`. `describe`
-includes the plugin update snapshot (`update`: supported, current, latest, available, checkedAt, error)
+`requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`, `ilinkQrStart`, `ilinkQrStatus`, `ilinkQrVerify`, `ilinkQrCancel`. The four `ilinkQr*` endpoints run the WeChat iLink QR-code login; an unknown session is refused with `superagent/ilink-qr-unknown`. `describe`
+includes the plugin update snapshot (`update`: supported, current, latest, available, checkedAt, error,
+plus version, tag, notes and notesSource for the remote update — the version from the remote
+`package.json` and GitHub Release notes between the installed and latest commits, falling back to
+commit summaries when no Release exists)
 and `checkUpdate` / `updatePlugin` return the same snapshot; `updatePlugin` rejects with
 `superagent/update-unsupported` for a non-Git install and `superagent/update-failed` when the
 update command fails. `describe` and `status` report grants per binding
