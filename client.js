@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'workspace-superagent'
     const CHANNEL = '/workspace-superagent-admin'
     const FORGES = ['github', 'gitlab', 'gitea']
-    const PLATFORMS = ['dingtalk']
+    const PLATFORMS = ['dingtalk', 'ilink']
 
     const zh = {
       'nav': '工作区 SuperAgent',
@@ -127,12 +127,16 @@ window.__ModuleLoader__.load({
       'field.modelCatalogEmpty': '模型目录中没有可用模型。',
       'field.modelProviderAccount': 'DeepSeek 账号',
       'field.modelGroupFailed': '{name} 的模型目录读取失败：{message}',
-      'bot.enable': '绑定 DingTalk 机器人',
+      'bot.enable': '绑定 IM 机器人',
       'bot.hint': '一个机器人只服务一个工作区。',
       'field.botId': '机器人 ID',
       'field.botPlatform': '平台',
       'field.clientId': 'Client ID（AppKey）',
+      'field.clientIdIlink': 'ilink_bot_id（微信 iLink 机器人 ID）',
       'field.clientSecret': 'Client Secret（AppSecret）',
+      'field.clientSecretIlink': 'bot_token（微信 iLink 机器人令牌）',
+      'field.platformHint.dingtalk': '钉钉企业内部应用机器人（Stream 模式，支持单聊与群聊）。',
+      'field.platformHint.ilink': '微信 iLink 机器人（OpenClaw 扫码绑定得到 ilink_bot_id 与 bot_token；仅单聊、仅文本）。',
       'field.botEnabled': '启用该机器人',
       'field.botRemove': '移除机器人',
       'auth.title': '授权',
@@ -276,12 +280,16 @@ window.__ModuleLoader__.load({
       'field.modelCatalogEmpty': 'The model catalog lists no models.',
       'field.modelProviderAccount': 'DeepSeek Account',
       'field.modelGroupFailed': 'Could not read the models of {name}: {message}',
-      'bot.enable': 'Bind a DingTalk bot',
+      'bot.enable': 'Bind an IM bot',
       'bot.hint': 'One bot serves exactly one workspace.',
       'field.botId': 'Bot ID',
       'field.botPlatform': 'Platform',
       'field.clientId': 'Client ID (AppKey)',
+      'field.clientIdIlink': 'ilink_bot_id (WeChat iLink bot ID)',
       'field.clientSecret': 'Client Secret (AppSecret)',
+      'field.clientSecretIlink': 'bot_token (WeChat iLink bot token)',
+      'field.platformHint.dingtalk': 'DingTalk internal-app bot (Stream mode; direct and group chats).',
+      'field.platformHint.ilink': 'WeChat iLink bot (ilink_bot_id and bot_token from the OpenClaw QR binding; direct text chats only).',
       'field.botEnabled': 'Bot enabled',
       'field.botRemove': 'Remove bot',
       'auth.title': 'Authorization',
@@ -1292,8 +1300,8 @@ window.__ModuleLoader__.load({
                   row.bot ? h('div', { className: 'wsa-grid' },
                     field('botId', t('field.botId'), { placeholder: 'my-dingtalk-bot' }),
                     field('botPlatform', t('field.botPlatform'), { kind: 'select', options: PLATFORMS.map(p => ({ value: p, label: p })) }),
-                    field('clientId', t('field.clientId'), {}),
-                    field('clientSecret', t('field.clientSecret'), { kind: 'secret' }),
+                    field('clientId', t(row.botPlatform === 'ilink' ? 'field.clientIdIlink' : 'field.clientId'), { hint: t(`field.platformHint.${row.botPlatform === 'ilink' ? 'ilink' : 'dingtalk'}`) }),
+                    field('clientSecret', t(row.botPlatform === 'ilink' ? 'field.clientSecretIlink' : 'field.clientSecret'), { kind: 'secret' }),
                     h('div', { className: 'wsa-field wsa-field-wide' }, checkboxInput(makeId(rowPrefix, 'botEnabled'), row.botEnabled, v => updateRow(index, 'botEnabled', v), t('field.botEnabled'))),
                   ) : null,
                 ),

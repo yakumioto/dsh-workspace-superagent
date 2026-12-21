@@ -99,7 +99,7 @@ export function apply(ctx, config) { ... }
 
 ```ts
 // src/im/types.ts
-export type ImPlatform = 'dingtalk' | 'feishu' | 'wecom'
+export type ImPlatform = 'dingtalk' | 'ilink' | 'feishu' | 'wecom'
 
 export interface ImBotConfig {
   botId: string                  // 插件内 ID（一 Bot 服务一 Workspace）
@@ -156,6 +156,7 @@ export interface ImAdapter {
 |---|---|---|
 | 飞书 | 新增 `FeishuAdapter`（长连接，3 秒内 ACK；`event_id` 幂等；`message_id` 回复） | 3 秒最严：必须「ACK 即返回」；同应用多连接随机投递，只能单连接实例 |
 | 企业微信 | 新增 `WecomAdapter`（智能机器人长连接或回调；5 秒断连重发 3 次） | 幂等键字段待实验确认，适配器内兜底用 `(MsgId+时间)` 或用消息内容哈希去重 |
+| 微信（iLink） | 新增 `IlinkAdapter`（`lib/im/ilink.js`，`platform: 'ilink'`）：`getupdates` 长轮询，`sendmessage` 携带 `context_token` 回复 | 只有单聊、仅文本；`message_id` 为 uint64 需按字符串解析；24 小时回复窗口（调研见 `docs/research/ilink-im-capabilities.md`） |
 
 上层（Supervisor、Scheduler、Main Session 派发、Outbox 重试）不做任何平台分支；唯一的平台差异字段是 `platform` 与 `botId`。**新增平台 = 新增一个 `ImAdapter` 实现 + 一条 Bot 配置**，不改动核心。
 
@@ -361,6 +362,7 @@ RunRunner：
 │   │   ├── types.ts        # ImAdapter / InboundMessage / ImReplyTarget
 │   │   ├── registry.ts     # 适配器注册、BotBinding 校验
 │   │   ├── dingtalk.ts     # 钉钉 Stream 适配器（首版）
+│   │   ├── ilink.ts        # 微信 iLink Bot 适配器
 │   │   └── outbox.ts       # IM 发送重试
 │   ├── forge/
 │   │   ├── port.ts         # ForgePort 接口（Issue/PR/Review/CI/merge 状态）
