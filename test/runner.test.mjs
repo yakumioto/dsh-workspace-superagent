@@ -101,8 +101,11 @@ async function harness({ purpose = 'work' } = {}) {
   let runner
   const delivered = []
   const deliveredPrompts = []
+  const workerTitles = []
+  const memberCalls = []
   const host = {
-    async createWorker({ sessionId, setup }) {
+    async createWorker({ sessionId, title, setup }) {
+      workerTitles.push({ sessionId, title })
       const agent = {
         id: sessionId,
         session: { id: sessionId, append: (type, data) => appended.push({ type, data }) },
@@ -114,6 +117,9 @@ async function harness({ purpose = 'work' } = {}) {
         agent,
         async dispose() { events.push('dispose') },
       }
+    },
+    async ensureMember(workspaceId, agent) {
+      memberCalls.push({ workspaceId, sessionId: String(agent.id) })
     },
     deliver(agent, message) {
       delivered.push(String(agent.id))
@@ -131,6 +137,7 @@ async function harness({ purpose = 'work' } = {}) {
   })
   return {
     runner, repo, run, ticket, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
+    workerTitles, memberCalls,
     restricted: () => restricted,
     setRunCommand(next) { runCommand = next },
     setLog(next) { log = next },
@@ -202,4 +209,17 @@ test('runner: the Worker prompt carries the triggering event body stored in the 
   assert.equal(h.deliveredPrompts.length, 1)
   assert.match(h.deliveredPrompts[0], /pr_conflict_detected/)
   assert.match(h.deliveredPrompts[0], /merge conflicts with main/)
+})
+
+test('runner: a Worker is titled by its ticket and joins its workspace', async () => {
+  const h = await harness({ purpose: 'work' })
+  await h.runner.execute(h.run.runId)
+  assert.equal(h.workerTitles[0].title, 'SuperAgent Worker Issue #1 · Fix')
+  assert.deepEqual(h.memberCalls, [{ workspaceId: 'w1', sessionId: h.workerTitles[0].sessionId }])
+})
+
+test('runner: a review Worker is titled by its PR', async () => {
+  const h = await harness({ purpose: 'review' })
+  await h.runner.execute(h.run.runId)
+  assert.equal(h.workerTitles[0].title, 'SuperAgent Review PR #5 · PR')
 })

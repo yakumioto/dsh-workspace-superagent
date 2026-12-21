@@ -174,9 +174,11 @@ same conversation with a one-time code:
   with the complete tool set (`tools.restrict` is not used); the default `prompts.main` forbids
   editing code or files and running development commands, and directs code-change requests to
   an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. It is
-  created with the workspace path as `cwd` and detached from the Workspace's session membership,
-  so the GUI's "New Session" blank-session reuse never picks it (until its first IM message it is
-  blank). If a bound Main Session already contains a human GUI message, the next start replaces
+  created with the workspace path as `cwd`, kept out of the Workspace's session membership until
+  its first turn starts (so the GUI's "New Session" blank-session reuse never picks it), and then
+  attached to its repository Workspace under the title `SuperAgent Main · <repository>`. Worker
+  Sessions are titled `SuperAgent Worker|Review <Issue|PR> #<n> · <ticket title>` and join the
+  same Workspace on their first turn. If a bound Main Session already contains a human GUI message, the next start replaces
   it with a fresh dedicated Main Session instead of delivering IM into it; a human's own GUI
   sessions are never used for IM delivery.
 - **Git polling** (`pollIntervalMs`, default 60 s): the plugin calls the platform API itself

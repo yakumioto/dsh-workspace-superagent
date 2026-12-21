@@ -10,7 +10,7 @@
 
 **Authorization code (pairing code)** — A short-lived (10 minutes), single-use, persisted code the bot sends in reply to an unauthorized message. Entering it on the configuration page grants the sender (direct message) or the group (group message); an unexpired code is reused for the same target.
 
-**Main Session** — The resident Session for a workspace. It answers IM messages, clarifies, queries issues and PRs, and creates Issues. It never edits code, runs development or shell commands, starts Runs, approves, or merges; a request that needs a code change becomes an Issue whose link is replied to the user. This is stated by `prompts.main`, not enforced by tool restrictions. It is not a member of the workspace's Session list, so the GUI's "New Session" never takes it over.
+**Main Session** — The resident Session for a workspace. It answers IM messages, clarifies, queries issues and PRs, and creates Issues. It never edits code, runs development or shell commands, starts Runs, approves, or merges; a request that needs a code change becomes an Issue whose link is replied to the user. This is stated by `prompts.main`, not enforced by tool restrictions. It joins the workspace's Session list once its first turn starts, titled `SuperAgent Main · <repository>`; before that it stays out of the list so the GUI's "New Session" never takes it over.
 
 **Ticket** — The long-lived record of one Issue or one PR, unique per `(workspace, repository, objectType, number)`. Issue and PR tickets can be linked many-to-many. A Ticket has a follow-up state: `pending`, `tracking`, `waiting_external`, `needs_human`, `closed`, `processed`.
 
