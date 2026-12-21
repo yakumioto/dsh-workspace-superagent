@@ -28,8 +28,8 @@ reopen that takeover (issue #9). A Session is blank only until its first turn.
    attached immediately. A Session that was already taken over by a human is
    left alone.
 3. **Every plugin-owned Session gets a readable title through the host title
-   service**: `SuperAgent Main · <repository>` for the Main Session,
-   `SuperAgent Worker|Review <Issue|PR> #<n> · <ticket title>` for a Worker.
+   service**: `SuperAgent Main · <repository>` for the Main Session, and
+   `WSA#<n> - <ticket title>` for an Issue Worker, `WSA!<n> - <ticket title>` for a PR Worker.
    An already-set title (for example a human's rename) is never overwritten.
 4. **No separate SuperAgent Workspace.** Keeping Sessions in the repository
    Workspace preserves per-Workspace settings (DSH `workspace-settings`), gives
