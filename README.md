@@ -173,8 +173,10 @@ same conversation with a one-time code:
   (`clientId` = `ilink_bot_id`, `clientSecret` = `bot_token`). The adapter long-polls
   `/ilink/bot/getupdates` with the bot token, normalizes text direct messages (iLink has no
   groups), dedupes by the uint64 `message_id`, and replies with `/ilink/bot/sendmessage`
-  carrying the inbound `context_token`. See `docs/research/ilink-im-capabilities.md`; QR login is
-  done once with the OpenClaw CLI, media and group chat are out of scope.
+  carrying the inbound `context_token`. The configuration page's iLink bot row offers a
+  **Bind with WeChat QR** login (`get_bot_qrcode` / `get_qrcode_status`, including the phone's
+  `need_verifycode` digits) that fills `clientId` and `clientSecret` on confirmation. See
+  `docs/research/ilink-im-capabilities.md`; media and group chat are out of scope.
 - **Main Session**: answers questions, searches/reads issues, creates issues
   (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the
   `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs
@@ -292,8 +294,8 @@ The stage-1 integration harness is described in `experiments/stage1/README.md`.
   `unknown` (never posted twice) rather than being searched for on the platform.
 - Real GitHub API and real DingTalk gateway are not exercised by the integration harness
   (fake `gh`, injected IM; the gateway was verified in stage 0).
-- WeChat iLink has no group chat, only text items are handled (media is skipped), and the bot
-  token is obtained once with the OpenClaw CLI rather than a QR-code login page.
+- WeChat iLink has no group chat and only text items are handled (media is skipped); binding
+  uses the QR-code login on the configuration page.
 
 ## Configuration page
 
@@ -319,7 +321,8 @@ The page:
   main) and workspace rows (forge, repository, token
   reference, trigger labels, concurrency, agent preset, model override, IM
   bot binding with direct `clientId`/`clientSecret` fields, the secret shown as
-  a password input, and the **Tag and release after merge** toggle, on by
+  a password input, an iLink **Bind with WeChat QR** login that fills those two
+  fields, and the **Tag and release after merge** toggle, on by
   default) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile
   patch and restarts the plugin;
@@ -360,7 +363,7 @@ a model's `reasoningEffort`) keeps the value the raw row carried.
 Saving a config restarts the plugin (the Config has no volatile fields); runs in
 progress go through the normal recovery path. The RPC channel requires an
 authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`,
-`requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`. `describe`
+`requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`, `ilinkQrStart`, `ilinkQrStatus`, `ilinkQrVerify`, `ilinkQrCancel`. The four `ilinkQr*` endpoints run the WeChat iLink QR-code login; an unknown session is refused with `superagent/ilink-qr-unknown`. `describe`
 includes the plugin update snapshot (`update`: supported, current, latest, available, checkedAt, error)
 and `checkUpdate` / `updatePlugin` return the same snapshot; `updatePlugin` rejects with
 `superagent/update-unsupported` for a non-Git install and `superagent/update-failed` when the

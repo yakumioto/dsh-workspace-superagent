@@ -1420,3 +1420,91 @@ test('workspace locale strings exist in both languages', () => {
     }
   }
 })
+
+test('an iLink bot row can start a QR-code login, ask for the phone PIN and fill the credentials on confirmation', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const calls = []
+  let statusResponse = { status: 'need_verifycode', sessionId: 'q1', image: 'data:image/gif;base64,QR' }
+  const state = {
+    config: {
+      workspaces: [{
+        workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', triggerLabels: [],
+        bot: { botId: 'wx', platform: 'ilink', clientId: '', clientSecret: '', enabled: true },
+      }],
+    },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: { ready: true, activeRuns: 0, queuedRuns: 0, bots: [], bindings: [] },
+  }
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'describe') return { ok: true, value: structuredClone(state) }
+    if (endpoint === 'ilinkQrStart') {
+      return { ok: true, value: { sessionId: 'q1', status: 'wait', image: 'data:image/gif;base64,QR', qrcodeUrl: 'https://liteapp.weixin.qq.com/q/x' } }
+    }
+    if (endpoint === 'ilinkQrStatus') return { ok: true, value: statusResponse }
+    if (endpoint === 'ilinkQrVerify') {
+      statusResponse = { sessionId: 'q1', status: 'confirmed', ilinkBotId: 'bot@im.bot', botToken: 'TOKEN', image: 'data:image/gif;base64,QR' }
+      return { ok: true, value: { sessionId: 'q1', status: 'wait' } }
+    }
+    if (endpoint === 'ilinkQrCancel') return { ok: true, value: { cancelled: true } }
+    return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
+  })
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  // The iLink row offers a QR login; the DingTalk row does not.
+  const startId = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-ilinkQrStart'))[0]
+  assert.ok(startId, 'iLink row has a QR start button')
+  assert.equal(findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-ilinkQrStart')).length, 1)
+
+  await startId.props.onClick()
+  await settle()
+  tree = await react.render(element)
+  const call = calls.find(c => c.endpoint === 'ilinkQrStart')
+  assert.ok(call)
+  // The QR image is rendered, and the need_verifycode status shows the PIN input.
+  const img = findAll(tree, node => node.type === 'img' && String(node.props?.src ?? '').startsWith('data:image/'))[0]
+  assert.ok(img, 'QR image is shown')
+  const codeInput = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-ilinkQrCode'))[0]
+  assert.ok(codeInput, 'PIN input appears when the phone asks for a code')
+
+  codeInput.props.onChange({ currentTarget: { value: '123456' } })
+  tree = await react.render(element)
+  const verifyId = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-ilinkQrVerify'))[0]
+  await verifyId.props.onClick()
+  await settle()
+  tree = await react.render(element)
+  const verify = calls.find(c => c.endpoint === 'ilinkQrVerify')
+  assert.deepEqual(verify.payload, { sessionId: 'q1', code: '123456' })
+  assert.equal(field(tree, 0, 'clientId').props.value, 'bot@im.bot')
+  assert.equal(field(tree, 0, 'clientSecret').props.value, 'TOKEN')
+  // The confirmation polls once more to read the credential status.
+  assert.ok(calls.some(c => c.endpoint === 'ilinkQrStatus' && c.payload.sessionId === 'q1'))
+
+  // Saving stores the scanned credentials.
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  const saved = calls.find(c => c.endpoint === 'save').payload.config.workspaces[0].bot
+  assert.equal(saved.clientId, 'bot@im.bot')
+  assert.equal(saved.clientSecret, 'TOKEN')
+  assert.equal(saved.platform, 'ilink')
+})
+
+test('iLink QR locale strings exist in both languages', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    for (const key of ['ilink.qrStart', 'ilink.qrHint', 'ilink.qrScan', 'ilink.qrVerify', 'ilink.qrCancel', 'ilink.qrConfirmed', 'ilink.qrFailed']) {
+      assert.equal(typeof dict[key], 'string', key)
+      assert.notEqual(dict[key], '', key)
+    }
+  }
+})
