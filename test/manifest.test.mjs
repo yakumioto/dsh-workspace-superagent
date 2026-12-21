@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { PACKAGE_NAME } from '../lib/update.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = (name) => readFileSync(join(root, name), 'utf8')
@@ -28,4 +29,14 @@ test('package is a versioned MIT package linked back to its repository', () => {
   assert.equal(manifest.license, 'MIT')
   assert.ok(existsSync(join(root, 'LICENSE')))
   assert.equal(manifest.repository?.url, 'git+https://github.com/yakumioto/dsh-workspace-superagent.git')
+})
+
+test('package uses a public npm name shared by the update code, client module and lockfile', () => {
+  assert.equal(manifest.name, '@yakumioto/dsh-workspace-superagent')
+  assert.notEqual(manifest.private, true)
+  assert.equal(PACKAGE_NAME, manifest.name)
+  assert.match(read('client.js'), new RegExp(`id: '${manifest.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`))
+  const lock = JSON.parse(read('package-lock.json'))
+  assert.equal(lock.name, manifest.name)
+  assert.equal(lock.packages[''].name, manifest.name)
 })

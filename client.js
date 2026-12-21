@@ -6,10 +6,10 @@
  * plugin. Read-only state comes from the same channel: registered bindings,
  * run counts and whether each credential reference resolves.
  *
- * @module @local/dsh-workspace-superagent/client
+ * @module @yakumioto/dsh-workspace-superagent/client
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-workspace-superagent',
+  id: '@yakumioto/dsh-workspace-superagent',
   factory(require) {
     const React = require('react')
     const h = React.createElement

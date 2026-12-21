@@ -1,7 +1,6 @@
 {
-  "name": "@local/dsh-workspace-superagent",
-  "version": "0.7.1",
-  "private": true,
+  "name": "@yakumioto/dsh-workspace-superagent",
+  "version": "0.8.0",
   "description": "Binds DSH workspaces to Git repositories and IM bots; turns messages into Issues, Runs, and pull requests for human review.",
   "license": "MIT",
   "engines": {

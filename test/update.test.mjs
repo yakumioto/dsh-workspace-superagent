@@ -7,7 +7,7 @@ lockfileVersion: '9.0'
 importers:
   .:
     dependencies:
-      '@local/dsh-workspace-superagent':
+      '@yakumioto/dsh-workspace-superagent':
         specifier: github:yakumioto/dsh-workspace-superagent
         version: https://codeload.github.com/yakumioto/dsh-workspace-superagent/tar.gz/c60b24b75554cafb0c64d1f2c80e51af4455025e
       other-pkg:
@@ -30,7 +30,7 @@ test('parseSource accepts a floating GitHub source and refuses link/pinned insta
 })
 
 test('commitFromLock reads the commit for the named dependency only', () => {
-  assert.equal(commitFromLock(LOCK, '@local/dsh-workspace-superagent'), OLD)
+  assert.equal(commitFromLock(LOCK, '@yakumioto/dsh-workspace-superagent'), OLD)
   assert.equal(commitFromLock(LOCK, 'other-pkg'), null)
   assert.equal(commitFromLock(LOCK, 'absent'), null)
 })
@@ -46,7 +46,7 @@ function makeUpdater(overrides = {}) {
   let lock = LOCK
   let reloads = 0
   const updater = createPluginUpdater({
-    name: '@local/dsh-workspace-superagent',
+    name: '@yakumioto/dsh-workspace-superagent',
     source: 'github:yakumioto/dsh-workspace-superagent',
     profileDir: '/home/mioto/.dsh/profiles/web',
     profileName: 'web',
@@ -103,7 +103,7 @@ test('update re-resolves the dependency through dsh plugin and reloads', async (
   assert.equal(reloads(), 1)
   assert.equal(lock(), LOCK.replace(OLD, NEW))
   const command = calls.find(call => call.argv[0] === 'node')
-  assert.deepEqual(command.argv, ['node', '/opt/dsh/lib/bin.js', 'plugin', '--profile', 'web', 'update', '@local/dsh-workspace-superagent'])
+  assert.deepEqual(command.argv, ['node', '/opt/dsh/lib/bin.js', 'plugin', '--profile', 'web', 'update', '@yakumioto/dsh-workspace-superagent'])
   assert.equal(command.options.env.CI, 'true')
   const status = updater.status()
   assert.equal(status.available, false)

@@ -14,7 +14,7 @@
 
 ## 0. 结论摘要
 
-1. **形态**：一个本地 DSH plugin bundle（`@local/dsh-workspace-superagent`，源码在 `~/.local/share/dsh-bundles/dsh-workspace-superagent/`），以 Host 插件形式 `apply(ctx, config)`；不新增常驻进程（IM 长连接在插件内建立，长连接组件跑在 Host 进程里）。
+1. **形态**：一个本地 DSH plugin bundle（`@yakumioto/dsh-workspace-superagent`，源码在 `~/.local/share/dsh-bundles/dsh-workspace-superagent/`），以 Host 插件形式 `apply(ctx, config)`；不新增常驻进程（IM 长连接在插件内建立，长连接组件跑在 Host 进程里）。
 2. **状态按 Workspace 分片**：`WorkspaceSupervisor` 以 `workspaceId` 为键保存绑定、Ticket、Run、目录登记、事件游标。一 Workspace 一 Project，互不共享。
 3. **Main Session 用宿主自己的会话**：经 `sessionController.create({ cwd: workspace.path })` 创建（不传 `workspaceId`）并持久化 `sessionId`；首次 `turn/start` 之前 `workspace.detachSession(id)` 使其留在 Workspace 成员列表之外（GUI 的「新会话」不会把它当空白 Session 复用），首次 turn 之后再 `attachSession` 加入其仓库 Workspace（ADR 0010）。收到 IM 消息后用 `sessionController.prompt` 或 `agent.followup` 投递。Main Session 使用完整工具集（2026-12-20 起不再限制工具），不修改代码、只建 Issue 的职责由 `prompts.main` 约束。
 4. **Worker 用 `ctx.agents.create` 自建并持有 `AgentHandle`**：这是唯一能拿到 `dispose()` 的路径（宿主调研 §1.4、§9-1）。Runner 用新的 `sessionId` 创建会话，再 `ctx.workingDirectory.set(agent, worktreePath)` 迁移到 worktree——沿用 `sessionController.create({ workspaceId })` 会复用空白会话，不能保证「每 Run 全新 Session」（宿主调研 §1.4）。
@@ -348,7 +348,7 @@ RunRunner：
 
 ```
 ~/.local/share/dsh-bundles/dsh-workspace-superagent/
-├── package.json            # dsh.bundle.patch → ./cordis.patch.yml；name @local/dsh-workspace-superagent
+├── package.json            # dsh.bundle.patch → ./cordis.patch.yml；name @yakumioto/dsh-workspace-superagent
 ├── cordis.patch.yml        # 插入 Host 行 { id, name, config }
 ├── locale/en.json          # meta.title/description/detail
 ├── icon.svg

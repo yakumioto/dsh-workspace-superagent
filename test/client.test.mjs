@@ -15,7 +15,7 @@ globalThis.document = {
   head: { appendChild: node => { styles.push(node) } },
 }
 new Function(readFileSync(file, 'utf8'))()
-assert.equal(loaded.id, '@local/dsh-workspace-superagent')
+assert.equal(loaded.id, '@yakumioto/dsh-workspace-superagent')
 
 // Minimal React runtime: hooks belong to the page component (the only
 // hook-using component here), and a state change re-renders from the root.
