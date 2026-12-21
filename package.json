@@ -1,8 +1,13 @@
 {
   "name": "@local/dsh-workspace-superagent",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
-  "description": "Per-workspace resident dev assistant for DeepSeek Harness: IM → Issue → Worker → PR, with human merge.",
+  "description": "Binds DSH workspaces to Git repositories and IM bots; turns messages into Issues, Runs, and pull requests for human review.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yakumioto/dsh-workspace-superagent.git"
+  },
   "type": "module",
   "main": "./lib/index.js",
   "exports": {
@@ -41,8 +46,13 @@
       ]
     }
   },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": ">=3.20.0-0 <4.0.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/schemastery": ">=3.20.0-0 <4.0.0"
+  },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.20.0",
     "dingtalk-stream": "2.1.6-beta.1",
     "ws": "^8.18.0",
     "zod": "4.6.6"
