@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'workspace-superagent'
     const CHANNEL = '/workspace-superagent-admin'
     const FORGES = ['github', 'gitlab', 'gitea']
-    const PLATFORMS = ['dingtalk']
+    const PLATFORMS = ['dingtalk', 'ilink']
 
     const zh = {
       'nav': '工作区 SuperAgent',
@@ -127,7 +127,7 @@ window.__ModuleLoader__.load({
       'field.modelCatalogEmpty': '模型目录中没有可用模型。',
       'field.modelProviderAccount': 'DeepSeek 账号',
       'field.modelGroupFailed': '{name} 的模型目录读取失败：{message}',
-      'bot.enable': '绑定 DingTalk 机器人',
+      'bot.enable': '绑定 IM 机器人',
       'bot.hint': '一个机器人只服务一个工作区。',
       'field.botId': '机器人 ID',
       'field.botPlatform': '平台',
@@ -276,7 +276,7 @@ window.__ModuleLoader__.load({
       'field.modelCatalogEmpty': 'The model catalog lists no models.',
       'field.modelProviderAccount': 'DeepSeek Account',
       'field.modelGroupFailed': 'Could not read the models of {name}: {message}',
-      'bot.enable': 'Bind a DingTalk bot',
+      'bot.enable': 'Bind an IM bot',
       'bot.hint': 'One bot serves exactly one workspace.',
       'field.botId': 'Bot ID',
       'field.botPlatform': 'Platform',

@@ -739,6 +739,7 @@ test('config page edits direct bot credentials and manages authorization codes a
   // Direct credential fields, with the secret as a password input; no whitelist fields.
   assert.equal(field(tree, 0, 'clientId').props.value, 'APPKEY')
   assert.equal(field(tree, 0, 'clientSecret').props.type, 'password')
+  assert.deepEqual(findAll(field(tree, 0, 'botPlatform'), node => node.type === 'option').map(option => option.props.value), ['dingtalk', 'ilink'])
   assert.equal(field(tree, 0, 'botAllowedUsers'), undefined)
   assert.equal(field(tree, 0, 'clientSecretRef'), undefined)
   assert.ok(findAll(tree, node => textOf(node.props?.children).includes('Alice')).length > 0, 'existing grant is listed')

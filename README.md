@@ -126,9 +126,9 @@ configuration form has unsaved changes.
         model: { provider: ..., model: ... }   # optional Worker/Main model override
         bot:
           botId: my-dingtalk-bot
-          platform: dingtalk
-          clientId: APPKEY                       # DingTalk AppKey, the actual value
-          clientSecret: APPSECRET                # DingTalk AppSecret, the actual value (password input on the page)
+          platform: dingtalk                     # dingtalk | ilink
+          clientId: APPKEY                       # DingTalk AppKey; for ilink the ilink_bot_id
+          clientSecret: APPSECRET                # DingTalk AppSecret; for ilink the bot_token (password input on the page)
           enabled: true
 ```
 
@@ -169,6 +169,12 @@ same conversation with a one-time code:
   Stream frame synchronously with its `headers.messageId`, dedupes by that key durably, checks
   the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized
   target), and delivers an authorized message to the workspace Main Session.
+- **IM inbound (WeChat iLink)**: `platform: ilink` binds a WeChat personal-account bot
+  (`clientId` = `ilink_bot_id`, `clientSecret` = `bot_token`). The adapter long-polls
+  `/ilink/bot/getupdates` with the bot token, normalizes text direct messages (iLink has no
+  groups), dedupes by the uint64 `message_id`, and replies with `/ilink/bot/sendmessage`
+  carrying the inbound `context_token`. See `docs/research/ilink-im-capabilities.md`; QR login is
+  done once with the OpenClaw CLI, media and group chat are out of scope.
 - **Main Session**: answers questions, searches/reads issues, creates issues
   (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the
   `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs
@@ -252,7 +258,7 @@ lib/config.js         Config schema
 lib/admin.js          operator RPC (config, grants, requeue)
 lib/update.js         plugin self-update (remote HEAD vs lockfile, dsh plugin update)
 lib/store/            storage domain (zod) + repo access
-lib/im/               IM contract + DingTalk Stream adapter
+lib/im/               IM contract + DingTalk Stream and WeChat iLink adapters
 lib/forge/            GitHub/Gitea/GitLab ForgePorts + poll event synthesis
 lib/core/             service, router/admission, runner, worktrees, session host, prompts, release,
                       provenance (CallIntent matching)
@@ -270,7 +276,8 @@ npm test
 ```
 
 Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk
-adapter contract (ACK-first, frame messageId dedupe), prompt assembly and the router.
+adapter contract (ACK-first, frame messageId dedupe), the WeChat iLink adapter contract
+(long-poll cursor, uint64 message ids, context_token reply), prompt assembly and the router.
 The stage-1 integration harness is described in `experiments/stage1/README.md`.
 
 ## Known limitations
@@ -285,6 +292,8 @@ The stage-1 integration harness is described in `experiments/stage1/README.md`.
   `unknown` (never posted twice) rather than being searched for on the platform.
 - Real GitHub API and real DingTalk gateway are not exercised by the integration harness
   (fake `gh`, injected IM; the gateway was verified in stage 0).
+- WeChat iLink has no group chat, only text items are handled (media is skipped), and the bot
+  token is obtained once with the OpenClaw CLI rather than a QR-code login page.
 
 ## Configuration page
 
