@@ -114,8 +114,8 @@ must no longer appear in `dependencies` or in `dsh.profile.bundles`; only
 `@yakumioto/dsh-workspace-superagent` should remain. Any profile-level
 `cordis.patch.yml` row that pins the old module name (`name: "@local/dsh-workspace-superagent"`)
 must be changed to `name: "@yakumioto/dsh-workspace-superagent"` (or drop the
-`name` and keep only the `id`), otherwise the loader skips the row as a name
-mismatch. Restart DSH or trigger a profile recomposition afterwards.
+`name` and keep only the `id`), otherwise the loader skips that override as a
+name mismatch. Restart DSH or trigger a profile recomposition afterwards.
 
 ## Configuration
 
