@@ -209,6 +209,7 @@ export interface ImAdapter {
 | `Worktree` | `worktreeId` / `path` | `repository`, `path`, `branch`, `baseCommit`, `ownerTicketIds`, `state`（active / retained / reclaimable / reclaimed / unknown） |
 | `OutboxItem` | `outboxId` | `kind`（im-reply / forge-comment / forge-pr / push）, `idempotencyKey`, `payload`, `status`, `attempts` |
 | `CallIntent` | `callId` | `runId`, `toolName`, `argumentsDigest`, `expectedExternal`, `createdAt`, `status`, `receipt` |
+| `Release` | `releaseId`（`workspaceId|pr:<n>`） | `prNumber`, `sha?`, `version?`, `tag?`, `notes?`, `url?`, `state`（§4.2）, `reason?`, `error?`, `updatedAt` |
 | `Cursor` | `(workspaceId, source)` | 轮询游标、最后已处理事件时间 |
 | `InboundQueueItem` | `(platform, botId, key)` | `payload`, `state`（pending / dispatched / done / dead） |
 
@@ -221,6 +222,8 @@ export interface ImAdapter {
 **Run.status**：`queued → running → succeeded | failed | cancelled | interrupted | unverified`。`unverified` 即「结果待核对」（需求 §3.2）。
 
 **Worktree.state**：`active → retained → reclaimable → reclaimed`；`unknown` 用于路径错配/未保存改动时停止自动处理。
+
+**Release.state**：`pending`（合并已观察，解析版本/等待重试）→ `tagged`（tag 已建，等待 Release）→ `released`；`blocked` 为终态（强校验失败，不改 tag/Release，并在 PR 上说明一次）。
 
 ### 4.3 并发与锁
 

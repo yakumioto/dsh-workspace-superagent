@@ -306,6 +306,26 @@ test('admin save rejects a bot without botId and a negative poll interval', asyn
   assert.equal(saves(), 0)
 })
 
+test('release toggle: omitted means on, explicit false is kept, default true is dropped', () => {
+  const on = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+  }, baseConfig)
+  assert.equal('release' in on.workspaces[0], false, 'default release (on) is not persisted')
+  const off = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', release: false }],
+  }, baseConfig)
+  assert.equal(off.workspaces[0].release, false)
+  const explicitOn = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', release: true }],
+  }, baseConfig)
+  assert.equal('release' in explicitOn.workspaces[0], false)
+  assert.throws(
+    () => normalizeDraft({ workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', release: 'yes' }] }, baseConfig),
+    (error) => error.code === 'superagent/invalid-config'
+      && error.details.issues.some(issue => issue.path === 'workspaces.0.release'),
+  )
+})
+
 test('admin rpc refuses a non-owner peer', async () => {
   const { admin } = makeAdmin()
   const rpc = createAdminRpc(admin)

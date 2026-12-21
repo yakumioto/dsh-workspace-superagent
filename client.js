@@ -111,6 +111,8 @@ window.__ModuleLoader__.load({
       'field.workerTimeoutMs': 'Worker 超时（毫秒）',
       'field.reviewExternalPr': '只读审查外部 PR',
       'field.reclaimWorktrees': '自动回收 worktree',
+      'field.release': '合并后打 tag 并发布 Release',
+      'field.releaseHint': '人工合并内部 PR 到基础分支后，按 package.json 的版本号（v0.0.0 规则）创建 tag 和 Release；版本未递增时阻止发布并在 PR 上说明。默认开启。',
       'field.model': '模型',
       'field.modelHint': '留空则跟随主机默认模型。',
       'field.modelFollow': '跟随主机默认',
@@ -256,6 +258,8 @@ window.__ModuleLoader__.load({
       'field.workerTimeoutMs': 'Worker timeout (ms)',
       'field.reviewExternalPr': 'Read-only review of external PRs',
       'field.reclaimWorktrees': 'Reclaim worktrees automatically',
+      'field.release': 'Tag and release after merge',
+      'field.releaseHint': 'After a human merges an internal PR into the base branch, create the tag and Release for the package.json version (v0.0.0 rule); a merge that does not raise the version is blocked and reported on the PR. On by default.',
       'field.model': 'Model',
       'field.modelHint': 'Empty follows the host default model.',
       'field.modelFollow': 'Follow the host default',
@@ -467,6 +471,7 @@ window.__ModuleLoader__.load({
         workerTimeoutMs: String(row.workerTimeoutMs ?? 1800000),
         reviewExternalPr: row.reviewExternalPr !== false,
         reclaimWorktrees: row.reclaimWorktrees !== false,
+        release: row.release !== false,
         modelKey: modelKeyOf(row.model?.provider, row.model?.model),
         modelEffort: typeof row.model?.reasoningEffort === 'string' ? row.model.reasoningEffort : '',
         bot: bot !== null,
@@ -510,6 +515,7 @@ window.__ModuleLoader__.load({
             workerTimeoutMs: row.workerTimeoutMs.trim() === '' ? undefined : row.workerTimeoutMs.trim(),
             reviewExternalPr: row.reviewExternalPr,
             reclaimWorktrees: row.reclaimWorktrees,
+            release: row.release,
           }
           if (row.modelKey !== '') {
             const [provider, model] = splitModelKey(row.modelKey)
@@ -1256,6 +1262,8 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'wsa-grid' },
                   h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reviewExternalPr'), row.reviewExternalPr, v => updateRow(index, 'reviewExternalPr', v), t('field.reviewExternalPr'))),
                   h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reclaimWorktrees'), row.reclaimWorktrees, v => updateRow(index, 'reclaimWorktrees', v), t('field.reclaimWorktrees'))),
+                  h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'release'), row.release, v => updateRow(index, 'release', v), t('field.release'))),
+                  h('p', { className: 'wsa-hint', style: { gridColumn: '1 / -1' } }, t('field.releaseHint')),
                 ),
                 modelFields,
                 h('div', { className: 'wsa-section' },

@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-workspace-superagent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Per-workspace resident dev assistant for DeepSeek Harness: IM → Issue → Worker → PR, with human merge.",
   "type": "module",
@@ -22,7 +22,7 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check lib/index.js && node --check lib/admin.js && node --check lib/update.js && node --check client.js && npm test"
+    "check": "node --check lib/index.js && node --check lib/admin.js && node --check lib/update.js && node --check lib/core/release.js && node --check client.js && npm test"
   },
   "dsh": {
     "bundle": {

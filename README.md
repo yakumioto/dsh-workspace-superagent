@@ -108,6 +108,7 @@ configuration form has unsaved changes.
         workerTimeoutMs: 1800000               # default 30 min
         reviewExternalPr: true                 # review external PRs (prompts.review)
         reclaimWorktrees: true                 # reclaim delivered, clean worktrees
+        release: true                          # tag + GitHub Release after a merge (default on)
         model: { provider: ..., model: ... }   # optional Worker/Main model override
         bot:
           botId: my-dingtalk-bot
@@ -209,6 +210,17 @@ same conversation with a one-time code:
 - **Human merge**: a poll sees the merge/close and updates the PR ticket (`closed`/`merged`); a delivered,
   clean worktree with no live Session is reclaimed with `git worktree remove` (never `--force`);
   unmerged close, failed runs, dirty trees and missing directories keep the scene.
+- **Post-merge release** (`release: true` by default, per workspace): when a human merges an
+  internal PR into the base branch, the plugin reads `package.json` `version` at the merge commit
+  (strict `X.Y.Z`; tags are `vX.Y.Z`, the v0.0.0 rule) and creates the tag plus the platform
+  Release (GitHub Release / GitLab Release / Gitea Release) with notes built from the PR title,
+  its linked Issue and the PR description. Strong validation: the version must be higher than
+  every existing `vX.Y.Z` tag; a merge that does not raise the version is blocked — no tag, no
+  release — and a comment is posted on the PR explaining why. Nothing is guessed: an invalid or
+  missing version blocks the same way. Every write goes through a durable release record
+  (`pending → tagged → released` or `blocked`), so a restart or the next poll resumes a half-done
+  release instead of duplicating a tag or a Release. A tag at another commit is never moved.
+  Turn `release: false` off in the workspace card to disable it.
 - **Recovery**: on start, a Run left `running` becomes `interrupted` (ticket `needs_human`) after
   unconfirmed PR/comment intents are reconciled against the platform; pending inbound IM
   messages are re-delivered; queued Runs resume.
@@ -223,7 +235,7 @@ lib/update.js         plugin self-update (remote HEAD vs lockfile, dsh plugin up
 lib/store/            storage domain (zod) + repo access
 lib/im/               IM contract + DingTalk Stream adapter
 lib/forge/            GitHub/Gitea/GitLab ForgePorts + poll event synthesis
-lib/core/             service, router/admission, runner, worktrees, session host, prompts,
+lib/core/             service, router/admission, runner, worktrees, session host, prompts, release,
                       provenance (CallIntent matching)
 lib/tools/            plugin tool registration
 test/                 unit tests (node --test)
@@ -279,7 +291,8 @@ The page:
   main) and workspace rows (forge, repository, token
   reference, trigger labels, concurrency, agent preset, model override, IM
   bot binding with direct `clientId`/`clientSecret` fields, the secret shown as
-  a password input) as one complete draft and saves it through the Host's
+  a password input, and the **Tag and release after merge** toggle, on by
+  default) as one complete draft and saves it through the Host's
   `configEditor.edit`, which validates the Config schema, writes the profile
   patch and restarts the plugin;
 - manages IM authorization **per workspace**, inside each workspace card: a

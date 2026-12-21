@@ -18,7 +18,11 @@
 
 **Event** — One normalized Git platform change discovered by polling, stored once per `(workspace, providerEventId)`. A platform is GitHub, GitLab or Gitea; each has its own ForgePort adapter and poll fetcher. Events are synthesized by diffing an Issue/PR snapshot against the previous poll, derived from comment/review/check ids, or (for a merge conflict) synthesized by the readiness poll.
 
-**ForgePort** — The plugin's platform-neutral Git interface (createIssue, searchIssues, getIssue, createPr, findPrForBranch, viewPr, comment, addLabel, pollOpenObjects, pollChanges). `viewPr` also reports the facts readiness needs: `hasConflicts`, `draft`, `ciState`, and the PR/base commit ids used to identify a conflict. GitHub is served by `gh`; GitLab and Gitea by their REST APIs.
+**ForgePort** — The plugin's platform-neutral Git interface (createIssue, searchIssues, getIssue, createPr, findPrForBranch, viewPr, comment, addLabel, pollOpenObjects, pollChanges, getFile, listTags, createTag, createRelease, findRelease, getMergeCommit). `viewPr` also reports the facts readiness needs: `hasConflicts`, `draft`, `ciState`, and the PR/base commit ids used to identify a conflict. GitHub is served by `gh`; GitLab and Gitea by their REST APIs.
+
+**Version rule (v0.0.0)** — The project's `package.json` `version` is strict `X.Y.Z` (major.minor.patch, no leading `v`, no prerelease), and a release tag is `vX.Y.Z`. The agent developing a change picks the next version: a new feature increments the minor, a fix the patch.
+
+**Release** — The tag and platform Release created after a human merges an internal PR into the base branch, when the workspace's `release` policy is on (default). The version is the `package.json` `version` at the merge commit (Version rule); the tag is `vX.Y.Z`. The version must be higher than every existing `vX.Y.Z` tag; otherwise the merge is blocked (no tag, no release) and the reason is commented on the PR. A durable Release record per PR (`pending`, `tagged`, `released`, `blocked`) guards each external write so a restart resumes instead of duplicating.
 
 **Run** — One model execution for a Ticket, with a fresh Worker Session. Run status: `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted`, `unverified`. A Run without a Worker report is `unverified`. A Run has a purpose: `work` (Issue or internal PR) or `review` (external PR).
 
