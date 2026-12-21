@@ -99,7 +99,7 @@ export function apply(ctx, config) { ... }
 
 ```ts
 // src/im/types.ts
-export type ImPlatform = 'dingtalk' | 'feishu' | 'wecom'
+export type ImPlatform = 'dingtalk' | 'ilink' | 'feishu' | 'wecom'
 
 export interface ImBotConfig {
   botId: string                  // 插件内 ID（一 Bot 服务一 Workspace）
@@ -156,6 +156,7 @@ export interface ImAdapter {
 |---|---|---|
 | 飞书 | 新增 `FeishuAdapter`（长连接，3 秒内 ACK；`event_id` 幂等；`message_id` 回复） | 3 秒最严：必须「ACK 即返回」；同应用多连接随机投递，只能单连接实例 |
 | 企业微信 | 新增 `WecomAdapter`（智能机器人长连接或回调；5 秒断连重发 3 次） | 幂等键字段待实验确认，适配器内兜底用 `(MsgId+时间)` 或用消息内容哈希去重 |
+| 微信（iLink） | 新增 `IlinkAdapter`（`lib/im/ilink.js`，`platform: 'ilink'`）：`getupdates` 长轮询，`sendmessage` 携带 `context_token` 回复；配置页提供扫码绑定（`lib/im/ilink-qr.js`：`get_bot_qrcode` / `get_qrcode_status`，含手机 PIN 确认） | 只有单聊、仅文本；`message_id` 为 uint64 需按字符串解析；24 小时回复窗口（调研见 `docs/research/ilink-im-capabilities.md`） |
 
 上层（Supervisor、Scheduler、Main Session 派发、Outbox 重试）不做任何平台分支；唯一的平台差异字段是 `platform` 与 `botId`。**新增平台 = 新增一个 `ImAdapter` 实现 + 一条 Bot 配置**，不改动核心。
 
@@ -242,7 +243,7 @@ export interface ImAdapter {
 1. IM 消息 → 校验 → `Main Session.followup`（附会话上下文与用户身份）。
 2. Main Session 用**插件工具**完成外部动作，不直接持有 Git/IM 凭据：
    - `superagent_search_issues(project, query)` / `superagent_get_ticket(...)`：只读查询（经 ForgePort）。
-   - `superagent_create_issue(project, kind: 'feature'|'bug', title, body, acceptance?)`：插件做幂等（同标题/同描述重复请求返回已有 Issue 链接，需求 §2.3「已有同一需求时优先返回原链接」）、做权限校验、记录来源用户。
+   - `superagent_create_issue(project, kind: 'feature'|'bug', title, body, acceptance?)`：插件做幂等（同标题/同描述重复请求返回已有 Issue 链接，需求 §2.3「已有同一需求时优先返回原链接」）、做权限校验、记录来源用户；创建后按类型自动打 label：`feature` → `enhancement`，`bug` → `bug`（与仓库 `.github/ISSUE_TEMPLATE/` 的模板 label 一致，写 label 失败只记日志，不影响已创建的 Issue）。
    - `superagent_reply(replyTargetRef, text)`：经 Outbox 发回 IM。
 3. Main Session 自 2026-12-20 起使用完整工具集（不再 `tools.restrict`）；它做什么由可配置的 `prompts.main` 说明。默认 `prompts.main` 明确禁止 Main Session 修改代码或文件、执行开发命令；需要改代码的请求由它调用 `superagent_create_issue` 建单，再用 `superagent_reply` 把 Issue 链接回复给用户。
 4. 创建成功返回真实 Issue 编号和链接；失败/结果不明先经 ForgePort 查询核对，不因重试重复建单（需求 §2.3）。
@@ -278,7 +279,7 @@ RunRunner：
 - 来源判定：PR 的 `headRef` 匹配插件工具已确认的 `CallIntent`，**或**匹配本工作区某个 work Run 的 `branch`（例如 `agent/issue-N`），即判定内部 PR。**不能**仅凭作者或正文引用判定；分支匹配只认本插件创建的 Run 分支。
 - 事件与回执谁先到都合并到同一张 PR Ticket：以 `(forge, repository, prNumber)` 定位；回执丢失时先查平台。已存在的 external PR Ticket 会在后续事件到达时按上述规则升级为内部；分支匹配的 PR 补写 `branch`/`worktreeId` 并与对应 Issue Ticket 建立 `implements`/`implemented-by` 双向链接。
 - 三类 PR：
-  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败、或 readiness 轮询发现 PR 与基线分支冲突（`pr_conflict_detected`）时触发新 Worker 在原分支修复。
+  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败、readiness 轮询发现 PR 与基线分支冲突（`pr_conflict_detected`）或版本未递增（`pr_version_missing`）时触发新 Worker 在原分支修复。
   - 外部（无匹配，确认由插件外提交者创建）→ 独立建票，可启动审查 Worker（detached 目录，权限与工具与 work Run 相同，行为由 `prompts.review` 说明）。
   - 外部引用 Issue → 关联两票据，提示已有实现并核对是否重复开发。
 - Review / CI 事件触发新 Run 前先读最新讨论与提交，避免重复处理已解决意见或过期 CI 结果（需求 §4.3）。
@@ -361,6 +362,7 @@ RunRunner：
 │   │   ├── types.ts        # ImAdapter / InboundMessage / ImReplyTarget
 │   │   ├── registry.ts     # 适配器注册、BotBinding 校验
 │   │   ├── dingtalk.ts     # 钉钉 Stream 适配器（首版）
+│   │   ├── ilink.ts        # 微信 iLink Bot 适配器
 │   │   └── outbox.ts       # IM 发送重试
 │   ├── forge/
 │   │   ├── port.ts         # ForgePort 接口（Issue/PR/Review/CI/merge 状态）

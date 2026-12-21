@@ -214,12 +214,12 @@ test('runner: the Worker prompt carries the triggering event body stored in the 
 test('runner: a Worker is titled by its ticket and joins its workspace', async () => {
   const h = await harness({ purpose: 'work' })
   await h.runner.execute(h.run.runId)
-  assert.equal(h.workerTitles[0].title, 'SuperAgent Worker Issue #1 · Fix')
+  assert.equal(h.workerTitles[0].title, 'WSA#1 - Fix')
   assert.deepEqual(h.memberCalls, [{ workspaceId: 'w1', sessionId: h.workerTitles[0].sessionId }])
 })
 
 test('runner: a review Worker is titled by its PR', async () => {
   const h = await harness({ purpose: 'review' })
   await h.runner.execute(h.run.runId)
-  assert.equal(h.workerTitles[0].title, 'SuperAgent Review PR #5 · PR')
+  assert.equal(h.workerTitles[0].title, 'WSA!5 - PR')
 })
