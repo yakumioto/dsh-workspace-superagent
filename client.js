@@ -46,6 +46,9 @@ window.__ModuleLoader__.load({
       'update.current': '当前提交',
       'update.latest': '最新提交',
       'update.available': '发现新版本。',
+      'update.newVersion': '新版本',
+      'update.notes': '更新内容',
+      'update.commitSummary': '提交摘要',
       'update.upToDate': '已是最新版本。',
       'update.unknown': '尚未检查更新。',
       'update.currentUnknown': '无法确定当前安装的提交（lockfile 中没有记录）。',
@@ -214,6 +217,9 @@ window.__ModuleLoader__.load({
       'update.current': 'Current commit',
       'update.latest': 'Latest commit',
       'update.available': 'A newer version is available.',
+      'update.newVersion': 'New version',
+      'update.notes': 'Update notes',
+      'update.commitSummary': 'Commit summary',
       'update.upToDate': 'Up to date.',
       'update.unknown': 'Not checked yet.',
       'update.currentUnknown': 'Could not determine the installed commit (no record in the lockfile).',
@@ -399,6 +405,10 @@ window.__ModuleLoader__.load({
       .wsa-chevron { flex: none; width: 12px; font-size: 11px; line-height: 22px; color: var(--dsw-alias-label-tertiary); }
       .wsa-stack { display: flex; flex-direction: column; gap: 12px; }
       .wsa-stack[hidden] { display: none; }
+      .wsa-update-info { display: flex; flex-direction: column; gap: 6px; }
+      .wsa-update-notes { margin: 0; padding: 8px 10px; border-radius: var(--dsw-radius-md, 10px); border: 0.5px solid var(--dsw-alias-border-l3);
+        background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere;
+        max-height: 260px; overflow: auto; }
       .wsa-rowsub { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
       .wsa-btn { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; border-radius: var(--dsw-radius-md, 10px);
         border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; white-space: nowrap; }
@@ -1268,6 +1278,17 @@ window.__ModuleLoader__.load({
                       : updateInfo.checkedAt
                         ? t('update.upToDate')
                         : t('update.unknown')),
+                  updateInfo.available && (updateInfo.tag || updateInfo.version || updateInfo.notes)
+                    ? h('div', { className: 'wsa-update-info' },
+                        updateInfo.tag || updateInfo.version
+                          ? h('p', { className: 'wsa-rowsub' }, `${t('update.newVersion')}: ${updateInfo.tag || `v${updateInfo.version}`}`)
+                          : null,
+                        updateInfo.notes
+                          ? h(React.Fragment, null,
+                              h('p', { className: 'wsa-label' }, t(updateInfo.notesSource === 'commits' ? 'update.commitSummary' : 'update.notes')),
+                              h('div', { className: 'wsa-update-notes' }, updateInfo.notes))
+                          : null)
+                    : null,
                   updateInfo.checkedAt
                     ? h('p', { className: 'wsa-hint' }, t('update.checkedAt', { time: updateInfo.checkedAt }))
                     : null,
