@@ -151,7 +151,8 @@ window.__ModuleLoader__.load({
       'ilink.qrFailed': '扫码绑定失败：{message}',
       'ilink.qrStatus.expired': '二维码已过期，请重新扫码。',
       'ilink.qrStatus.verify_code_blocked': '验证码错误次数过多，请重新扫码。',
-      'ilink.qrStatus.binded_redirect': '该微信已绑定过此机器人，无需重复扫码。',
+      'ilink.qrStatus.binded_redirect': '该微信已绑定到别的实例，无需重复扫码。',
+      'ilink.qrStatus.failed': '扫码绑定未完成，请重新扫码。',
       'field.botRemove': '移除机器人',
       'auth.title': '授权',
       'auth.hint': '该工作区未授权的会话会收到一次性授权码；输入授权码即可授权该工作区内的用户或群。授权只对所属工作区生效。',
@@ -319,6 +320,7 @@ window.__ModuleLoader__.load({
       'ilink.qrStatus.expired': 'The QR code expired. Start again.',
       'ilink.qrStatus.verify_code_blocked': 'Too many wrong codes. Start again.',
       'ilink.qrStatus.binded_redirect': 'This WeChat is already bound to the bot; no need to scan again.',
+      'ilink.qrStatus.failed': 'QR binding did not finish. Start again.',
       'field.botRemove': 'Remove bot',
       'auth.title': 'Authorization',
       'auth.hint': 'Unauthorized conversations of this workspace receive a one-time authorization code; enter it to authorize that user or group in this workspace. A grant applies only to its workspace.',
@@ -738,16 +740,25 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState(null)
       const [code, setCode] = useState('')
       const timer = useRef(null)
+      const activeSession = useRef(null)
 
       const stopTimer = () => {
         if (timer.current !== null) { clearTimeout(timer.current); timer.current = null }
       }
-      useEffect(() => stopTimer, [])
+      // Unmounting the component (platform switch, page reload) ends the Host's polling loop.
+      useEffect(() => () => {
+        stopTimer()
+        const id = activeSession.current
+        activeSession.current = null
+        if (id) { void call('ilinkQrCancel', { sessionId: id }).catch(() => {}) }
+      }, [])
       const apply = (value) => {
         if (!alive.current || !value) return
+        activeSession.current = value.sessionId ?? null
         setSession(value)
         if (value.status === 'confirmed' && value.ilinkBotId) {
           stopTimer()
+          activeSession.current = null
           onConfirmed({ ilinkBotId: value.ilinkBotId, botToken: value.botToken ?? '' })
           return
         }
@@ -755,6 +766,9 @@ window.__ModuleLoader__.load({
           stopTimer()
           timer.current = setTimeout(() => { void refresh(value.sessionId) }, 1500)
           if (timer.current?.unref) timer.current.unref()
+        }
+        if (value.status !== 'wait' && value.status !== 'scaned' && value.status !== 'need_verifycode') {
+          activeSession.current = null
         }
       }
       const refresh = async (sessionId) => {
@@ -807,6 +821,7 @@ window.__ModuleLoader__.load({
       const cancel = async () => {
         const current = session
         stopTimer()
+        activeSession.current = null
         setSession(null); setCode(''); setError(null)
         if (!current) return
         try { await call('ilinkQrCancel', { sessionId: current.sessionId }) } catch {}
@@ -846,9 +861,11 @@ window.__ModuleLoader__.load({
         status === 'confirmed'
           ? h('p', { className: 'wsa-notice', role: 'status' }, t('ilink.qrConfirmed', { botId: session.ilinkBotId }))
           : null,
-        status === 'expired' || status === 'verify_code_blocked' || status === 'binded_redirect'
+        ['expired', 'verify_code_blocked', 'binded_redirect'].includes(status)
           ? h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, t(`ilink.qrStatus.${status}`))
-          : null,
+          : status === 'failed'
+            ? h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, t('ilink.qrStatus.failed'))
+            : null,
         error ? h('p', { className: 'wsa-error', role: 'alert' }, error) : null,
       )
     }

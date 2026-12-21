@@ -130,6 +130,11 @@ test('ilink QR login: expired, blocked and already-bound QR sessions stop pollin
   }
 })
 
+test('ilink QR login: a QR response without qrcode_img_content is rejected instead of showing the poll key', async () => {
+  const login = createIlinkQrLogin({ fetchImpl: async () => textResponse(JSON.stringify({ qrcode: 'QR1' })) })
+  await assert.rejects(() => login.start(), /no qrcode_img_content/)
+})
+
 test('ilink QR login: a failed QR fetch rejects and cancel stops the session', async () => {
   const failing = createIlinkQrLogin({ fetchImpl: async () => textResponse('{}', { ok: false, status: 500 }) })
   await assert.rejects(() => failing.start(), /ilink get_bot_qrcode/)

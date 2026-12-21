@@ -363,7 +363,7 @@ a model's `reasoningEffort`) keeps the value the raw row carried.
 Saving a config restarts the plugin (the Config has no volatile fields); runs in
 progress go through the normal recovery path. The RPC channel requires an
 authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`,
-`requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`. `describe`
+`requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`, `ilinkQrStart`, `ilinkQrStatus`, `ilinkQrVerify`, `ilinkQrCancel`. The four `ilinkQr*` endpoints run the WeChat iLink QR-code login; an unknown session is refused with `superagent/ilink-qr-unknown`. `describe`
 includes the plugin update snapshot (`update`: supported, current, latest, available, checkedAt, error)
 and `checkUpdate` / `updatePlugin` return the same snapshot; `updatePlugin` rejects with
 `superagent/update-unsupported` for a non-Git install and `superagent/update-failed` when the
