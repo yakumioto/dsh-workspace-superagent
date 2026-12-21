@@ -281,7 +281,7 @@ npm run lint    # static checks with oxlint
 npm run check   # syntax checks, unit tests and lint
 ```
 
-CI runs `npm test` and then `npm run lint` on every push and pull request
+CI runs `npm test` and then `npm run lint` on pushes to `main` and on every pull request
 (`.github/workflows/ci.yml`). Lint uses the single `.oxlintrc.json` configuration
 at the repository root; the defaults check `lib/`, `client.js` and `test/`.
 
