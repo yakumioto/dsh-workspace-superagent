@@ -4,8 +4,9 @@ import { createRepo } from '../lib/store/repo.js'
 import { createService } from '../lib/core/service.js'
 import {
   parseVersion, formatTag, compareVersions, isValidVersion, releaseNotes,
-  createReleaseManager,
+  checkPreMergeVersion, createReleaseManager,
 } from '../lib/core/release.js'
+import { versionFixEvent, VERSION_EVENT_KIND } from '../lib/core/readiness.js'
 
 function memoryDomain() {
   const tables = new Map()
@@ -68,6 +69,51 @@ test('version helpers: v0.0.0 semver parsing, ordering and tag formatting', () =
   assert.equal(compareVersions('0.2.0', '0.10.0') < 0, true, 'numeric, not lexical')
   assert.equal(compareVersions('1.0.0', '0.99.99') > 0, true)
   assert.equal(compareVersions('0.2.0', '0.2.0'), 0)
+})
+
+test('pre-merge version check: the version must be higher than the latest vX.Y.Z tag', () => {
+  assert.deepEqual(
+    checkPreMergeVersion({ version: '0.6.0', tags: [{ name: 'v0.4.0' }, { name: 'v0.5.0' }] }),
+    { ok: true, version: '0.6.0', latestTag: 'v0.5.0' },
+  )
+  assert.deepEqual(
+    checkPreMergeVersion({ version: '0.5.0', tags: [{ name: 'v0.5.0' }] }),
+    { ok: false, reason: 'version-not-bumped', version: '0.5.0', latestTag: 'v0.5.0' },
+  )
+  assert.equal(checkPreMergeVersion({ version: '0.4.0', tags: [{ name: 'v0.5.0' }] }).ok, false, 'lower is refused too')
+  assert.deepEqual(
+    checkPreMergeVersion({ version: '0.5.0', tags: [] }),
+    { ok: true, version: '0.5.0', latestTag: null },
+    'with no tag yet any valid version passes',
+  )
+  assert.deepEqual(
+    checkPreMergeVersion({ version: '1.2', tags: [] }),
+    { ok: false, reason: 'version-invalid', version: '1.2' },
+  )
+})
+
+test('pre-merge version event: bound to the head and the failed version check, asks for a bump', () => {
+  const prTicket = { number: 9, title: 'PR', headSha: 'head-1', branch: 'agent/issue-7', lastObservedVersion: 'v1' }
+  const facts = { headRefOid: 'head-1', headRefName: 'agent/issue-7', baseRefName: 'main' }
+  const check = { ok: false, reason: 'version-not-bumped', version: '0.5.0', latestTag: 'v0.5.0' }
+  const event = versionFixEvent({ repository: 'o/r', prTicket, facts, check })
+  assert.equal(event.kind, VERSION_EVENT_KIND)
+  assert.equal(event.objectType, 'pr')
+  assert.equal(event.number, 9)
+  assert.equal(event.headSha, 'head-1')
+  assert.equal(event.baseRef, 'main')
+  assert.match(event.body, /0\.5\.0/)
+  assert.match(event.body, /v0\.5\.0/)
+  assert.match(event.body, /package\.json/)
+  const same = versionFixEvent({ repository: 'o/r', prTicket, facts, check })
+  assert.equal(event.providerEventId, same.providerEventId)
+  const moved = versionFixEvent({ repository: 'o/r', prTicket, facts: { ...facts, headRefOid: 'head-2' }, check })
+  assert.notEqual(event.providerEventId, moved.providerEventId)
+  const tagged = versionFixEvent({
+    repository: 'o/r', prTicket, facts,
+    check: { ...check, latestTag: 'v0.5.1' },
+  })
+  assert.notEqual(event.providerEventId, tagged.providerEventId)
 })
 
 test('release notes name the merged PR, linked issue and PR body without closing keywords', () => {

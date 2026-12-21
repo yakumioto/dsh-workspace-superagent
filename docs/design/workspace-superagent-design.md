@@ -279,7 +279,7 @@ RunRunner：
 - 来源判定：PR 的 `headRef` 匹配插件工具已确认的 `CallIntent`，**或**匹配本工作区某个 work Run 的 `branch`（例如 `agent/issue-N`），即判定内部 PR。**不能**仅凭作者或正文引用判定；分支匹配只认本插件创建的 Run 分支。
 - 事件与回执谁先到都合并到同一张 PR Ticket：以 `(forge, repository, prNumber)` 定位；回执丢失时先查平台。已存在的 external PR Ticket 会在后续事件到达时按上述规则升级为内部；分支匹配的 PR 补写 `branch`/`worktreeId` 并与对应 Issue Ticket 建立 `implements`/`implemented-by` 双向链接。
 - 三类 PR：
-  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败、或 readiness 轮询发现 PR 与基线分支冲突（`pr_conflict_detected`）时触发新 Worker 在原分支修复。
+  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败、readiness 轮询发现 PR 与基线分支冲突（`pr_conflict_detected`）或版本未递增（`pr_version_missing`）时触发新 Worker 在原分支修复。
   - 外部（无匹配，确认由插件外提交者创建）→ 独立建票，可启动审查 Worker（detached 目录，权限与工具与 work Run 相同，行为由 `prompts.review` 说明）。
   - 外部引用 Issue → 关联两票据，提示已有实现并核对是否重复开发。
 - Review / CI 事件触发新 Run 前先读最新讨论与提交，避免重复处理已解决意见或过期 CI 结果（需求 §4.3）。

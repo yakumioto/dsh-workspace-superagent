@@ -209,6 +209,9 @@ same conversation with a one-time code:
   created the Issue (IM-created only; a developer-created Issue just gets comment + label). The
   Issue is never closed by the plugin: the PR body carries `Closes #<n>`, so the platform closes
   it when a human merges. Readiness is checked on PR events and by a poll (`readinessPollMs`).
+  When release is on, readiness also checks that `package.json` `version` at the PR head is
+  higher than the latest `vX.Y.Z` tag; a PR that does not raise it is not marked ready, gets one
+  comment on the PR, and starts a version-bump Run on its branch (`pr_version_missing`).
 - **Conflict repair**: when that poll finds an internal PR with a real merge conflict, it ingests a
   synthetic `pr_conflict_detected` event (id bound to the PR head and base commits) which starts a
   work Run on the PR branch asking the Worker to merge the base branch and resolve the conflict.
@@ -243,8 +246,11 @@ same conversation with a one-time code:
   Release (GitHub Release / GitLab Release / Gitea Release) with notes built from the PR title,
   its linked Issue and the PR description. Strong validation: the version must be higher than
   every existing `vX.Y.Z` tag; a merge that does not raise the version is blocked — no tag, no
-  release — and a comment is posted on the PR explaining why. Nothing is guessed: an invalid or
-  missing version blocks the same way. Every write goes through a durable release record
+  release — and a comment is posted on the PR explaining why. The same check runs before the
+  merge in readiness (see Processed marker), so a missing or invalid version is caught on the PR
+  instead of after the merge; a blocked merge is fixed by a follow-up PR that raises the version
+  and merges. Nothing is guessed: an invalid or missing version blocks the same way. Every write
+  goes through a durable release record
   (`pending → tagged → released` or `blocked`), so a restart or the next poll resumes a half-done
   release instead of duplicating a tag or a Release. A tag at another commit is never moved.
   Turn `release: false` off in the workspace card to disable it.
