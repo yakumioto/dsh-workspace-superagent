@@ -1156,6 +1156,72 @@ test('prompt collapse labels exist in both locales', () => {
   assert.notEqual(zh['prompts.collapse'], en['prompts.collapse'])
 })
 
+test('release toggle is on by default on the workspace card and saves an explicit off', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [
+        { workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', triggerLabels: [] },
+        { workspacePath: '/tmp/w2', repository: 'o/w2', forge: 'github', triggerLabels: [], release: false },
+      ],
+    },
+    revision: 'rev-1',
+    writable: true,
+    options: { workspaces: [{ id: 'w1', path: '/tmp/w1' }, { id: 'w2', path: '/tmp/w2' }], presets: [{ id: 'standard' }] },
+    credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+  }
+  const saves = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') { saves.push(payload); state.revision = `rev-${saves.length + 1}`; return { ok: true, value: { saved: true } } }
+    return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
+  })
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  // Expand the first card; the toggle is checked because release defaults on.
+  findAll(tree, node => node.type === 'button' && typeof node.props?.onClick === 'function' && node.props?.['aria-controls']).at(0).props.onClick()
+  tree = await react.render(element)
+  const first = field(tree, 0, 'release')
+  assert.ok(first, 'release toggle is rendered on the workspace card')
+  assert.equal(first.props.checked, true)
+  const second = field(tree, 1, 'release')
+  assert.equal(second.props.checked, false, 'explicitly disabled workspace shows unchecked')
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'field.releaseHint').length > 0)
+
+  // Turn release off on the first workspace and save.
+  first.props.onChange({ currentTarget: { checked: false } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].config.workspaces[0].release, false)
+  assert.equal(saves[0].config.workspaces[1].release, false)
+})
+
+test('release locale strings exist in both languages', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    for (const key of ['field.release', 'field.releaseHint']) {
+      assert.equal(typeof dict[key], 'string', key)
+      assert.notEqual(dict[key], '', key)
+    }
+  }
+  assert.notEqual(zh['field.release'], en['field.release'])
+})
+
 const UPDATE_INFO = {
   supported: true,
   repository: 'yakumioto/dsh-workspace-superagent',
