@@ -46,7 +46,7 @@ test('adapter ACKs before business handling and dedupes by frame messageId', asy
 })
 
 test('adapter rejects connect failure with failed status and does not call onInbound for non-text', async () => {
-  const { client, calls } = fakeClientFactory()
+  const { client } = fakeClientFactory()
   client.connected = false
   const adapter = createDingtalkAdapter({ loadCredentials: async () => ({ clientId: 'id', clientSecret: 's' }), clientFactory: () => client })
   // keep retry timers from leaking in the test
