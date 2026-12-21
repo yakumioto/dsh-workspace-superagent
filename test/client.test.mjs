@@ -1343,3 +1343,79 @@ test('update locale strings exist in both languages', () => {
   }
   assert.notEqual(zh['update.apply'], en['update.apply'])
 })
+
+test('workspace path is chosen from DSH workspaces and named by their titles', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      workspaces: [
+        { workspacePath: '/tmp/w1', repository: 'o/r1', forge: 'github', triggerLabels: [] },
+        { workspacePath: '/tmp/legacy', repository: 'o/r2', forge: 'github', triggerLabels: [] },
+      ],
+    },
+    revision: 'r1',
+    writable: true,
+    options: {
+      workspaces: [
+        { id: 'w1', path: '/tmp/w1', title: 'Alpha' },
+        { id: 'w2', path: '/tmp/w2', title: 'Beta' },
+      ],
+    },
+    credentials: {},
+    status: {
+      ready: true,
+      bindings: [{ workspaceId: 'w1', workspacePath: '/tmp/w1', repository: 'o/r1', mainSessionId: 's1' }],
+      activeRuns: 0,
+      queuedRuns: 0,
+      bots: [],
+    },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  const select0 = field(tree, 0, 'workspacePath')
+  assert.equal(select0.type, 'select')
+  const options0 = findAll(select0, node => node.type === 'option')
+  assert.deepEqual(options0.map(option => [option.props.value, textOf(option.props.children)]), [
+    ['', 'field.workspacePathPlaceholder'],
+    ['/tmp/w1', 'Alpha'],
+    ['/tmp/w2', 'Beta'],
+  ])
+
+  // A saved path that is no longer a DSH workspace stays selectable so the
+  // dropdown never silently clears it.
+  const select1 = field(tree, 1, 'workspacePath')
+  assert.equal(select1.props.value, '/tmp/legacy')
+  assert.equal(findAll(select1, node => node.type === 'option' && node.props?.value === '/tmp/legacy').length, 1)
+
+  // Card titles and bound-workspace status use the DSH workspace title.
+  const titles = findAll(tree, node => node.props?.className === 'wsa-rowtitle' && textOf(node.props.children).includes(' — '))
+  assert.ok(textOf(titles[0].props.children).includes('Alpha'))
+  assert.equal(textOf(titles[0].props.children).includes('/tmp/w1'), false)
+  assert.ok(textOf(titles[1].props.children).includes('/tmp/legacy'))
+  assert.ok(findAll(tree, node => node.props?.className === 'wsa-rowsub' && textOf(node.props.children).includes('Alpha')).length > 0)
+
+  select0.props.onChange({ currentTarget: { value: '/tmp/w2' } })
+  tree = await react.render(element)
+  assert.equal(field(tree, 0, 'workspacePath').props.value, '/tmp/w2')
+})
+
+test('workspace locale strings exist in both languages', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    for (const key of ['field.workspacePath', 'field.workspacePathHint', 'field.workspacePathPlaceholder', 'field.workspacePathMissing', 'workspace.unnamed']) {
+      assert.equal(typeof dict[key], 'string', key)
+      assert.notEqual(dict[key], '', key)
+    }
+  }
+})
