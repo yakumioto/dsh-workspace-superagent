@@ -181,6 +181,11 @@ same conversation with a one-time code:
   created the Issue (IM-created only; a developer-created Issue just gets comment + label). The
   Issue is never closed by the plugin: the PR body carries `Closes #<n>`, so the platform closes
   it when a human merges. Readiness is checked on PR events and by a poll (`readinessPollMs`).
+- **Conflict repair**: when that poll finds an internal PR with a real merge conflict, it ingests a
+  synthetic `pr_conflict_detected` event (id bound to the PR head and base commits) which starts a
+  work Run on the PR branch asking the Worker to merge the base branch and resolve the conflict.
+  Repeated polls of the same head/base are deduped; a new head or base asks again. A conflict
+  reported for a superseded head is ignored.
 - **Run / Worker**: every Run creates a brand-new Session through `ctx.agents.create` (the
   plugin holds the `AgentHandle` to `dispose()` it), moves it into `.worktrees/<slug>` with
   `workingDirectory.set`, sends the event/ticket/history prompt, and records `turn/end` +

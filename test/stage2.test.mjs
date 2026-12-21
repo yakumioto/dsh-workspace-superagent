@@ -4,6 +4,7 @@ import { matchPrIntent, hasUnresolvedPrIntent, issueRefsInPr, intentMatchesPr } 
 import { evaluateAdmission, afterRunEnd, failureCount, isFailureRun, isNewerVersion, isOlderVersion } from '../lib/core/ticket-logic.js'
 import { createRepo } from '../lib/store/repo.js'
 import { createRouter } from '../lib/core/router.js'
+import { CONFLICT_EVENT_KIND } from '../lib/core/readiness.js'
 import { createWorktreeManager } from '../lib/core/worktrees.js'
 
 function memoryDomain() {
@@ -419,4 +420,22 @@ test('reclaim: an unmerged close keeps the worktree retained', async () => {
   const res = await manager.evaluateReclaim(binding, rec)
   assert.equal(res.state, 'retained')
   assert.match(res.reason, /not delivered/)
+})
+
+test('events: a conflict detected for a superseded head never starts a repair Run', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  await repo.tickets.put('w1|o/r|pr|8', {
+    ticketId: 'w1|o/r|pr|8', workspaceId: 'w1', objectType: 'pr', number: 8, repository: 'o/r',
+    state: 'waiting_external', externalState: 'open', source: { kind: 'run', runId: 'r1' }, labels: [],
+    headSha: 'new-sha', branch: 'agent/issue-1', lastObservedVersion: '2026-01-05T00:00:00Z', createdAt: 't', updatedAt: 't',
+  })
+  let runs = 0
+  const router = createRouter({ repo, createRun: async () => { runs += 1; return { runId: 'r2' } } })
+  const res = await router.handleEvent(binding, {
+    providerEventId: 'conflict-old', repository: 'o/r', objectType: 'pr', number: 8, kind: CONFLICT_EVENT_KIND,
+    version: 'conflict:old-sha:base-1', headSha: 'old-sha', baseRef: 'main', labels: [],
+  })
+  assert.equal(runs, 0)
+  assert.equal(res.reason, 'stale-version')
 })
