@@ -83,6 +83,24 @@ test('forge readiness: GitLab MR has_conflicts + head_pipeline become hasConflic
   assert.equal(c.ciState, 'pending')
 })
 
+test('forge readiness: GitLab baseRefOid is the target branch head, not the merge-base', async () => {
+  const { fetchImpl, calls } = recorder((call) => {
+    if (call.url.includes('/repository/branches/main')) return { body: { name: 'main', commit: { id: 'base-head' } } }
+    return {
+      body: {
+        iid: 5, title: 't', web_url: 'u', state: 'opened', merged_at: null,
+        source_branch: 'agent/issue-1', target_branch: 'main', sha: 'sha-1', description: 'd',
+        updated_at: '2026-01-01T00:00:00Z', has_conflicts: true, draft: false,
+        diff_refs: { base_sha: 'merge-base', head_sha: 'sha-1', start_sha: 'merge-base' },
+      },
+    }
+  })
+  const forge = createGitlabForge({ baseUrl: 'http://g/api/v4', token: async () => 't', fetchImpl })
+  const pr = await forge.viewPr('g/p', 5)
+  assert.equal(pr.baseRefOid, 'base-head')
+  assert.ok(calls.some(c => c.url.includes('/repository/branches/main')))
+})
+
 test('forge readiness: Gitea pull mergeable + combined commit status become hasConflicts/ciState', async () => {
   const { fetchImpl, calls } = recorder((call) => {
     if (call.url.includes('/commits/') && call.url.endsWith('/status')) return { body: { state: 'success' } }
@@ -110,6 +128,36 @@ test('forge readiness: Gitea pull mergeable + combined commit status become hasC
   })
   const p = await noStatus.viewPr('o/r', 6)
   assert.equal(p.hasConflicts, true)
+})
+
+test('forge readiness: GitHub viewPr only requests gh pr view fields gh actually supports', async () => {
+  // gh 2.101 rejects the obsolete `merged` field, which used to make every
+  // readiness read throw and silently blocked the processed marker and
+  // conflict detection. Reject unknown fields like the real CLI does.
+  const supported = new Set([
+    'number', 'title', 'url', 'state', 'mergedAt', 'isDraft', 'mergeable', 'statusCheckRollup',
+    'headRefName', 'headRefOid', 'baseRefName', 'baseRefOid', 'body', 'updatedAt',
+  ])
+  const run = async (argv) => {
+    const index = argv.indexOf('--json')
+    const fields = String(argv[index + 1] ?? '').split(',')
+    const unknown = fields.find(field => !supported.has(field))
+    if (unknown) return { code: 1, stderr: `Unknown JSON field: "${unknown}"`, stdout: '' }
+    return {
+      code: 0, stderr: '',
+      stdout: JSON.stringify({
+        number: 3, title: 't', url: 'u', state: 'OPEN', mergedAt: '2026-01-02T00:00:00Z', isDraft: false,
+        mergeable: 'MERGEABLE', statusCheckRollup: [], headRefName: 'agent/issue-1', headRefOid: 'sha-1',
+        baseRefName: 'main', baseRefOid: 'base-1', body: 'd', updatedAt: 't',
+      }),
+    }
+  }
+  const forge = createGithubForge(run)
+  const pr = await forge.viewPr('o/r', 3)
+  assert.equal(pr.merged, true)
+  assert.equal(pr.hasConflicts, false)
+  assert.equal(pr.ciState, 'none')
+  assert.equal(pr.baseRefOid, 'base-1')
 })
 
 test('forge readiness: GitHub mergeable + statusCheckRollup become hasConflicts/ciState', async () => {

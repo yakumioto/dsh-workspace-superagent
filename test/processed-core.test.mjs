@@ -133,10 +133,41 @@ test('readiness watcher: polls open internal PRs and marks the linked Issue only
   assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
   assert.equal(forge.calls.labels.length, 1)
   assert.equal(replies.length, 1)
-  // once processed the watcher stops looking at the PR
-  const before = views
+  // A processed Issue is never marked again, but the watcher still checks the
+  // PR for a later merge conflict that needs a repair Run.
   await watcher.poll()
-  assert.equal(views, before)
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
+  assert.equal(forge.calls.labels.length, 1)
+  assert.equal(replies.length, 1)
+})
+
+test('readiness watcher: a conflicting PR dispatches one conflict-repair event bound to head and base', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.headSha = 'head-1'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = {
+    async viewPr() {
+      return {
+        number: 9, state: 'open', merged: false, draft: false, hasConflicts: true, ciState: 'pass', url: 'u',
+        headRefOid: 'head-1', baseRefOid: 'base-1', headRefName: 'agent/issue-7', baseRefName: 'main',
+      }
+    },
+  }
+  const ingested = []
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, ingest: async (bindingArg, event) => ingested.push(event) })
+  await watcher.poll()
+  await watcher.poll()
+  assert.equal(ingested.length, 2, 'the watcher keeps reporting the same conflict; the router dedupes it')
+  assert.equal(ingested[0].kind, 'pr_conflict_detected')
+  assert.equal(ingested[0].number, 9)
+  assert.equal(ingested[0].headSha, 'head-1')
+  assert.equal(ingested[0].baseRef, 'main')
+  assert.equal(ingested[0].providerEventId, ingested[1].providerEventId)
+  assert.match(ingested[0].body, /conflict/i)
 })
 
 test('readiness watcher: ignores external PRs and closed Issues', async () => {
@@ -302,4 +333,35 @@ test('afterRunEnd: a processed Issue stays processed even when an in-flight Run 
   for (const run of [{ status: 'succeeded' }, { status: 'failed', error: 'x' }, { status: 'waiting' }, { status: 'interrupted' }]) {
     assert.equal(afterRunEnd(ticket, run, { retryLimit: 3 }).state, 'processed')
   }
+})
+
+test('router: a detected conflict starts one work Run on the PR branch; identical repeated polls are deduped', async () => {
+  const { conflictFixEvent } = await import('../lib/core/readiness.js')
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.state = 'waiting_external'
+  pr.branch = 'agent/issue-7'
+  pr.headSha = 'head-1'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}`, ...args } } })
+  const facts = { state: 'open', merged: false, hasConflicts: true, headRefOid: 'head-1', baseRefOid: 'base-1', baseRefName: 'main' }
+  const event = conflictFixEvent({ repository: 'o/r', prTicket: pr, facts })
+  const first = await router.handleEvent(binding, event)
+  assert.equal(first.admit, true)
+  assert.equal(created.length, 1)
+  assert.equal(created[0].ticket.ticketId, pr.ticketId)
+  assert.equal(created[0].branch, 'agent/issue-7')
+  assert.equal(created[0].purpose, 'work')
+  // the same head/base conflict polled again is a duplicate event
+  const again = await router.handleEvent(binding, event)
+  assert.equal(again.duplicate, true)
+  assert.equal(created.length, 1)
+  // a new base commit is a new conflict fact and may start a new Run
+  const moved = conflictFixEvent({ repository: 'o/r', prTicket: pr, facts: { ...facts, baseRefOid: 'base-2' } })
+  const next = await router.handleEvent(binding, moved)
+  assert.equal(next.admit, true)
+  assert.equal(created.length, 2)
 })

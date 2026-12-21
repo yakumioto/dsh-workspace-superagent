@@ -46,7 +46,8 @@ GitHub「Creating a label」与 `issues.addLabels` 的 422 行为。
 - 平台没有「PR 变为可合并」的专门事件，`mergeable` 还是异步计算的；Gitea 连 CI 状态都没有
   webhook。因此采用「PR 相关 webhook 触发即时检查 + 定时轮询（`readinessPollMs`，默认 60s）」。
 - 检查范围：`source.kind === 'run'` 且未关闭/未合并的内部 PR Ticket，且它链接的 Issue 尚未
-  `processed.complete`。外部 PR 与已关闭 Issue 一律跳过。
+  `processed.complete`。外部 PR、已关闭 Issue 与草稿 PR 一律跳过。已 `processed.complete` 的
+  Issue 仍会继续检查其 PR 是否与基线分支冲突（见 §7），但不会重复标记。
 - 「无 CI」的宽限期：新建 PR 时 GitHub 的空 `statusCheckRollup`、GitLab 的 `head_pipeline: null`
   都可能只是 CI 尚未注册。因此 `ciState === 'none'` 只在 PR 创建满 `NO_CI_GRACE_MS`（60s）后
   才算就绪；宽限期内继续等。真正没有 CI 的项目会在宽限期后被标记。
@@ -74,3 +75,15 @@ GitHub「Creating a label」与 `issues.addLabels` 的 422 行为。
   本人的 `gh` 账号，人的评论仍应触发的语义不变。
 - `processed` 的 Issue 不再准入任何 Run（状态检查 `ticket-not-pending`），因此标记之后平台回发
   的自身标签/评论 webhook 不会造成循环。
+
+## 7. 冲突修复（2026-12-21 补充）
+
+合并冲突不再只当作「未就绪」：readiness 轮询对内部 PR 调用 `viewPr`，当
+`hasConflicts === true`（且非草稿、未关闭/合并、有链接的 Issue）时，生成合成事件
+`pr_conflict_detected`（`lib/core/readiness.js` 的 `conflictFixEvent`）交给同一个 router。
+事件 id 绑定 PR head 与基线分支 head（`readiness:conflict:<repo>:pr:<n>:<head>:<base>`），
+相同 head/base 的重复轮询被去重，新的 head 或 base 会再次派发；旧 head 的冲突事件按过期事件
+忽略。该 kind 已加入内部 PR 的触发集合，经准入后在同一 PR 分支上启动 work Run，Worker 收到
+事件正文（合并基线分支、解决冲突、运行检查、提交并推送）。本次同时修复了 GitHub
+`gh pr view --json` 请求已不存在的 `merged` 字段导致 `viewPr` 总是抛错的问题（改为由
+`state`/`mergedAt` 推导）。

@@ -100,6 +100,7 @@ async function harness({ purpose = 'work' } = {}) {
   let log = () => {}
   let runner
   const delivered = []
+  const deliveredPrompts = []
   const host = {
     async createWorker({ sessionId, setup }) {
       const agent = {
@@ -114,8 +115,9 @@ async function harness({ purpose = 'work' } = {}) {
         async dispose() { events.push('dispose') },
       }
     },
-    deliver(agent) {
+    deliver(agent, message) {
       delivered.push(String(agent.id))
+      deliveredPrompts.push(String(message ?? ''))
       void runner.receiveReport(String(agent.id), { status: 'succeeded', summary: 'done' })
       ctx.emit('session/event', { id: String(agent.id) }, {
         type: 'turn/end', data: { reason: { kind: 'completed' } },
@@ -128,7 +130,7 @@ async function harness({ purpose = 'work' } = {}) {
     finishRun: async (_runId, outcome) => { events.push(`finish:${outcome.status}`) },
   })
   return {
-    runner, repo, run, ticket, registered, released, events, runCalls, delivered, appended, presetCalls,
+    runner, repo, run, ticket, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
     restricted: () => restricted,
     setRunCommand(next) { runCommand = next },
     setLog(next) { log = next },
@@ -184,4 +186,20 @@ test('runner: a failed git common dir lookup or registration only logs and leave
     assert.equal(status, 'succeeded', mode)
     assert.ok(logs.some(l => /git common dir/.test(l)), mode)
   }
+})
+
+test('runner: the Worker prompt carries the triggering event body stored in the event payload', async () => {
+  const h = await harness({ purpose: 'work' })
+  const body = 'PR #9 has merge conflicts with main. Merge the latest main and resolve them.'
+  await h.repo.events.put('w1|ev-1', {
+    eventId: 'w1|ev-1', workspaceId: 'w1', providerEventId: 'ev-1', kind: 'pr_conflict_detected',
+    objectType: 'pr', number: 9, version: 'v1', receivedAt: 't', status: 'pending',
+    payload: { kind: 'pr_conflict_detected', objectType: 'pr', number: 9, body, repository: 'o/r' },
+  })
+  await h.repo.runs.put(h.run.runId, { ...h.run, triggerEventIds: ['w1|ev-1'] })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.equal(h.deliveredPrompts.length, 1)
+  assert.match(h.deliveredPrompts[0], /pr_conflict_detected/)
+  assert.match(h.deliveredPrompts[0], /merge conflicts with main/)
 })
