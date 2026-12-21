@@ -180,7 +180,7 @@ same conversation with a one-time code:
   created with the workspace path as `cwd`, kept out of the Workspace's session membership until
   its first turn starts (so the GUI's "New Session" blank-session reuse never picks it), and then
   attached to its repository Workspace under the title `SuperAgent Main · <repository>`. Worker
-  Sessions are titled `SuperAgent Worker|Review <Issue|PR> #<n> · <ticket title>` and join the
+  Issues are titled `WSA#<n> - <ticket title>` and PRs `WSA!<n> - <ticket title>`; they join the
   same Workspace on their first turn. If a bound Main Session already contains a human GUI message, or a human archived it,
   the next start replaces it with a fresh dedicated Main Session instead of delivering IM into
   it; a human's own GUI sessions are never used for IM delivery.
