@@ -135,7 +135,7 @@ test('a freshly created Main Session is not a member of the workspace blank-sess
 })
 
 test('the GUI New Session never takes over the Main Session, even before the first IM message', async () => {
-  const { service, workspace, guiNewSession } = await makeService()
+  const { service, guiNewSession } = await makeService()
   const main = await service.ensureMain(service.repo.bindingOf('w1'))
   const human = await guiNewSession()
   assert.notEqual(human, main.id)

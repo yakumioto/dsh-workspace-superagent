@@ -316,8 +316,7 @@ test('readiness watcher: an empty CI result is not treated as "no CI" before the
   pr.createdAt = new Date(1000).toISOString()
   await repo.tickets.put(issue.ticketId, issue)
   await repo.tickets.put(pr.ticketId, pr)
-  let views = 0
-  const forge = { async viewPr() { views += 1; return { number: 9, state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'none', url: 'u' } }, async comment() { return {} }, async addLabel() {} }
+  const forge = { async viewPr() { return { number: 9, state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'none', url: 'u' } }, async comment() { return {} }, async addLabel() {} }
   const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
   const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, now: () => 30_000 })
   await watcher.poll()
