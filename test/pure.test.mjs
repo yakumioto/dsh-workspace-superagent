@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { evaluateAdmission, stateAfterEvent, isNewerVersion, afterRunEnd } from '../lib/core/ticket-logic.js'
+import { evaluateAdmission, stateAfterEvent, isNewerVersion } from '../lib/core/ticket-logic.js'
 import { normalizeDingtalkFrame } from '../lib/im/dingtalk.js'
 import { authorizationTarget, isAuthorizedByGrants } from '../lib/im/types.js'
 import { redact } from '../lib/util/redact.js'

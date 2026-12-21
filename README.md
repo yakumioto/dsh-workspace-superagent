@@ -271,11 +271,19 @@ experiments/stage2/   stage-2 harness: external review, anomalies, crash recover
 experiments/stage3/   stage-3 harness: real local Gitea e2e, real local GitLab CE e2e, GitLab stub
 ```
 
-## Test
+## Test and lint
+
+Node 24.22.3 or newer is required (`engines.node` in `package.json`).
 
 ```bash
-npm test
+npm test        # unit tests (node --test)
+npm run lint    # static checks with oxlint
+npm run check   # syntax checks, unit tests and lint
 ```
+
+CI runs `npm test` and then `npm run lint` on every push and pull request
+(`.github/workflows/ci.yml`). Lint uses the single `.oxlintrc.json` configuration
+at the repository root; the defaults check `lib/`, `client.js` and `test/`.
 
 Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk
 adapter contract (ACK-first, frame messageId dedupe), the WeChat iLink adapter contract
