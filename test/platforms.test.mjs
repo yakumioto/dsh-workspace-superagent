@@ -164,3 +164,81 @@ test('github forge poll: issues+PR snapshots, comments, reviews and checks via g
   assert.deepEqual(result.reviews.map(r => [r.reviewId, r.reviewState]), [[31, 'approved']])
   assert.deepEqual(result.checks.map(c => [c.checkName, c.conclusion]), [['ci', 'failure'], ['legacy', 'success']])
 })
+
+// ---- release support on the three ForgePorts ------------------------------
+
+test('gitea forge release support: file raw content, tags, release and merge commit', async () => {
+  const { fetchImpl, calls } = recorder((call) => {
+    if (call.url.includes('/contents/package.json')) return { body: { content: Buffer.from('{"version":"0.2.0"}').toString('base64'), encoding: 'base64' } }
+    if (call.url.includes('/tags') && call.method === 'GET') return { body: [{ name: 'v0.1.0', commit: { sha: 's1' } }] }
+    if (call.url.endsWith('/tags') && call.method === 'POST') return { body: { name: 'v0.2.0', commit: { sha: 's2' } } }
+    if (call.url.includes('/releases') && call.method === 'GET') return { body: [] }
+    if (call.url.includes('/releases') && call.method === 'POST') return { body: { html_url: 'u-release', tag_name: 'v0.2.0', name: 'Release v0.2.0', body: 'n' } }
+    if (call.url.includes('/pulls/9')) return { body: { merge_commit_sha: 'merge-sha' } }
+    return { body: {} }
+  })
+  const forge = createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl })
+  assert.equal(await forge.getFile('o/r', 'package.json', 'merge-sha'), '{"version":"0.2.0"}')
+  assert.deepEqual(await forge.listTags('o/r'), [{ name: 'v0.1.0', sha: 's1' }])
+  const tag = await forge.createTag('o/r', { name: 'v0.2.0', sha: 's2', message: 'Release v0.2.0' })
+  assert.equal(tag.name, 'v0.2.0')
+  const created = await forge.createRelease('o/r', { tag: 'v0.2.0', title: 'Release v0.2.0', notes: 'n' })
+  assert.equal(created.url, 'u-release')
+  assert.equal(await forge.findRelease('o/r', 'v0.2.0'), null, 'missing release is null, not an error')
+  assert.equal(await forge.getMergeCommit('o/r', 9), 'merge-sha')
+  assert.ok(calls.some(c => c.url.includes('/contents/package.json') && c.url.includes('ref=merge-sha')))
+})
+
+test('gitlab forge release support: files, tags, release and merge commit', async () => {
+  const { fetchImpl, calls } = recorder((call) => {
+    if (call.url.includes('/repository/files/package.json/raw')) return { body: undefined, raw: '{"version":"0.2.0"}' }
+    if (call.url.includes('/repository/tags') && call.method === 'GET') return { body: [{ name: 'v0.1.0', commit: { id: 's1' } }] }
+    if (call.url.includes('/repository/tags') && call.method === 'POST') return { body: { name: 'v0.2.0', commit: { id: 's2' } } }
+    if (call.url.includes('/releases/') && call.method === 'GET') return { status: 404, body: { message: '404 Release Not Found' } }
+    if (call.url.includes('/releases') && call.method === 'POST') return { body: { tag_name: 'v0.2.0', name: 'Release v0.2.0', description: 'n', _links: { self: 'u-release' } } }
+    if (call.url.includes('/merge_requests/9')) return { body: { merge_commit_sha: 'merge-sha', sha: 'head' } }
+    return { body: {} }
+  })
+  // recorder JSON-encodes the body; patch it to return raw text for the file endpoint.
+  const rawFetch = async (url, init) => {
+    if (String(url).includes('/repository/files/package.json/raw')) {
+      calls.push({ url, method: init?.method ?? 'GET' })
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{"version":"0.2.0"}' }
+    }
+    return fetchImpl(url, init)
+  }
+  const forge = createGitlabForge({ baseUrl: 'http://g/api/v4', token: async () => 't', fetchImpl: rawFetch })
+  assert.equal(await forge.getFile('g/p', 'package.json', 'merge-sha'), '{"version":"0.2.0"}')
+  assert.deepEqual(await forge.listTags('g/p'), [{ name: 'v0.1.0', sha: 's1' }])
+  assert.equal((await forge.createTag('g/p', { name: 'v0.2.0', sha: 's2', message: 'm' })).sha, 's2')
+  assert.equal((await forge.createRelease('g/p', { tag: 'v0.2.0', title: 'Release v0.2.0', notes: 'n' })).url, 'u-release')
+  assert.equal(await forge.findRelease('g/p', 'v0.2.0'), null)
+  assert.equal(await forge.getMergeCommit('g/p', 9), 'merge-sha')
+  assert.ok(calls.some(c => c.url.includes('/repository/files/package.json/raw') && c.url.includes('ref=merge-sha')))
+  assert.ok(calls.some(c => c.url.includes('/repository/tags') && c.method === 'POST' && c.body.tag_name === 'v0.2.0' && c.body.ref === 's2'))
+  assert.ok(calls.some(c => c.url.endsWith('/releases') && c.method === 'POST' && c.body.tag_name === 'v0.2.0'))
+})
+
+test('github forge release support: file raw, branches, tags, tag ref, release and merge commit', async () => {
+  const calls = []
+  const run = async (argv) => {
+    calls.push(argv)
+    const joined = argv.join(' ')
+    const ok = body => ({ code: 0, stderr: '', stdout: typeof body === 'string' ? body : JSON.stringify(body) })
+    if (joined.includes('/contents/package.json')) return ok('{"version":"0.2.0"}')
+    if (joined.includes('/tags?')) return ok([{ name: 'v0.1.0', commit: { sha: 's1' } }])
+    if (joined.includes('/git/refs')) return ok({})
+    if (joined.includes('release create v0.2.0')) return ok('https://x/o/r/releases/v0.2.0\n')
+    if (joined.includes('release view v0.2.0')) return { code: 1, stderr: 'release not found', stdout: '' }
+    if (joined.includes('/pulls/9')) return ok({ merge_commit_sha: 'merge-sha' })
+    return ok({})
+  }
+  const forge = createGithubForge(run)
+  assert.equal(await forge.getFile('o/r', 'package.json', 'merge-sha'), '{"version":"0.2.0"}')
+  assert.deepEqual(await forge.listTags('o/r'), [{ name: 'v0.1.0', sha: 's1' }])
+  assert.equal((await forge.createTag('o/r', { name: 'v0.2.0', sha: 's2', message: 'm' })).name, 'v0.2.0')
+  assert.equal((await forge.createRelease('o/r', { tag: 'v0.2.0', title: 'Release v0.2.0', notes: 'n' })).url, 'https://x/o/r/releases/v0.2.0')
+  assert.equal(await forge.findRelease('o/r', 'v0.2.0'), null)
+  assert.equal(await forge.getMergeCommit('o/r', 9), 'merge-sha')
+  assert.ok(calls.some(argv => argv.join(' ').includes('git/refs') && argv.includes('ref=refs/tags/v0.2.0')))
+})

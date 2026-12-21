@@ -42,6 +42,14 @@ test('worker prompt uses the configured template and renders placeholders', () =
   assert.doesNotMatch(prompt, /superagent_report/)
 })
 
+test('default worker prompt carries the release version rule (editable configuration)', () => {
+  assert.match(DEFAULT_PROMPTS.worker, /package\.json/)
+  assert.match(DEFAULT_PROMPTS.worker, /vX\.Y\.Z/)
+  assert.match(DEFAULT_PROMPTS.worker, /after a human merges/)
+  const prompt = workerPrompt({ binding: { project: { repository: 'o/r' }, policy: { baseBranch: 'main', release: false } } })
+  assert.match(prompt, /package\.json/) // prompts are configuration, not gated on policy
+})
+
 test('review prompt uses the configured review template; empty prompt falls back to the default', () => {
   const custom = workerPrompt({ review: true, prompts: { review: 'REVIEW ONLY {branch}' } })
   assert.match(custom, /REVIEW ONLY agent\/issue-1/)
