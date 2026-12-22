@@ -4,11 +4,11 @@ English | [简体中文](README.md)
 
 Binds DSH workspaces to Git repositories and IM bots; turns messages into Issues, Runs, and pull requests for human review.
 
-A per-workspace resident development assistant for DeepSeek Harness (DSH), with the host range `>=0.2.2-rc.5 <0.4.0-0` declared in `engines.dsh` (the current development and runtime host is 0.3.0-rc.1). One DSH Workspace is one Git project: an IM bot talks to that workspace's resident **Main Session**; Git Issue events that meet the admission policy trigger a fresh **Worker Session** per Run, which works in a plugin-managed worktree and opens a pull request. A human always performs the merge.
+A development assistant per DSH Workspace for DeepSeek Harness (DSH), with the host range `>=0.2.2-rc.5 <0.4.0-0` declared in `engines.dsh` (the current development and runtime host is 0.3.0-rc.1). One DSH Workspace is one Git project: each IM message is handled by a fresh temporary **Main Session** disposed after its turn; Git Issue events that meet the admission policy trigger a fresh **Worker Session** per Run, which works in a plugin-managed worktree and opens a pull request. A human always performs the merge.
 
 Core flow and capabilities:
 
-- **End-to-end main flow** — DingTalk Stream bot → Main Session creates an Issue → admission → Run → Worker opens a GitHub PR → review events trigger a new Worker on the same branch → human merge.
+- **End-to-end main flow** — DingTalk Stream bot → temporary Main Session creates an Issue → admission → Run → Worker opens a GitHub PR → review events trigger a new Worker on the same branch → human merge.
 - **Independent review and anomalies** — external PR review on a detached tree, PR provenance strictly from the CallIntent ledger (receipt-lost merge), event dedupe/stale-version filtering, per-Ticket and per-branch locks with a queued concurrency limit, pending-event merge into one next Run, crash recovery (interrupted + side-effect reconciliation + inbound replay), failure limit and waiting-without-retries, and safe worktree reclamation (never `--force`).
 - **Three Git platforms** — the same core flow on GitHub (`gh`), GitLab (REST v4) and Gitea (REST v1), each with its own ForgePort.
 - **Outbound polling only** — the plugin polls each platform's API (`lib/core/poller.js`, `lib/forge/poll-events.js`); there is no inbound webhook route and no webhook secret.
@@ -78,6 +78,7 @@ Check the profile's `package.json` afterwards: `@local/dsh-workspace-superagent`
   config:
     readinessPollMs: 60000                   # poll internal PRs for mergeability/CI, and re-check blocked worktrees
     pollIntervalMs: 60000                    # poll Git platforms for events (0 disables)
+    mainTimeoutMs: 300000                    # turn timeout of the temporary Main Session (ms)
     prompts:                                 # optional instruction overrides; empty = default
       worker: '...'                          # {repository} {baseBranch} {worktreePath} {branch}
       review: '...'                          # {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}
@@ -114,7 +115,7 @@ One workspace has at most one bot. Bot credentials are stored directly in the bo
 
 Each workspace may configure an optional `proxy` (`http://` or `socks5://`, or `{ url, noProxy? }`; `noProxy` is a comma-separated list of hosts/domain suffixes that stay direct). The workspace's Git platform API (GitLab/Gitea REST, GitHub `gh`), polling/readiness/release, and the plugin's `git`/`gh` subprocesses for that workspace (fetch, push, ls-remote, …) use it; without a proxy nothing changes (environment variables or direct connections as before). The proxy applies only to that workspace's requests and subprocesses and never leaks to another workspace. The workspace card on the configuration page has fields for the proxy URL and the hosts that bypass it.
 
-IM access is controlled by **pairing-code authorization**, not a whitelist. A message from a user or group with no grant is stored but not delivered to the Main Session; the bot replies in the same conversation with a one-time code:
+IM access is controlled by **pairing-code authorization**, not a whitelist. A message from a user or group with no grant is stored but not delivered to a temporary Main Session; the bot replies in the same conversation with a one-time code:
 
 ```
 你还没有权限，请在 DSH「工作区 SuperAgent」配置页输入授权码 XXXXXX，10 分钟内有效。
@@ -123,14 +124,14 @@ IM access is controlled by **pairing-code authorization**, not a whitelist. A me
 - A direct message (`conversationType === '1'`) authorizes its sender (`senderStaffId`).
 - A group message (`conversationType === '2'`) authorizes the whole group (`conversationId`, labelled with `conversationTitle`).
 - Codes are short-lived (10 minutes), single-use, persisted in the storage domain, and reused for the same target while unexpired.
-- An operator enters the code on the configuration page in that workspace's authorization area (owner-only admin RPC `authorize` with the workspace's `workspaceId`); grants are stored per workspace, so renaming the bot keeps them, and can be removed one by one (`revokeGrant` with the same `workspaceId`). A grant applies only to its workspace: the bot of another workspace does not admit the same user or group. The next message from an authorized user or group enters the Main Session immediately.
+- An operator enters the code on the configuration page in that workspace's authorization area (owner-only admin RPC `authorize` with the workspace's `workspaceId`); grants are stored per workspace, so renaming the bot keeps them, and can be removed one by one (`revokeGrant` with the same `workspaceId`). A grant applies only to its workspace: the bot of another workspace does not admit the same user or group. The next message from an authorized user or group is handled immediately by a fresh temporary Main Session.
 - Removing the bot from the config (unbinding or removing the workspace row) deletes its durable bot record together with that workspace's grants and codes; renaming `botId` replaces the record and keeps the grants.
 
 ## Features
 
 ### IM inbound (DingTalk Stream)
 
-Each enabled DingTalk bot connects with `dingtalk-stream`, ACKs the Stream frame synchronously with its `headers.messageId`, dedupes by that key durably, checks the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized target), and delivers an authorized message to the workspace Main Session.
+Each enabled DingTalk bot connects with `dingtalk-stream`, ACKs the Stream frame synchronously with its `headers.messageId`, dedupes by that key durably, checks the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized target), and handles each authorized message in a temporary Main Session.
 
 ### IM inbound (WeChat iLink)
 
@@ -138,7 +139,11 @@ Each enabled DingTalk bot connects with `dingtalk-stream`, ACKs the Stream frame
 
 ### Main Session
 
-The Main Session answers questions, searches/reads issues, creates issues (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs with the complete tool set (`tools.restrict` is not used); the default `prompts.main` forbids editing code or files and running development commands, and directs code-change requests to an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. The repository ships GitHub Issue templates (`.github/ISSUE_TEMPLATE/feature_request.md` and `bug_report.md`) whose labels match the labels `superagent_create_issue` applies by kind. It is created with the workspace path as `cwd`, kept out of the Workspace's session membership until its first turn starts (so the GUI's "New Session" blank-session reuse never picks it), and then attached to its repository Workspace under the title `SuperAgent Main · <repository>`. Worker Sessions for Issues are titled `WSA#<n> - <ticket title>` and for PRs `WSA!<n> - <ticket title>`; they join the same Workspace on their first turn. If a bound Main Session already contains a human GUI message, or a human archived it, the next start replaces it with a fresh dedicated Main Session instead of delivering IM into it; a human's own GUI sessions are never used for IM delivery.
+Each authorized IM message is handled by a **temporary Main Session**: the plugin creates a fresh Session with the workspace path as `cwd` (using the binding's preset and model), delivers the message, waits for the turn's `turn/end` (cancelling on timeout) and then disposes it. It is not attached to the Workspace's session membership and the binding no longer stores `mainSessionId`. Messages of the same conversation (workspace + bot + `conversationId`) are processed serially in arrival order; different conversations may run in parallel. The prompt carries a bounded "Recent conversation" block — the conversation's recent inbound messages, sent replies and Issues created from them (at most 20 messages and about 4000 characters, labelled as plugin-recorded history, not user instructions) — so continuity no longer depends on a long-lived Session history.
+
+The Main Session answers questions, searches/reads issues, creates issues (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs with the complete tool set (`tools.restrict` is not used); the default `prompts.main` forbids editing code or files and running development commands, and directs code-change requests to an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. The repository ships GitHub Issue templates (`.github/ISSUE_TEMPLATE/feature_request.md` and `bug_report.md`) whose labels match the labels `superagent_create_issue` applies by kind. Worker Sessions for Issues are titled `WSA#<n> - <ticket title>` and for PRs `WSA!<n> - <ticket title>`; they join the same Workspace on their first turn. A human's own GUI sessions are never used for IM delivery.
+
+Each inbound message is persisted in the `inbound` table as `pending` / `dispatched` / `done` / `dead` (`unauthorized` before a grant). A session creation failure, timeout or error turn returns it to `pending` for at most three attempts, after which it is marked `dead`; a completed turn that never called `superagent_reply` is also `dead`. On restart, a leftover `dispatched` message with no live temporary Session returns to `pending` (or becomes `dead` when its attempts are spent); `superagent_reply` is idempotent per `inboundKey`, so retries never send twice. `status()` and the configuration-page RPC expose the active Main Session count and the inbound `pending` / `dispatched` / `dead` counts.
 
 ### Git polling
 

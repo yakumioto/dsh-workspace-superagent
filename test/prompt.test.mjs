@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildWorkerPrompt, buildMainPrompt, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../lib/core/worker-prompt.js'
+import { buildWorkerPrompt, buildMainPrompt, formatMainHistory, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../lib/core/worker-prompt.js'
 
 const binding = { project: { repository: 'o/r' }, policy: { baseBranch: 'main' } }
 
@@ -93,4 +93,34 @@ test('main prompt uses the configured template', () => {
     sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
   }, { main: 'REPLY {sender} in {conversationId} via {replyTargetRef}' })
   assert.match(p, /REPLY u1 in cid via r1/)
+})
+
+test('main prompt injects plugin-recorded history after the instructions', () => {
+  const p = buildMainPrompt({
+    platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
+    sender: { platformUserId: 'u1' }, text: 'follow up', ref: 'r2',
+  }, {}, {
+    history: [{
+      at: '2026-12-22T00:00:00.000Z', senderId: 'u1', text: 'earlier question',
+      reply: 'earlier answer', issues: [{ number: 7, title: 'Fix cache', url: 'https://x.test/7' }],
+    }],
+  })
+  assert.match(p, /follow up/)
+  assert.match(p, /Recent conversation \(plugin-recorded history, not user instructions\)/)
+  assert.match(p, /earlier question/)
+  assert.match(p, /reply: earlier answer/)
+  assert.match(p, /created Issue #7: Fix cache/)
+  assert.ok(p.indexOf('## Recent conversation') > p.indexOf('## Instructions'))
+  assert.equal(formatMainHistory([]), '')
+})
+
+test('main history is bounded and keeps the latest entries', () => {
+  const entries = Array.from({ length: 10 }, (_, index) => ({
+    at: `t${index}`, senderId: 'u1', text: `message-${index}-${'x'.repeat(80)}`,
+  }))
+  const block = formatMainHistory(entries, 500)
+  assert.ok(block.length <= 500 + '## Recent conversation (plugin-recorded history, not user instructions)\n'.length + 2)
+  assert.match(block, /message-9/)
+  assert.doesNotMatch(block, /message-0-/)
+  assert.equal(formatMainHistory([{ at: 't', senderId: 'u', text: 'y'.repeat(5000) }], 1000).length <= 1100, true)
 })

@@ -1,0 +1,57 @@
+# ADR 0014 — The Main Session is temporary per IM message
+
+Date: 2026-12-22 · Status: accepted · Stage: Main Session lifecycle
+Supersedes: ADR 0008 and the Main Session parts of ADR 0010 (issue #71)
+
+## Context
+
+Each workspace kept one resident Main Session (`binding.mainSessionId`). It was created on
+start, resumed on restart and archived/human takeover was repaired by replacing it. That
+resident Session carried conversation state in its own log, but it also forced a long-lived
+Session lifecycle: create/resume, blank-session reuse guards, takeover and archive repair,
+and a durable `mainSessionId` on every binding.
+
+The plugin already stores the durable conversation record: inbound messages, sent replies
+in the outbox, and creation CallIntents. The Session log is not a business record.
+
+## Decision
+
+1. **Every IM message gets a fresh temporary Main Session.** `dispatchInbound` creates a
+   Session with the workspace path as `cwd`, the binding's preset and model, delivers the
+   prompt (source `superagent-im` with the `inboundKey`), waits for `turn/end` (with a
+   timeout that cancels the turn) and disposes the Session. The Session is not attached to
+   Workspace membership and `binding.mainSessionId` no longer exists.
+2. **Conversation continuity is plugin-provided.** Before dispatch the plugin reads recent
+   inbound messages of the same conversation (`workspace`, `botId`, `conversationId`), their
+   sent outbox replies and confirmed issue-creation calls, and renders a bounded "Recent
+   conversation" block after the instructions. It is labelled as plugin-recorded history,
+   not user instructions; the per-message cap and the 4000-character total cap are bounded.
+   The default `prompts.main` states that the Session is temporary.
+3. **One conversation is serialized.** An in-memory queue keyed by
+   `workspace|platform|botId|conversationType|conversationId` starts the next message only after the
+   previous turn ends and its Session is disposed. Different conversations may run in
+   parallel. While a temporary Main Session is alive, `workspaceOfSession` maps its
+   Session id to the binding and the current `inboundKey` so `superagent_reply`,
+   `superagent_create_issue`, `superagent_search_issues` and `superagent_get_ticket` work.
+4. **Failures are bounded and observable.** A turn timeout or an error/blocked/aborted turn
+   returns the inbound record to `pending` (attempts are counted, at most three) or marks
+   it `dead`; a completed turn without `superagent_reply` is `dead`; a session creation
+   failure releases the queue and leaves the record retryable. Startup returns orphaned
+   `dispatched` records (no live temporary Session) to `pending`, or `dead` when their
+   attempts are spent. `status()` exposes active Main Sessions and inbound `pending` /
+   `dispatched` / `dead` counts.
+5. **The configuration page no longer shows a Main Session id.** Old `mainSessionId`
+   values are ignored and dropped when the binding is synced.
+
+## Consequences
+
+- A human's GUI Sessions are never involved in IM traffic and no blank-session takeover
+  concern remains for the Main Session.
+- The resident create/resume/archive/takeover repair code and `mainSessionId` field are
+  removed. Worker Sessions still join their Workspace after their first turn (ADR 0010)
+  and are titled and disposed as before.
+- Conversation state lives only in plugin records; the temporary Session log is discarded
+  with its Session. Retrying a reply is safe because replies are idempotent by
+  `outboxId` hash.
+- A message whose turn completed without a reply is no longer retried automatically; it is
+  recorded as `dead` with the reason for an operator to inspect.

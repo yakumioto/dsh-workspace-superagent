@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "工作区 SuperAgent",
-    "description": "为每个 DSH 工作区常驻的开发助理：IM 机器人与常驻主会话对话，Git 事件触发新的 Worker 会话并提交 PR，合并始终由人完成。"
+    "description": "为每个 DSH 工作区配置的开发助理：每条 IM 消息由临时主会话处理，Git 事件触发新的 Worker 会话并提交 PR，合并始终由人完成。"
   }
 }

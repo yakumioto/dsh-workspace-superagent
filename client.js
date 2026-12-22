@@ -31,8 +31,6 @@ window.__ModuleLoader__.load({
       'status.bindings': '已绑定工作区',
       'status.activeRuns': '运行中的 Run',
       'status.queuedRuns': '排队的 Run',
-      'status.none': '无',
-      'session': '会话 {id}',
       'status.bots': 'IM 机器人',
       'status.botStopped': '已停用',
       'status.waiting': '等待中的 Ticket',
@@ -78,7 +76,7 @@ window.__ModuleLoader__.load({
       'prompts.review': 'Review 提示词',
       'prompts.reviewHint': '外部 PR 审查 Run 的指令部分。',
       'prompts.main': 'Main 提示词',
-      'prompts.mainHint': 'Main Session 回复 IM 消息的指令部分。留空时的默认提示词已包含「不得修改代码或文件、只调用 superagent_create_issue 建单并回复 Issue 链接」的约束。',
+      'prompts.mainHint': '临时 Main Session 回复单条 IM 消息的指令部分；同会话历史由插件以「最近对话」块单独注入。留空时的默认提示词已包含「Session 是临时的、不得修改代码或文件、只调用 superagent_create_issue 建单并回复 Issue 链接」的约束。',
       'prompts.placeholder': '留空使用默认',
       'prompts.reset': '恢复默认',
       'prompts.expand': '展开提示词',
@@ -208,8 +206,6 @@ window.__ModuleLoader__.load({
       'status.bindings': 'Bound workspaces',
       'status.activeRuns': 'Active runs',
       'status.queuedRuns': 'Queued runs',
-      'status.none': 'None',
-      'session': 'Session {id}',
       'status.bots': 'IM bots',
       'status.botStopped': 'Stopped',
       'status.waiting': 'Waiting tickets',
@@ -255,7 +251,7 @@ window.__ModuleLoader__.load({
       'prompts.review': 'Review prompt',
       'prompts.reviewHint': 'The instruction part for an external-PR review Run.',
       'prompts.main': 'Main prompt',
-      'prompts.mainHint': 'The instruction part for the Main Session answering an IM message. The default used when empty already forbids editing code or files and requires creating an Issue with superagent_create_issue and replying with its link.',
+      'prompts.mainHint': 'The instruction part for the temporary Main Session answering one IM message; the plugin injects the conversation history as a separate Recent conversation block. The default used when empty already states that the Session is temporary, forbids editing code or files, and requires creating an Issue with superagent_create_issue and replying with its link.',
       'prompts.placeholder': 'Empty uses the default',
       'prompts.reset': 'Restore default',
       'prompts.expand': 'Expand prompt',
@@ -1247,7 +1243,7 @@ window.__ModuleLoader__.load({
               ) : null,
               status.ready && Array.isArray(status.bindings) && status.bindings.length > 0
                 ? h('div', { className: 'wsa-section' }, status.bindings.filter(binding => binding.enabled !== false).map(binding => h('div', { key: binding.workspaceId, className: 'wsa-rowsub' },
-                  `${binding.repository} · ${workspaceTitleOf(binding.workspacePath)} · ${binding.mainSessionId ? t('session', { id: binding.mainSessionId }) : t('status.none')}`)))
+                  `${binding.repository} · ${workspaceTitleOf(binding.workspacePath)}`)))
                 : null,
               status.ready && Array.isArray(status.bots) && status.bots.length > 0
                 ? h('div', { className: 'wsa-section' },

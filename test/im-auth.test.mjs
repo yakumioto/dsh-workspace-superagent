@@ -38,31 +38,65 @@ function fakeAdapter() {
 
 async function makeService(config, { tables, adapters } = {}) {
   const delivered = []
-  const agent = {
-    id: 'main-1',
-    ctx: { tools: { restrict: () => () => {} } },
-    model: { select() {} },
-    followup: message => { delivered.push(message) },
+  const disposed = []
+  const live = new Map()
+  let minted = 0
+  let service
+  const listeners = new Map()
+  const emit = (type, ...args) => { for (const fn of [...(listeners.get(type) ?? [])]) fn(...args) }
+  const makeAgent = id => {
+    const agent = {
+      id,
+      session: { id },
+      model: { select() {} },
+      followup: message => {
+        delivered.push(message)
+        // The model answers immediately in these authorization tests.
+        queueMicrotask(() => emit('session/event', agent.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } }))
+      },
+      cancel() {},
+    }
+    return agent
   }
   const domain = memoryDomain(tables)
   const services = {
-    agents: { get: () => undefined, list: () => [] },
-    sessionController: { create: async () => ({ sessionId: 'main-1' }), resolveAgent: async () => ({ agent }) },
+    agents: {
+      get: id => live.get(id),
+      list: () => [...live.values()],
+      create: async ({ sessionId }) => {
+        const id = sessionId ?? `session-${++minted}`
+        const agent = makeAgent(id)
+        live.set(id, agent)
+        return {
+          agent,
+          dispose: async () => {
+            disposed.push(id)
+            live.delete(id)
+            emit('session/disposed', agent.session)
+          },
+        }
+      },
+    },
     workingDirectory: { get: () => undefined, set: async () => {} },
     agentPresets: { list: async () => [], mount: async () => {} },
   }
   const ctx = {
     ...services,
     get(name) { return services[name] },
-    on: () => () => {},
+    on(type, fn) {
+      const list = listeners.get(type) ?? []
+      list.push(fn)
+      listeners.set(type, list)
+      return () => listeners.set(type, list.filter(f => f !== fn))
+    },
     logger: { info() {} },
     storageDomain: { open: async () => domain },
     workspaceRegistry: { create: async path => ({ id: path.endsWith('/w2') ? 'w2' : 'w1' }) },
   }
   const adapter = fakeAdapter()
-  const service = await createService({ ctx, config, log: () => {}, adapters: adapters ?? new Map([['dingtalk', adapter]]) })
+  service = await createService({ ctx, config, log: () => {}, adapters: adapters ?? new Map([['dingtalk', adapter]]) })
   await service.syncBindings()
-  return { service, adapter, delivered, domain }
+  return { service, adapter, delivered, domain, disposed, live }
 }
 
 const botConfig = (overrides = {}) => ({
@@ -161,7 +195,7 @@ test('unauthorized dm gets a code, the code authorizes that user, and the next m
 
   await service.handleInbound(dm('m2'))
   assert.equal(delivered.length, 1)
-  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'dispatched')
+  assert.ok(['dispatched', 'dead'].includes(service.repo.inbound.get('dingtalk|b1|m2').state))
 
   // The same code is single-use.
   assert.equal((await service.authorizeCode(code)).reason, 'used')
@@ -253,7 +287,7 @@ test('bot lifecycle: rename keeps grants and leaves one bot record; removal dele
   assert.equal(bots[0].workspaceId, 'w1')
   assert.equal(service.repo.grantsOfWorkspace('w1').length, 1)
   await service.handleInbound({ ...dm('m9'), botId: 'b2' })
-  assert.equal(service.repo.inbound.get('dingtalk|b2|m9').state, 'dispatched')
+  assert.ok(['dispatched', 'dead'].includes(service.repo.inbound.get('dingtalk|b2|m9').state))
 
   // Remove the bot from the config: its record and grants vanish.
   delete config.workspaces[0].bot

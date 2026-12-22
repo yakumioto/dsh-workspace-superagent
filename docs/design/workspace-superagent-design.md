@@ -16,7 +16,7 @@
 
 1. **形态**：一个本地 DSH plugin bundle（`@yakumioto/dsh-workspace-superagent`，源码在 `~/.local/share/dsh-bundles/dsh-workspace-superagent/`），以 Host 插件形式 `apply(ctx, config)`；不新增常驻进程（IM 长连接在插件内建立，长连接组件跑在 Host 进程里）。
 2. **状态按 Workspace 分片**：`WorkspaceSupervisor` 以 `workspaceId` 为键保存绑定、Ticket、Run、目录登记、事件游标。一 Workspace 一 Project，互不共享。
-3. **Main Session 用宿主自己的会话**：经 `sessionController.create({ cwd: workspace.path })` 创建（不传 `workspaceId`）并持久化 `sessionId`；首次 `turn/start` 之前 `workspace.detachSession(id)` 使其留在 Workspace 成员列表之外（GUI 的「新会话」不会把它当空白 Session 复用），首次 turn 之后再 `attachSession` 加入其仓库 Workspace（ADR 0010）。收到 IM 消息后用 `sessionController.prompt` 或 `agent.followup` 投递。Main Session 使用完整工具集（2026-12-20 起不再限制工具），不修改代码、只建 Issue 的职责由 `prompts.main` 约束。
+3. **Main Session 是临时会话**：每条 IM 消息经 `ctx.agents.create` 创建一个以工作区路径为 `cwd` 的全新 Session（持有 `AgentHandle`），投递 prompt，等待 `turn/end`（超时可取消）后 `dispose`；它不加入 Workspace 成员列表，绑定上也不再保存会话 id（ADR 0014）。同一会话的消息串行处理，对话连续性由插件记录（inbound / outbox / calls）拼进 prompt 提供。Main Session 使用完整工具集（2026-12-20 起不再限制工具），不修改代码、只建 Issue 的职责由 `prompts.main` 约束。
 4. **Worker 用 `ctx.agents.create` 自建并持有 `AgentHandle`**：这是唯一能拿到 `dispose()` 的路径（宿主调研 §1.4、§9-1）。Runner 用新的 `sessionId` 创建会话，再 `ctx.workingDirectory.set(agent, worktreePath)` 迁移到 worktree——沿用 `sessionController.create({ workspaceId })` 会复用空白会话，不能保证「每 Run 全新 Session」（宿主调研 §1.4）。
 5. **「完成」不由空闲推断**：以 `turn/end.reason` + Worker 主动调用的 `superagent_report` 工具返回的结构化摘要为准；未收到报告即进入「待核对」（需求 §3.2、AT-12）。`agent/status idle` 与 `whenIdle()` 不作为业务成功依据（宿主调研 §3.1-3.2）。
 6. **IM 抽象**：`ImAdapter` 接口只暴露「入站归一化消息 → 出队回调」「按 replyTarget 发送」「停止」。平台差异（Stream/Webhook、ACK 语义、幂等键、回复上下文、身份字段）全部封装在适配器里；上层只认 `InboundMessage` 的稳定字段（钉钉调研 §8）。
@@ -44,7 +44,7 @@ flowchart LR
     FP --> BUS
 
     subgraph DSH["DSH Host 进程"]
-        BUS --> MA["Main Session<br/>（每 Workspace 一个）"]
+        BUS --> MA["临时 Main Session<br/>（每条 IM 消息新建，结束 dispose）"]
         BUS --> SCH["RunScheduler<br/>（准入 / 并发 / 去重）"]
         SCH --> RUN["RunRunner"]
         RUN -->|ctx.agents.create + workingDirectory.set| WK["Worker Session<br/>（每 Run 新建，结束 dispose）"]
@@ -164,8 +164,8 @@ export interface ImAdapter {
 
 1. 适配器 ACK → 校验 `botId` 存在且 `enabled`，再按工作区 Grant 校验（单聊按发送者、群聊按群 ID）；未授权则生成/复用授权码并回复，不进入 Main Session。
 2. 以 `key` 幂等入队（同 key 已处理则忽略）。
-3. Supervisor 把消息转给该 Workspace 的 Main Session：`agent.followup(message)`（或 `sessionController.prompt`），文本前缀附带 `[IM <platform> <conversation> from <user>]` 元信息。Main Session 回复通过插件工具 `superagent_reply`（带 replyTarget 引用）发回，避免 Main Session 直接持有 IM 凭据。
-4. 若 Main Session 正在处理上一条，消息按到达顺序排队（`agent.followup` 入 inbox）；Shutdown 时未投递的消息持久化，重启后补投。
+3. Supervisor 为该消息创建临时 Main Session：`ctx.agents.create`（`cwd` = 工作区路径）、`agent.followup(message)`，prompt 附带 `[IM <platform> <conversation> from <user>]` 元信息、插件记录的最近对话历史与当前消息的 `inboundKey`。Main Session 回复通过插件工具 `superagent_reply`（带 replyTarget 引用）发回，避免 Main Session 直接持有 IM 凭据。
+4. 同一会话（工作区 + bot + conversationId）的消息按到达顺序串行处理：上一轮 `turn/end` 并 dispose 后才处理下一条；不同会话可并行。Shutdown 时未处理的消息保持持久化，重启后回到 `pending` 并补投；超时/turn 错误最多重试 3 次，孤儿 `dispatched` 消息在启动时清理。
 
 ---
 
@@ -173,7 +173,7 @@ export interface ImAdapter {
 
 | 需求能力 | 宿主的落点 | 我们的做法 | 依据 |
 |---|---|---|---|
-| 每 Workspace 一个常驻 Main Session | `sessionController.create({ cwd: workspace.path })`；空白期 `workspace.detachSession(id)`，首次 `turn/start` 后 `workspace.attachSession(id)`；`sessionController.prompt`；`agents.resume` | 启动/启用时按 `workspaceId` 恢复，不存在则创建并记录 `sessionId`；重启后按记录的 id 恢复；Main Session 启动后加入其仓库 Workspace 并命名为 `SuperAgent Main · <repository>`，GUI「新会话」的空白 Session 复用不会拿到它；不接管手动会话 | 宿主调研 §1.4、ADR 0010 |
+| 每条 IM 消息使用临时 Main Session | `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })` → `AgentHandle`；`agent.followup`；`session/event` 的 `turn/end`；`handle.dispose()` | 每条消息新建临时 Session，结束（或超时取消）后 dispose；不 attach 到 Workspace 成员列表，不写 `binding.mainSessionId`；同一会话串行，历史由插件记录注入 | 宿主调研 §1.4、ADR 0014 |
 | 每 Run 全新 Worker Session | `ctx.agents.create({ sessionId: 新id, meta: { cwd: workspace.path, agentPreset }, setup })` → `AgentHandle` | 由 Runner 持有 handle，结束时 `handle.dispose()` | §1.4、§9-1 |
 | 独立工作目录 | `ctx.workingDirectory.set(agent, worktreePath)`；`tool-fs/tool-bash/agent-instructions/sandbox-policy` 随当前目录 | 创建后立即 set；4 件套跟随（AGENTS.md、沙箱、路径、skill） | §2.1-2.4 |
 | 完成/失败/取消信号 | `session/event` 的 `turn/start`、`turn/end.reason`、`agent/error`；`sessionController.wait`（`pendingInput`） | 订阅该 Worker sessionId 的事件；`turn/end` 记录终态；业务结果靠工具回执 | §3.1-3.2 |
@@ -199,7 +199,7 @@ export interface ImAdapter {
 
 | 实体 | 唯一键 | 主要字段 |
 |---|---|---|
-| `WorkspaceBinding` | `workspaceId` | `workspacePath`, `projectRef {forge, host, repository}`, `mainSessionId`, `enabled`, `policy {triggerLabels, allowedIdentities, maxConcurrency, retryLimit, worktreeRetentionDays, proxy?}`, `createdAt` |
+| `WorkspaceBinding` | `workspaceId` | `workspacePath`, `projectRef {forge, host, repository}`, `enabled`, `policy {triggerLabels, allowedIdentities, maxConcurrency, retryLimit, worktreeRetentionDays, proxy?}`, `createdAt` |
 | `BotBinding` | `botId` / 唯一 `workspaceId`（反向唯一） | `platform`, `clientId`, `clientSecret`, `enabled` |
 | `Grant` | `grantId`（按工作区多条） | `workspaceId`, `type`（user / group）, `targetId`, `label?` |
 | `AuthCode` | `code` | `workspaceId`, `type`, `targetId`, `label?`, `expiresAt`, `usedAt?` |
@@ -240,7 +240,7 @@ export interface ImAdapter {
 
 ### 5.1 IM 答疑与建单（Main Session）
 
-1. IM 消息 → 校验 → `Main Session.followup`（附会话上下文与用户身份）。
+1. IM 消息 → 校验 → 新建临时 Main Session 并 `followup`（附当前消息、会话上下文、用户身份、插件记录的最近对话历史与 `inboundKey`）。
 2. Main Session 用**插件工具**完成外部动作，不直接持有 Git/IM 凭据：
    - `superagent_search_issues(project, query)` / `superagent_get_ticket(...)`：只读查询（经 ForgePort）。
    - `superagent_create_issue(project, kind: 'feature'|'bug', title, body, acceptance?)`：插件做幂等（同标题/同描述重复请求返回已有 Issue 链接，需求 §2.3「已有同一需求时优先返回原链接」）、做权限校验、记录来源用户；创建后按类型自动打 label：`feature` → `enhancement`，`bug` → `bug`（与仓库 `.github/ISSUE_TEMPLATE/` 的模板 label 一致，写 label 失败只记日志，不影响已创建的 Issue）。
@@ -321,8 +321,8 @@ RunRunner：
 
 ### 6.4 重启恢复
 
-1. 加载所有 `WorkspaceBinding`，恢复 Main Session（`agents.resume({resumeSessionId})` 或 `sessionController.resolveAgent(id)`；**自建 resume 必须在 `setup` 里重新 `agentPresets.mount`，否则模型请求工具表为空**，E2 补充已验证）。
-2. 重新拉起已启用 `BotBinding` 的 IM 长连接；重放未处理 `InboundQueueItem`。
+1. 加载所有 `WorkspaceBinding`。Main Session 不再持久化或恢复：遗留的 `dispatched` 入站消息若没有活跃临时 Session，回到 `pending`（重试次数用尽则 `dead`）。
+2. 重新拉起已启用 `BotBinding` 的 IM 长连接；为 `pending` 入站消息创建临时 Main Session 重放。
 3. 对 `running` 的 Run：检查旧 `sessionId` 是否仍活（`agents.get`），核对是否有在途写入及远端副作用（分支 head、PR、评论），不能确认则置 `interrupted` 并等人工；确认结束才开新 Run（需求 §7.2、AT-13）。**阶段 0 实测**：宿主被 `kill -9` 后重启，`state().running` 为 `false`（不可据此判完成），持久日志在读取时会补出 `tool/result (isError, outcome is unknown)` 与 `turn/end {kind:'interrupted'}`；插件应以此为 `interrupted` 证据，核对远端副作用后再决定是否开新 Run。
 4. `session-auto-resume` 默认关闭（宿主调研 §1.4），不能用它的自动续跑代替「核对后开新 Run」。
 5. `Cursor` 从持久存储恢复，重新拉取漏掉的事件。
