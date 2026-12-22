@@ -187,6 +187,8 @@ export interface ImAdapter {
 
 **Worktree 选择**：插件自管 `git worktree add .worktrees/<slug> -b <branch>`，不依赖 `dsh-experimental-worktree`（宿主调研 §2.3 列出的 5 条差距）。`workingDirectory.set` 要求活的 `Agent`，因此 Worker 的 set 必须在创建后、发出 prompt 之前完成。**阶段 0 实测**：插件侧 `ctx.subprocess.spawn` 建 worktree、`workingDirectory.set` 迁入后 `sandboxPolicy.resolve()` 的 `workspaceRoot` 同步迁移，沙箱内 `git add`/`git commit` 成功（`dsh-sandbox-policy-git` 自动为 linked worktree 注册共享 git 目录写权限）；`.worktrees/` 写进 `.git/info/exclude` 可保持主目录 `git status` 干净。不要依赖 `git config --worktree`（未启用 `extensions.worktreeConfig` 时会报 `--worktree cannot be used with multiple working trees`）。
 
+**Base 分支同步**（ADR 0017）：插件从不 `pull` / `checkout` / `reset` 用户的工作区检出。准备 work Run 的 worktree 前总会经工作区 `proxy` 执行 `git fetch origin <baseBranch>`，同一工作区的在途 fetch 共用一个 Promise（并发 Run 不会竞争共享的 `.git`）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交并写入 Run 与 Worktree 记录；复用已有分支的 worktree 也执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base，便于合并最新 base。fetch 失败时记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run/Worktree 记录与 Worker 提示词，绝不静默当作成功。IM 临时 Session 启动时同样 fetch（同一工作区 60 秒内复用结果），并采用快照 worktree 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree；Session 的 `cwd` 仍是工作区路径（保持 Workspace 成员规则），提示词给出快照路径、工作区本地 `HEAD` 与 `origin/<baseBranch>` 的 ahead/behind 关系。快照按 commit 寻址，刷新不会改动旧快照；同一工作区的快照刷新用锁串行。快照不会被自动回收。
+
 **释放会话的已知缺口**（宿主调研 §9-1）：`AgentHandle.dispose()` 会「停循环、等退出、注销 agent、从 store 移除 session」。Run 的权威记录在插件自己的 storage domain 里，不依赖会话日志持久；会话日志在 dispose 之后是否仍可读由 E2 验证，不作为设计前提。
 
 ---
@@ -205,9 +207,9 @@ export interface ImAdapter {
 | `AuthCode` | `code` | `workspaceId`, `type`, `targetId`, `label?`, `expiresAt`, `usedAt?` |
 | `Event` | `(workspaceId, platform, providerEventId)` | `kind`, `objectRef`, `actor`, `version`, `receivedAt`, `payloadHash`, `status` |
 | `Ticket` | `(workspaceId, forge, repository, objectType, objectNumber)` | `state`（§4.2）, `source`, `links [{ticketId, relation, originRunId}]`, `waitReason`, `recoveryCondition`, `lastObservedVersion` |
-| `Run` | `runId`（递增） | `ticketId`, `triggerEventIds`, `sessionId`, `worktreeId?`, `branch`, `baseCommit`, `status`, `startedAt`, `endedAt`, `resultSummary`, `evidence`, `error`, `attemptOf?` |
+| `Run` | `runId`（递增） | `ticketId`, `triggerEventIds`, `sessionId`, `worktreeId?`, `branch`, `baseCommit`, `baseSync?`, `status`, `startedAt`, `endedAt`, `resultSummary`, `evidence`, `error`, `attemptOf?` |
 | `WorkerSession` | `sessionId` | `runId`, `status` |
-| `Worktree` | `worktreeId` / `path` | `repository`, `path`, `branch`, `baseCommit`, `ownerTicketIds`, `state`（active / retained / reclaimable / reclaimed / unknown） |
+| `Worktree` | `worktreeId` / `path` | `repository`, `path`, `branch`, `baseCommit`, `baseSync?`, `baseSnapshot?`, `ownerTicketIds`, `state`（active / retained / reclaimable / reclaimed / unknown） |
 | `OutboxItem` | `outboxId` | `kind`（im-reply / forge-comment / forge-pr / push）, `idempotencyKey`, `payload`, `status`, `attempts` |
 | `CallIntent` | `callId` | `runId`, `toolName`, `argumentsDigest`, `expectedExternal`, `createdAt`, `status`, `receipt` |
 | `Release` | `releaseId`（`workspaceId|repository|pr:<首 PR>`） | `openedAt`, `dueAt`, `items [{prNumber, title, issueNumber?, sha?, declaredVersion?, bump?, invalidVersion?}]`, `sha?`, `version?`, `tag?`, `notes?`, `url?`, `state`（§4.2）, `error?`, `updatedAt` |
@@ -264,7 +266,7 @@ Event(Issue created/labeled/commented/reopened)
 RunRunner：
 
 1. 生成新 `sessionId`（不复用旧 id）。
-2. 写代码的 Run 先准备 worktree：从项目主根目录解析 `.worktrees/`（不得在子 worktree 内递归创建），确认目录不存在则 `git worktree add .worktrees/<slug> -b <branch> <baseCommit>`（需求 §6.1）。只读问答/审查不建 worktree（需要则只读副本，固定到待审提交）。
+2. 写代码的 Run 先同步 base 并准备 worktree：执行 `git fetch origin <baseBranch>`（走工作区 `proxy`，失败时按 ADR 0017 记录并回退本地 `HEAD`），从项目主根目录解析 `.worktrees/`（不得在子 worktree 内递归创建），确认目录不存在则以 `origin/<baseBranch>` 的提交为 base 执行 `git worktree add .worktrees/<slug> -b <branch> <baseCommit>`（需求 §6.1）。只读问答/审查不建 worktree（需要则只读副本，固定到待审提交）。
 3. `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })`；`setup` 里写 `approval/policy = never` 与 `sandbox/mode = danger-full-access`（两种 purpose 相同；2026-12-20 起不再 `tools.restrict`），并注册 `superagent_report` 的可用性。
 4. `ctx.workingDirectory.set(agent, worktreePath)`。
 5. 发初始消息：当前事件、Ticket 与关联票据摘要、上次确认的提交、历史结论、待办、允许操作范围（需求 §7.1）。不复用上一 Worker 的对话。

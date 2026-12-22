@@ -170,6 +170,13 @@ When that poll finds an internal PR with a real merge conflict, it ingests a syn
 
 Every Run creates a brand-new Session through `ctx.agents.create` (the plugin holds the `AgentHandle` to `dispose()` it), moves it into `.worktrees/<slug>` with `workingDirectory.set`, sends the event/ticket/history prompt, and records `turn/end` + `superagent_report` as the result. No report → `unverified`.
 
+### Base branch sync
+
+The plugin never `pull`s, `checkout`s or `reset`s the user's own checkout (it may hold uncommitted changes or be on another branch). When needed it runs `git fetch origin <baseBranch>` through the workspace `proxy` to update the `origin/<baseBranch>` ref:
+
+- **Work Run**: every Run fetches before preparing its worktree (concurrent fetches in one workspace share one in-flight request). A new branch's `baseCommit` is the latest `origin/<baseBranch>` commit, stored on the Run and Worktree records; an existing branch worktree is fetched again, and the Worker prompt states `origin/<baseBranch>` and the worktree base commit so it can merge the latest base. A failed fetch is never treated as success: it is logged, explicitly falls back to local `HEAD`, and is recorded as `baseSync` (ok / source / commit / error) on the Run and Worktree and in the Worker prompt.
+- **IM temporary Session**: fetches at start (reusing the last result for 60 seconds per workspace) and uses the **snapshot worktree** option (read-only by prompt convention, not enforced): a detached worktree at `origin/<baseBranch>` under `.worktrees/base-<commit>` is created or reused. The Session `cwd` stays the workspace path; the prompt gives the snapshot path, the workspace local `HEAD`, `origin/<baseBranch>` and their ahead/behind relation, so the Session reads the latest base code from the snapshot. Snapshot paths are content-addressed by commit, so refreshing to a newer base never mutates an older snapshot; concurrent snapshot refreshes are serialized per workspace with a lock. On a fetch or snapshot-creation failure the prompt states that specific failure and that the workspace may be out of date.
+
 ### Plugin tools for Workers
 
 `superagent_push`, `superagent_create_pr`, `superagent_comment` (echo-suppressed comment) and `superagent_report` are available to Workers, but nothing is enforced: a Worker may equally use `git push`, `gh pr create` (or `glab mr create` / `tea pulls create`) and the rest of its shell. A PR whose head branch is a work Run's branch is internal (`source.kind = 'run'`, linked to the Issue) even without a CallIntent. Every Worker and IM-triggered temporary Session run with `danger-full-access` and the complete tool set; `approval` policy is `never` so an unattended Run never blocks.

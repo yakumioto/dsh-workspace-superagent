@@ -34,7 +34,7 @@ const binding = {
 /** A runner wired to a fake host, a fake sandbox policy and a fake git. */
 async function harness({
   purpose = 'work', proxy, workerTimeoutMs, sessionTimeoutMs, cancelGraceMs,
-  holdTurn = false, cancelEmits = false, disposeOnDeliver = false,
+  holdTurn = false, cancelEmits = false, disposeOnDeliver = false, baseSync = null,
 } = {}) {
   const repo = createRepo(memoryDomain())
   const bound = {
@@ -117,7 +117,11 @@ async function harness({
     return { code: 0, stdout: '', stderr: '' }
   }
   const worktrees = {
-    ensure: async () => ({ worktreeId: 'w1|agent/issue-1', path: '/repo/.worktrees/issue-1', baseCommit: 'base-1' }),
+    ensure: async () => ({
+      worktreeId: 'w1|agent/issue-1', path: '/repo/.worktrees/issue-1',
+      baseCommit: baseSync?.commit ?? 'base-1',
+      ...(baseSync ? { baseSync } : {}),
+    }),
     ensureReview: async () => ({ worktreeId: 'w1|pr-5@sha-1', path: '/repo/.worktrees/pr-5', baseCommit: 'sha-1' }),
     retain: async () => {},
   }
@@ -203,6 +207,21 @@ test('runner: a Work Run pins danger-full-access, sets the preset, and registers
   // The git lookup ran in the worktree, not the main checkout.
   const probe = h.runCalls.find(c => c.argv.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir')
   assert.equal(probe.cwd, '/repo/.worktrees/issue-1')
+})
+
+test('runner: a work Run records the fetched base sync and tells the Worker about it', async () => {
+  const baseSync = {
+    ok: true, baseBranch: 'main', commit: 'b'.repeat(40), source: 'origin',
+    fetchedAt: '2026-12-22T00:00:00.000Z',
+  }
+  const h = await harness({ purpose: 'work', baseSync })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  const saved = h.repo.runOf('run-1')
+  assert.equal(saved.baseCommit, baseSync.commit)
+  assert.deepEqual(saved.baseSync, baseSync)
+  assert.match(h.deliveredPrompts[0], new RegExp(`origin/main: ${baseSync.commit}`))
+  assert.match(h.deliveredPrompts[0], new RegExp(`Worktree base commit: ${baseSync.commit}`))
 })
 
 test('runner: a review Run also runs with full access and the full tool set, and never registers the shared Git dir', async () => {

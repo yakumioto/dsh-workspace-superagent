@@ -170,6 +170,13 @@ IM 触发的临时 Session 回答问题、搜索/读取 Issue、创建 Issue（`
 
 每次 Run 都通过 `ctx.agents.create` 创建全新的 Session（插件持有 `AgentHandle` 以便 `dispose()`），用 `workingDirectory.set` 移动进 `.worktrees/<slug>`，发送事件/ticket/历史提示词，并记录 `turn/end` + `superagent_report` 作为结果。没有报告则为 `unverified`。
 
+### Base 分支同步
+
+插件从不 `pull`、`checkout` 或 `reset` 用户自己的工作区检出（它可能有未提交改动或位于其他分支）；只在需要时经工作区 `proxy` 执行 `git fetch origin <baseBranch>` 更新 `origin/<baseBranch>` 引用：
+
+- **Work Run**：准备 worktree 前总会 fetch（同一工作区的并发 fetch 合并为同一个在途请求）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交，并写入 Run 与 Worktree 记录；复用已有分支的 worktree 时同样执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base commit，便于先合并最新 base。fetch 失败不会当作成功：记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run 与 Worktree 记录及 Worker 提示词。
+- **IM 临时 Session**：启动时 fetch（同一工作区 60 秒内复用上一次结果），采用**快照 worktree** 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree。Session 的 `cwd` 仍是工作区路径，提示词给出快照路径、工作区本地 `HEAD`、`origin/<baseBranch>` 及两者的 ahead/behind 关系，会话从快照读取最新 base 的代码。快照按 commit 寻址，刷新到新 base 不会改动旧快照；同一工作区的并发快照刷新按工作区加锁串行。fetch 失败或快照创建失败时提示词明确说明对应失败、工作区可能已过期。
+
 ### Worker 插件工具
 
 Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_comment`（抑制回显的评论）和 `superagent_report`，但不强制使用：Worker 同样可以用 `git push`、`gh pr create`（或 `glab mr create` / `tea pulls create`）以及其余 shell。head 分支是某个 work Run 的分支的 PR 即使没有 CallIntent 也视为内部 PR（`source.kind = 'run'`，关联到该 Issue）。每个 Worker 和 IM 触发的临时 Session 都以 `danger-full-access` 和完整工具集运行；`approval` 策略为 `never`，因此无人值守的 Run 不会阻塞。
