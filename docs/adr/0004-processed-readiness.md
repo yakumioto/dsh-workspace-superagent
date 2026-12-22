@@ -32,7 +32,7 @@ This forced two decisions that are costly to reverse and surprising without cont
    `processed:label:<ticket>:已处理`); a missing receipt is retried next poll, but a comment
    whose outcome is `unknown` stops and leaves the Issue for a human rather than risking a
    duplicate. `processed.complete` records that all writes finished.
-5. **IM origin is derived from the creation CallIntent.** When a Main Session answers an IM
+5. **IM origin is derived from the creation CallIntent.** When an IM-triggered Session answers an IM
    message, `superagent_create_issue` reads the latest inbound message key from its session log
    and stores it on the CallIntent; the Issue Ticket's `source` becomes `{ kind: 'im', inboundKey }`.
    Only such an Issue gets an IM reply when processed; a developer-created Issue (`external`) gets

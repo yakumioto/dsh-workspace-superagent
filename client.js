@@ -70,13 +70,13 @@ window.__ModuleLoader__.load({
       'poll.interval': '轮询间隔（毫秒）',
       'poll.intervalInvalid': '请填写不小于 0 的整数。',
       'prompts.title': '提示词',
-      'prompts.hint': '页面显示当前生效的提示词（未配置时填入插件内置默认）。保存后生效；清空则回退到内置默认。可用占位符：{repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}；Main 另有 {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}。',
+      'prompts.hint': '页面显示当前生效的提示词（未配置时填入插件内置默认）。保存后生效；清空则回退到内置默认。按触发条件选择：IM 消息、Worker、Review。可用占位符：{repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}；IM 另有 {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}。',
       'prompts.worker': 'Worker 提示词',
       'prompts.workerHint': '工作 Run（Issue / 内部 PR）的指令部分。',
       'prompts.review': 'Review 提示词',
       'prompts.reviewHint': '外部 PR 审查 Run 的指令部分。',
-      'prompts.main': 'Main 提示词',
-      'prompts.mainHint': '临时 Main Session 回复单条 IM 消息的指令部分；同会话历史由插件以「最近对话」块单独注入。留空时的默认提示词已包含「Session 是临时的、不得修改代码或文件、只调用 superagent_create_issue 建单并回复 Issue 链接」的约束。',
+      'prompts.im': 'IM 消息提示词',
+      'prompts.imHint': '临时 Session 回复单条 IM 消息的指令部分；同会话历史由插件以「最近对话」块单独注入。留空时的默认提示词已包含「Session 是临时的、不得修改代码或文件、只调用 superagent_create_issue 建单并回复 Issue 链接」的约束。',
       'prompts.placeholder': '留空使用默认',
       'prompts.reset': '恢复默认',
       'prompts.expand': '展开提示词',
@@ -246,13 +246,13 @@ window.__ModuleLoader__.load({
       'poll.interval': 'Poll interval (ms)',
       'poll.intervalInvalid': 'Enter a whole number >= 0.',
       'prompts.title': 'Prompts',
-      'prompts.hint': 'The page shows the effective prompt (the built-in default is filled in when unset). Changes take effect on save; clearing it falls back to the built-in default. Placeholders: {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}; Main also has {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}.',
+      'prompts.hint': 'The page shows the effective prompt (the built-in default is filled in when unset). Changes take effect on save; clearing it falls back to the built-in default. The trigger selects the prompt: IM message, worker or review. Placeholders: {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}; IM also has {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}.',
       'prompts.worker': 'Worker prompt',
       'prompts.workerHint': 'The instruction part for a work Run (Issue or internal PR).',
       'prompts.review': 'Review prompt',
       'prompts.reviewHint': 'The instruction part for an external-PR review Run.',
-      'prompts.main': 'Main prompt',
-      'prompts.mainHint': 'The instruction part for the temporary Main Session answering one IM message; the plugin injects the conversation history as a separate Recent conversation block. The default used when empty already states that the Session is temporary, forbids editing code or files, and requires creating an Issue with superagent_create_issue and replying with its link.',
+      'prompts.im': 'IM message prompt',
+      'prompts.imHint': 'The instruction part for the temporary Session answering one IM message; the plugin injects the conversation history as a separate Recent conversation block. The default used when empty already states that the Session is temporary, forbids editing code or files, and requires creating an Issue with superagent_create_issue and replying with its link.',
       'prompts.placeholder': 'Empty uses the default',
       'prompts.reset': 'Restore default',
       'prompts.expand': 'Expand prompt',
@@ -501,7 +501,8 @@ window.__ModuleLoader__.load({
     function fromConfig(config, defaultPrompts) {
       const rows = Array.isArray(config?.workspaces) ? config.workspaces : []
       const promptOf = role => {
-        const value = config?.prompts?.[role]
+        let value = config?.prompts?.[role]
+        if ((typeof value !== 'string' || value.trim() === '') && role === 'im') value = config?.prompts?.main
         if (typeof value === 'string' && value.trim() !== '') return value
         return typeof defaultPrompts?.[role] === 'string' ? defaultPrompts[role] : ''
       }
@@ -510,7 +511,7 @@ window.__ModuleLoader__.load({
         prompts: {
           worker: promptOf('worker'),
           review: promptOf('review'),
-          main: promptOf('main'),
+          im: promptOf('im'),
         },
         workspaces: rows.map(row => fromWorkspace(row)),
       }
@@ -553,7 +554,7 @@ window.__ModuleLoader__.load({
 
     function toConfig(form, defaultPrompts) {
       const prompts = {}
-      for (const role of ['worker', 'review', 'main']) {
+      for (const role of ['worker', 'review', 'im']) {
         const value = form.prompts?.[role]
         if (typeof value !== 'string' || value.trim() === '') continue
         // The displayed default is not a custom override; omit it (and a
@@ -1333,7 +1334,7 @@ window.__ModuleLoader__.load({
         const promptsSection = (          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('prompts.title')),
             h('p', { className: 'wsa-hint' }, t('prompts.hint')),
-            h('div', { className: 'wsa-card' }, ['worker', 'review', 'main'].map(role => {
+            h('div', { className: 'wsa-card' }, ['worker', 'review', 'im'].map(role => {
               const id = makeId(prefix, 'prompt', role)
               const panelId = makeId(prefix, 'prompt', role, 'panel')
               const defaultText = typeof state.defaultPrompts?.[role] === 'string' ? state.defaultPrompts[role] : ''

@@ -113,7 +113,7 @@ const labelCalls = calls => calls
 test('superagent_create_issue labels a feature Issue enhancement and a bug Issue bug', async () => {
   const { service, calls, sessionId } = await makeService()
   const exec = { agent: { id: sessionId } }
-  assert.equal(service.workspaceOfSession(sessionId)?.role, 'main')
+  assert.equal(service.workspaceOfSession(sessionId)?.trigger, 'im')
   const feature = await service.tool.createIssue({ kind: 'feature', title: '支持折叠', body: '目标' }, exec)
   const bug = await service.tool.createIssue({ kind: 'bug', title: '点击失效', body: '复现步骤' }, exec)
   assert.equal(feature.number, 1)
@@ -138,6 +138,6 @@ test('repository issue templates exist for feature requests and bug reports with
   assert.match(feature, /## 验收标准/)
   assert.match(bug, /^---\n[\s\S]*\nlabels: bug\n[\s\S]*\n---\n/)
   assert.match(bug, /## 复现步骤/)
-  // Same mapping the plugin uses when the Main Session creates an Issue.
+  // Same mapping the plugin uses when an IM-triggered Session creates an Issue.
   assert.deepEqual(ISSUE_KIND_LABEL, { feature: 'enhancement', bug: 'bug' })
 })

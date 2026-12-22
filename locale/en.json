@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Workspace SuperAgent",
-    "description": "Development assistant per DSH workspace: each IM message runs in a temporary Main Session, GitHub events trigger fresh Worker Sessions that open pull requests, and a human always merges."
+    "description": "Development assistant per DSH workspace: each IM message runs in a temporary Session, GitHub events trigger fresh Worker Sessions that open pull requests, and a human always merges."
   }
 }

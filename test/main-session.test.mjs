@@ -28,7 +28,7 @@ async function waitFor(predicate, timeoutMs = 1000) {
   return false
 }
 
-async function makeService({ mainTimeoutMs, holdCancel = false } = {}) {
+async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false, prompts } = {}) {
   const domain = memoryDomain()
   const workspace = {
     id: 'w1',
@@ -110,7 +110,9 @@ async function makeService({ mainTimeoutMs, holdCancel = false } = {}) {
   }
   const config = {
     pollIntervalMs: 0, readinessPollMs: 0,
+    ...(sessionTimeoutMs === undefined ? {} : { sessionTimeoutMs }),
     ...(mainTimeoutMs === undefined ? {} : { mainTimeoutMs }),
+    ...(prompts === undefined ? {} : { prompts }),
     workspaces: [{
       workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github',
       bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', enabled: true },
@@ -141,7 +143,7 @@ test('an IM message runs in a fresh temporary Session and is disposed after its 
   assert.deepEqual(workspace.sessionIds, [])
   assert.equal(Object.hasOwn(service.repo.bindingOf('w1'), 'mainSessionId'), false)
   assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'dispatched')
-  assert.equal(service.workspaceOfSession(session.id)?.role, 'main')
+  assert.equal(service.workspaceOfSession(session.id)?.trigger, 'im')
   assert.equal(service.workspaceOfSession(session.id)?.inboundKey, 'dingtalk|b1|m1')
 
   const reply = await service.tool.reply('dingtalk|b1|m1', '收到', { agent: { id: session.id } })
@@ -151,7 +153,29 @@ test('an IM message runs in a fresh temporary Session and is disposed after its 
   turnEnd(session)
   assert.ok(await waitFor(() => session.disposed))
   assert.equal(service.workspaceOfSession(session.id), null)
-  assert.equal(service.status().activeMainSessions, 0)
+  assert.equal(service.status().activeSessions, 0)
+})
+
+test('IM trigger selects prompts.im and has no Run-owned tools', async () => {
+  const { service, created, send } = await makeService({ prompts: { im: 'IM CUSTOM {text}', worker: 'W', review: 'R' } })
+  await send('m1', 'hello')
+  const session = created[0]
+  assert.match(session.prompt, /IM CUSTOM hello/)
+  assert.equal(service.workspaceOfSession(session.id)?.trigger, 'im')
+  await assert.rejects(
+    () => service.tool.report({ status: 'succeeded', summary: 'x' }, { agent: { id: session.id } }),
+    /no active Run owns this Session/,
+  )
+  await assert.rejects(
+    () => service.tool.push({ agent: { id: session.id } }),
+    /no active Run owns this Session/,
+  )
+})
+
+test('legacy prompts.main still drives the IM trigger when prompts.im is unset', async () => {
+  const { created, send } = await makeService({ prompts: { main: 'LEGACY IM {text}' } })
+  await send('m1', 'hello')
+  assert.match(created[0].prompt, /LEGACY IM hello/)
 })
 
 test('messages of the same conversation are processed serially in arrival order', async () => {
@@ -217,7 +241,7 @@ test('a turn that ends without a reply marks the message dead instead of leaving
 })
 
 test('a timed-out turn is returned to pending and the Session is disposed', async () => {
-  const { service, created, send } = await makeService({ mainTimeoutMs: 20 })
+  const { service, created, send } = await makeService({ sessionTimeoutMs: 20 })
   await send('m1', 'slow')
   assert.ok(await waitFor(() => created[0].disposed, 1000))
   const record = service.repo.inbound.get('dingtalk|b1|m1')
@@ -255,6 +279,15 @@ test('a session creation failure releases the queue and keeps the message retrya
   assert.equal(created.length, 1)
   assert.match(created[0].prompt, /next/)
   assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'pending')
+})
+
+test('the legacy mainTimeoutMs key still configures the IM Session timeout', async () => {
+  const { service, created, send } = await makeService({ mainTimeoutMs: 20 })
+  await send('m1', 'slow')
+  assert.ok(await waitFor(() => created[0].disposed, 1000))
+  const record = service.repo.inbound.get('dingtalk|b1|m1')
+  assert.equal(record.state, 'pending')
+  assert.match(record.lastError, /timed out/)
 })
 
 test('a restart returns orphaned dispatched messages to pending and re-dispatches them', async () => {

@@ -22,7 +22,7 @@ points at this directory`. Two causes:
 1. **Ending a Run drains its derived subagents.** A Worker's subagent tree is
    disposed before the Worker handle is disposed.
 2. **A subagent Session never owns a worktree.** Reclaim ignores Sessions whose
-   header marks them as subagent-origin; ordinary user and Main Sessions still
+   header marks them as subagent-origin; ordinary user and temporary Sessions still
    protect their directory.
 3. **Reclaim is re-evaluated when a Session is disposed**, and a periodic
    reclaim sweep exists as a fallback so a worktree blocked once is

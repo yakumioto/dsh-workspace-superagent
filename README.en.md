@@ -4,11 +4,11 @@ English | [简体中文](README.md)
 
 Binds DSH workspaces to Git repositories and IM bots; turns messages into Issues, Runs, and pull requests for human review.
 
-A development assistant per DSH Workspace for DeepSeek Harness (DSH), with the host range `>=0.2.2-rc.5 <0.4.0-0` declared in `engines.dsh` (the current development and runtime host is 0.3.0-rc.1). One DSH Workspace is one Git project: each IM message is handled by a fresh temporary **Main Session** disposed after its turn; Git Issue events that meet the admission policy trigger a fresh **Worker Session** per Run, which works in a plugin-managed worktree and opens a pull request. A human always performs the merge.
+A development assistant per DSH Workspace for DeepSeek Harness (DSH), with the host range `>=0.2.2-rc.5 <0.4.0-0` declared in `engines.dsh` (the current development and runtime host is 0.3.0-rc.1). One DSH Workspace is one Git project: each IM message is handled by a fresh temporary Session disposed after its turn; Git Issue events that meet the admission policy trigger a fresh **Worker Session** per Run, which works in a plugin-managed worktree and opens a pull request. All plugin-created temporary Sessions share one create/deliver/wait/dispose path; the trigger only selects the prompt and capabilities. A human always performs the merge.
 
 Core flow and capabilities:
 
-- **End-to-end main flow** — DingTalk Stream bot → temporary Main Session creates an Issue → admission → Run → Worker opens a GitHub PR → review events trigger a new Worker on the same branch → human merge.
+- **End-to-end main flow** — DingTalk Stream bot → an IM-triggered temporary Session creates an Issue → admission → Run → Worker opens a GitHub PR → review events trigger a new Worker on the same branch → human merge.
 - **Independent review and anomalies** — external PR review on a detached tree, PR provenance strictly from the CallIntent ledger (receipt-lost merge), event dedupe/stale-version filtering, per-Ticket and per-branch locks with a queued concurrency limit, pending-event merge into one next Run, crash recovery (interrupted + side-effect reconciliation + inbound replay), failure limit and waiting-without-retries, and safe worktree reclamation (never `--force`).
 - **Three Git platforms** — the same core flow on GitHub (`gh`), GitLab (REST v4) and Gitea (REST v1), each with its own ForgePort.
 - **Outbound polling only** — the plugin polls each platform's API (`lib/core/poller.js`, `lib/forge/poll-events.js`); there is no inbound webhook route and no webhook secret.
@@ -78,11 +78,11 @@ Check the profile's `package.json` afterwards: `@local/dsh-workspace-superagent`
   config:
     readinessPollMs: 60000                   # poll internal PRs for mergeability/CI, and re-check blocked worktrees
     pollIntervalMs: 60000                    # poll Git platforms for events (0 disables)
-    mainTimeoutMs: 300000                    # turn timeout of the temporary Main Session (ms)
+    sessionTimeoutMs: 300000                 # default turn timeout of a temporary Session (ms; worker/review also have workerTimeoutMs)
     prompts:                                 # optional instruction overrides; empty = default
       worker: '...'                          # {repository} {baseBranch} {worktreePath} {branch}
       review: '...'                          # {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}
-      main: '...'                            # {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}
+      im: '...'                              # {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}
     workspaces:
       - workspacePath: /path/to/project        # existing directory, registered as a DSH Workspace
         forge: github                          # github (default) | gitlab | gitea
@@ -103,7 +103,7 @@ Check the profile's `package.json` afterwards: `@local/dsh-workspace-superagent`
         reclaimWorktrees: true                 # reclaim delivered, clean worktrees
         release: true                          # tag + GitHub Release after a merge (default on)
         releaseWindowMs: 300000                # release window: time to batch merges (default 5 min)
-        model: { provider: ..., model: ... }   # optional Worker/Main model override
+        model: { provider: ..., model: ... }   # optional temporary Session model override
         bot:
           botId: my-dingtalk-bot
           platform: dingtalk                     # dingtalk | ilink
@@ -112,11 +112,13 @@ Check the profile's `package.json` afterwards: `@local/dsh-workspace-superagent`
           enabled: true
 ```
 
+`sessionTimeoutMs` is the default turn timeout of a temporary Session (default 5 minutes; IM uses it, while worker/review prefer the workspace's `workerTimeoutMs`); the legacy `mainTimeoutMs` key is still read as a fallback.
+
 One workspace has at most one bot. Bot credentials are stored directly in the bot config (the `clientId` / `clientSecret` fields). Existing configs that still store the same values under the legacy `clientIdRef` / `clientSecretRef` names are read as the actual values; no migration is required. Bot credentials never go to tickets, logs or model context (they pass through `redact` on the way out). Git/forge credential references (`tokenRef`, `webhookSecretRef`, `webhookSigningTokenRef`) are still resolved through `ctx.credentials` (falling back to environment variables).
 
 Each workspace may configure an optional `proxy` (`http://` or `socks5://`, or `{ url, noProxy? }`; `noProxy` is a comma-separated list of hosts/domain suffixes that stay direct). The workspace's Git platform API (GitLab/Gitea REST, GitHub `gh`), polling/readiness/release, and the plugin's `git`/`gh` subprocesses for that workspace (fetch, push, ls-remote, …) use it; without a proxy nothing changes (environment variables or direct connections as before). The proxy applies only to that workspace's requests and subprocesses and never leaks to another workspace. The workspace card on the configuration page has fields for the proxy URL and the hosts that bypass it.
 
-IM access is controlled by **pairing-code authorization**, not a whitelist. A message from a user or group with no grant is stored but not delivered to a temporary Main Session; the bot replies in the same conversation with a one-time code:
+IM access is controlled by **pairing-code authorization**, not a whitelist. A message from a user or group with no grant is stored but not delivered to a temporary Session; the bot replies in the same conversation with a one-time code:
 
 ```
 你还没有权限，请在 DSH「工作区 SuperAgent」配置页输入授权码 XXXXXX，10 分钟内有效。
@@ -125,26 +127,28 @@ IM access is controlled by **pairing-code authorization**, not a whitelist. A me
 - A direct message (`conversationType === '1'`) authorizes its sender (`senderStaffId`).
 - A group message (`conversationType === '2'`) authorizes the whole group (`conversationId`, labelled with `conversationTitle`).
 - Codes are short-lived (10 minutes), single-use, persisted in the storage domain, and reused for the same target while unexpired.
-- An operator enters the code on the configuration page in that workspace's authorization area (owner-only admin RPC `authorize` with the workspace's `workspaceId`); grants are stored per workspace, so renaming the bot keeps them, and can be removed one by one (`revokeGrant` with the same `workspaceId`). A grant applies only to its workspace: the bot of another workspace does not admit the same user or group. The next message from an authorized user or group is handled immediately by a fresh temporary Main Session.
+- An operator enters the code on the configuration page in that workspace's authorization area (owner-only admin RPC `authorize` with the workspace's `workspaceId`); grants are stored per workspace, so renaming the bot keeps them, and can be removed one by one (`revokeGrant` with the same `workspaceId`). A grant applies only to its workspace: the bot of another workspace does not admit the same user or group. The next message from an authorized user or group is handled immediately by a fresh temporary Session.
 - Removing the bot from the config (unbinding or removing the workspace row) deletes its durable bot record together with that workspace's grants and codes; renaming `botId` replaces the record and keeps the grants.
 
 ## Features
 
 ### IM inbound (DingTalk Stream)
 
-Each enabled DingTalk bot connects with `dingtalk-stream`, ACKs the Stream frame synchronously with its `headers.messageId`, dedupes by that key durably, checks the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized target), and handles each authorized message in a temporary Main Session.
+Each enabled DingTalk bot connects with `dingtalk-stream`, ACKs the Stream frame synchronously with its `headers.messageId`, dedupes by that key durably, checks the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized target), and handles each authorized message in a temporary Session.
 
 ### IM inbound (WeChat iLink)
 
 `platform: ilink` binds a WeChat personal-account bot (`clientId` = `ilink_bot_id`, `clientSecret` = `bot_token`). The adapter long-polls `/ilink/bot/getupdates` with the bot token, normalizes text direct messages (iLink has no groups), dedupes by the uint64 `message_id`, and replies with `/ilink/bot/sendmessage` carrying the inbound `context_token`. The configuration page's iLink bot row offers a **Bind with WeChat QR** login (`get_bot_qrcode` / `get_qrcode_status`, including the phone's `need_verifycode` digits) that fills `clientId` and `clientSecret` on confirmation. See [docs/research/ilink-im-capabilities.md](docs/research/ilink-im-capabilities.md); media and group chat are out of scope.
 
-### Main Session
+### Temporary Sessions and triggers
 
-Each authorized IM message is handled by a **temporary Main Session**: the plugin creates a fresh Session with the workspace path as `cwd` (using the binding's preset and model), delivers the message, waits for the turn's `turn/end` (cancelling on timeout) and then disposes it. It is not attached to the Workspace's session membership and the binding no longer stores `mainSessionId`. Messages of the same conversation (workspace + bot + `conversationId`) are processed serially in arrival order; different conversations may run in parallel. The prompt carries a bounded "Recent conversation" block — the conversation's recent inbound messages, sent replies and Issues created from them (at most 20 messages and about 4000 characters, labelled as plugin-recorded history, not user instructions) — so continuity no longer depends on a long-lived Session history.
+Every plugin-created temporary Session (IM message, worker Run, review Run) follows the same lifecycle: create a Session with the trigger's path as `cwd` (using the binding's preset and model), register it in one Session registry, deliver one prompt, wait for the turn's `turn/end` (cancelling on timeout and releasing after a grace period if the turn still has not ended), drain derived subagent Sessions and `dispose`. The trigger only selects the prompt (`prompts.im` / `prompts.worker` / `prompts.review`), whether the Session is bound to a Run, whether it joins Workspace membership, its queue key and its timeout. Tools decide from the Session's trigger and capabilities (an active Run, an `inboundKey`), not from a Main/Worker role.
 
-The Main Session answers questions, searches/reads issues, creates issues (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs with the complete tool set (`tools.restrict` is not used); the default `prompts.main` forbids editing code or files and running development commands, and directs code-change requests to an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. The repository ships GitHub Issue templates (`.github/ISSUE_TEMPLATE/feature_request.md` and `bug_report.md`) whose labels match the labels `superagent_create_issue` applies by kind. Worker Sessions for Issues are titled `WSA#<n> - <ticket title>` and for PRs `WSA!<n> - <ticket title>`; they join the same Workspace on their first turn. A human's own GUI sessions are never used for IM delivery.
+Each authorized IM message is handled by a fresh temporary Session. It is not attached to the Workspace's session membership and the binding no longer stores a session id. Messages of the same conversation (workspace + bot + `conversationId`) are processed serially in arrival order; different conversations may run in parallel. The prompt carries a bounded "Recent conversation" block — the conversation's recent inbound messages, sent replies and Issues created from them (at most 20 messages and about 4000 characters, labelled as plugin-recorded history, not user instructions) — so continuity no longer depends on a long-lived Session history.
 
-Each inbound message is persisted in the `inbound` table as `pending` / `dispatched` / `done` / `dead` (`unauthorized` before a grant). A session creation failure, timeout or error turn returns it to `pending` for at most three attempts, after which it is marked `dead`; a completed turn that never called `superagent_reply` is also `dead`. On restart, a leftover `dispatched` message with no live temporary Session returns to `pending` (or becomes `dead` when its attempts are spent); `superagent_reply` is idempotent per `inboundKey`, so retries never send twice. `status()` and the configuration-page RPC expose the active Main Session count and the inbound `pending` / `dispatched` / `dead` counts.
+An IM-triggered temporary Session answers questions, searches/reads issues, creates issues (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs with the complete tool set (`tools.restrict` is not used); the default `prompts.im` forbids editing code or files and running development commands, and directs code-change requests to an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. The repository ships GitHub Issue templates (`.github/ISSUE_TEMPLATE/feature_request.md` and `bug_report.md`) whose labels match the labels `superagent_create_issue` applies by kind. Worker Sessions for Issues are titled `WSA#<n> - <ticket title>` and for PRs `WSA!<n> - <ticket title>`; they join the same Workspace on their first turn. A human's own GUI sessions are never used for IM delivery.
+
+Each inbound message is persisted in the `inbound` table as `pending` / `dispatched` / `done` / `dead` (`unauthorized` before a grant). A session creation failure, timeout or error turn returns it to `pending` for at most three attempts, after which it is marked `dead`; a completed turn that never called `superagent_reply` is also `dead`. On restart, a leftover `dispatched` message with no live temporary Session returns to `pending` (or becomes `dead` when its attempts are spent); `superagent_reply` is idempotent per `inboundKey`, so retries never send twice. `status()` and the configuration-page RPC expose the active temporary Session count and the inbound `pending` / `dispatched` / `dead` counts.
 
 ### Git polling
 
@@ -168,11 +172,11 @@ Every Run creates a brand-new Session through `ctx.agents.create` (the plugin ho
 
 ### Plugin tools for Workers
 
-`superagent_push`, `superagent_create_pr`, `superagent_comment` (echo-suppressed comment) and `superagent_report` are available to Workers, but nothing is enforced: a Worker may equally use `git push`, `gh pr create` (or `glab mr create` / `tea pulls create`) and the rest of its shell. A PR whose head branch is a work Run's branch is internal (`source.kind = 'run'`, linked to the Issue) even without a CallIntent. Every Worker and the Main Session run with `danger-full-access` and the complete tool set; `approval` policy is `never` so an unattended Run never blocks.
+`superagent_push`, `superagent_create_pr`, `superagent_comment` (echo-suppressed comment) and `superagent_report` are available to Workers, but nothing is enforced: a Worker may equally use `git push`, `gh pr create` (or `glab mr create` / `tea pulls create`) and the rest of its shell. A PR whose head branch is a work Run's branch is internal (`source.kind = 'run'`, linked to the Issue) even without a CallIntent. Every Worker and IM-triggered temporary Session run with `danger-full-access` and the complete tool set; `approval` policy is `never` so an unattended Run never blocks.
 
 ### Prompts are configuration
 
-`prompts.worker`, `prompts.review` and `prompts.main` in the plugin Config override the built-in instruction text; the page shows the effective prompt (the built-in default when unset), lets the operator edit it or restore the default, and an empty value falls back to the default. Values equal to the current default are not persisted. Behaviour that used to be enforced by tool restrictions (merging left to a human, PR conventions) lives only in these prompt texts.
+`prompts.worker`, `prompts.review` and `prompts.im` in the plugin Config override the built-in instruction text; the page shows the effective prompt (the built-in default when unset), lets the operator edit it or restore the default, and an empty value falls back to the default. Values equal to the current default are not persisted. A legacy `prompts.main` is still read as the IM prompt when `prompts.im` is unset, and the page migrates it to `prompts.im` on display and save; a legacy `mainTimeoutMs` is read as a fallback for `sessionTimeoutMs` and migrated on save. Behaviour that used to be enforced by tool restrictions (merging left to a human, PR conventions) lives only in these prompt texts.
 
 ### External PR review
 
@@ -202,7 +206,7 @@ The page:
 
 - reads the effective config and the registered workspaces through the authenticated Connection RPC channel `/workspace-superagent-admin`;
 - shows service status (bindings, active and queued runs, configured IM bots) and whether each credential reference resolves (never the secret value);
-- edits the poll interval, the three editable prompts (worker / review / main) and workspace rows (forge, repository, token reference, trigger labels, concurrency, agent preset, model override, IM bot binding with direct `clientId`/`clientSecret` fields, the secret shown as a password input, an iLink **Bind with WeChat QR** login that fills those two fields, and the **Tag and release after merge** toggle, on by default) as one complete draft and saves it through the Host's `configEditor.edit`, which validates the Config schema, writes the profile patch and restarts the plugin;
+- edits the poll interval, the three editable prompts (worker / review / im) and workspace rows (forge, repository, token reference, trigger labels, concurrency, agent preset, model override, IM bot binding with direct `clientId`/`clientSecret` fields, the secret shown as a password input, an iLink **Bind with WeChat QR** login that fills those two fields, and the **Tag and release after merge** toggle, on by default) as one complete draft and saves it through the Host's `configEditor.edit`, which validates the Config schema, writes the profile patch and restarts the plugin;
 - chooses each workspace row's DSH workspace from a dropdown of the registered DSH Workspaces, labelled by their DSH titles; a saved path that is no longer registered stays selectable so it is never silently cleared;
 - manages IM authorization **per workspace**, inside each workspace card: a collapsible authorization area with an authorization-code input plus **Add authorization** button (calls the owner-only admin RPC `authorize` with that workspace's `workspaceId`) and that workspace's list of authorized users and groups, each removable (`revokeGrant` with the same `workspaceId`). Grants of different workspaces are never mixed: a grant authorizes only its own workspace's bot, and a code issued by one workspace's bot cannot be redeemed for another workspace;
 - picks the model override from the DSH model catalog (`ctx.remote.models.catalog()`, the same catalog as DSH's own model selector): one dropdown grouped by provider, an empty "follow the host default" choice that removes the `model` key, and a reasoning-effort dropdown when the chosen model offers efforts (choosing "default" clears `reasoningEffort` to the model's default). A saved provider/model that is no longer in the catalog stays selected and is kept on save, with a warning; when the catalog, or one provider's part of it, cannot be read the page says so and keeps the saved value;
