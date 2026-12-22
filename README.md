@@ -35,7 +35,8 @@ experiments it rests on.
 
 ## Install
 
-The plugin is distributed from this GitHub repository (there is no npm package).
+The plugin is distributed from this GitHub repository under the public package
+name `@yakumioto/dsh-workspace-superagent`.
 Install it into a DSH profile with the DSH CLI:
 
 ```
@@ -49,8 +50,7 @@ plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superage
 ```
 
 The profile records the bundle under its package name
-`@local/dsh-workspace-superagent` with a floating `github:` dependency; the
-package name is historical and does not change how it is installed.
+`@yakumioto/dsh-workspace-superagent` with a floating `github:` dependency.
 
 For local development, install the checkout instead:
 
@@ -72,9 +72,9 @@ saved form back, so DSH cannot tell which package was installed and reports
 plugin keeps working. See [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md)
 for the evidence. Update with one of:
 
-- **DSH plugin manager:** `remove_bundle` the package `@local/dsh-workspace-superagent`,
+- **DSH plugin manager:** `remove_bundle` the package `@yakumioto/dsh-workspace-superagent`,
   then `install_bundle` the same spec again.
-- **CLI, for the GitHub install:** `dsh plugin --profile <profile> update @local/dsh-workspace-superagent`
+- **CLI, for the GitHub install:** `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent`
   (or `add github:yakumioto/dsh-workspace-superagent`) to re-resolve to the latest default
   branch commit, then restart DSH or trigger a profile recomposition.
 - **Local `link:` install:** update the source checkout; the changed files are picked up at
@@ -88,13 +88,34 @@ a floating `github:` dependency such as this one has no update button.
 The plugin itself also offers an update: on the configuration page, a **Plugin update**
 section checks the remote repository every 30 minutes (`git ls-remote` HEAD against the
 commit recorded in the profile's `pnpm-lock.yaml`) and, when a newer commit exists,
-**Update now** runs `dsh plugin --profile <profile> update @local/dsh-workspace-superagent`
+**Update now** runs `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent`
 and reloads the plugin through HMR. Only a floating Git install can update this way; a
 local `link:` or commit-pinned install shows "unsupported". The page shows the installed
 and latest commits, the last check time, any failure, and for an available update the
 remote version and update notes (the GitHub Release notes between the installed and latest
 commits, falling back to commit summaries when no Release exists); the update is disabled
 while the configuration form has unsaved changes.
+
+### Migrating from `@local/dsh-workspace-superagent`
+
+Older installs recorded the bundle under the local-only package name
+`@local/dsh-workspace-superagent`. The profile uses the package name as the
+`dependencies` key and the `dsh.profile.bundles` entry, so a plain
+`install_bundle` of the new name would leave the old dependency behind. Remove
+the old bundle first, then install the new one:
+
+- **DSH plugin manager:** `remove_bundle` `@local/dsh-workspace-superagent`,
+  then `install_bundle` `github:yakumioto/dsh-workspace-superagent`.
+- **CLI:** `dsh plugin --profile <profile> remove @local/dsh-workspace-superagent`,
+  then `dsh plugin --profile <profile> add github:yakumioto/dsh-workspace-superagent`.
+
+Check the profile's `package.json` afterwards: `@local/dsh-workspace-superagent`
+must no longer appear in `dependencies` or in `dsh.profile.bundles`; only
+`@yakumioto/dsh-workspace-superagent` should remain. Any profile-level
+`cordis.patch.yml` row that pins the old module name (`name: "@local/dsh-workspace-superagent"`)
+must be changed to `name: "@yakumioto/dsh-workspace-superagent"` (or drop the
+`name` and keep only the `id`), otherwise the loader skips that override as a
+name mismatch. Restart DSH or trigger a profile recomposition afterwards.
 
 ## Configuration
 
