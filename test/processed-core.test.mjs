@@ -655,3 +655,26 @@ test('router: pr_version_missing starts one work Run on the PR branch and keeps 
   assert.equal(again.duplicate, true)
   assert.equal(created.length, 1)
 })
+
+test('readiness watcher: a merged PR repairs its ticket even when the linked Issue is already closed', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  issue.state = 'closed'
+  issue.externalState = 'closed'
+  pr.waitReason = 'waiting for review or merge'
+  pr.recoveryCondition = 'review, comment, failed check or merge'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = fakeForge({ state: 'closed', merged: true, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' })
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, log: () => {} })
+  await watcher.poll()
+  assert.deepEqual(forge.calls.views, [9], 'the PR is still queried')
+  const ticket = repo.tickets.get(pr.ticketId)
+  assert.equal(ticket.state, 'closed')
+  assert.equal(ticket.externalState, 'merged')
+  assert.equal(ticket.waitReason, undefined)
+  assert.equal(ticket.recoveryCondition, undefined)
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'closed')
+})
