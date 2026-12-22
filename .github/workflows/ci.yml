@@ -15,6 +15,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - run: npm run version:check
       - run: npm test
       - name: Lint
         run: npm run lint
@@ -54,3 +55,39 @@ jobs:
           name: dsh-compat-${{ matrix.dsh }}-logs
           path: ${{ runner.temp }}/dsh-compat-${{ matrix.dsh }}
           if-no-files-found: ignore
+
+  publish:
+    name: Publish to npm
+    needs: [test, dsh-compat]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'yakumioto/dsh-workspace-superagent'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: npm-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Verify VERSION matches package.json
+        run: npm run version:check
+      # Node 24 bundles npm >= 11.5.1, which Trusted Publishing requires.
+      - name: Check whether this version is already published
+        id: published
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if npm view "@yakumioto/dsh-workspace-superagent@${version}" version >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Version ${version} is already on npm; skipping publish."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Version ${version} is not on npm yet."
+          fi
+      - name: Publish to npm (Trusted Publishing / OIDC)
+        if: steps.published.outputs.exists == 'false'
+        run: npm publish --access public --provenance
