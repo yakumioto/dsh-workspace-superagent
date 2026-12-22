@@ -17,19 +17,27 @@ See [docs/design/workspace-superagent-design.md](docs/design/workspace-superagen
 
 ## Install
 
-The plugin is distributed from this GitHub repository under the public package name `@yakumioto/dsh-workspace-superagent`. Install it into a DSH profile with the DSH CLI:
+The plugin is published to npm under the package name `@yakumioto/dsh-workspace-superagent`; its version matches the repository's top-level `VERSION` file (and the corresponding `vX.Y.Z` tag and GitHub Release). Install it into a DSH profile with the DSH CLI:
 
 ```
-dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
+dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
 ```
 
 Or through the DSH plugin manager (do not edit the profile by hand):
 
 ```
-plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })
+plugin_manager install_bundle({ target: "@yakumioto/dsh-workspace-superagent" })
 ```
 
-The profile records the bundle under its package name `@yakumioto/dsh-workspace-superagent` with a floating `github:` dependency.
+The profile records the bundle under its package name `@yakumioto/dsh-workspace-superagent` as an npm dependency; the DSH plugin page and market show updates as semantic versions (for example `0.10.0 → 0.11.0`).
+
+You can also install from the GitHub source (always the latest default-branch commit; the version matches `VERSION`, but the update list shows a commit hash instead of a version):
+
+```
+dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
+```
+
+Or `plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })`. The profile records the bundle under its package name `@yakumioto/dsh-workspace-superagent` with a floating `github:` dependency; that install supports the plugin's built-in update described under Update.
 
 For local development, install the checkout instead:
 
@@ -41,22 +49,23 @@ plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
 
 ### Update
 
-Installing the plugin again is not an update: with the plugin already installed, DSH refuses the same spec as `already-installed`, and a different spelling of the same GitHub source (the full URL versus the saved `github:owner/repo`) makes pnpm write the saved form back, so DSH cannot tell which package was installed and reports `ambiguous-install` ("无法从依赖变更中确定安装了哪一个包"). Nothing was removed, so the plugin keeps working. See [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md) for the evidence. Update with one of:
+Installing the plugin again is not an update: with the plugin already installed, DSH refuses the same spec as `already-installed`. Update with one of:
 
-- **DSH plugin manager:** `remove_bundle` the package `@yakumioto/dsh-workspace-superagent`, then `install_bundle` the same spec again.
-- **CLI, for the GitHub install:** `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` (or `add github:yakumioto/dsh-workspace-superagent`) to re-resolve to the latest default-branch commit, then restart DSH or trigger a profile recomposition.
+- **DSH plugin manager:** an npm install can use the plugin page's update action directly (registry packages); alternatively `remove_bundle` the package `@yakumioto/dsh-workspace-superagent`, then `install_bundle` the same spec again.
+- **CLI, for the npm install:** `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` updates to the latest npm version, then restart DSH or trigger a profile recomposition.
+- **CLI, for the GitHub install:** `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` (or `add github:yakumioto/dsh-workspace-superagent`) to re-resolve to the latest default-branch commit, then restart DSH or trigger a profile recomposition. A different spelling of the same GitHub source (the full URL versus the saved `github:owner/repo`) makes pnpm write the saved form back, so DSH cannot tell which package was installed and reports `ambiguous-install` ("无法从依赖变更中确定安装了哪一个包"); nothing was removed, so the plugin keeps working. See [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md) for the evidence.
 - **Local `link:` install:** update the source checkout; the changed files are picked up at the next profile recomposition (for example `plugin_manager set_plugin` on the bundle row with `enabled: true`), or restart DSH. If the install path moves, remove the bundle and install it again from the new path.
 
 DSH's plugin-page update action covers registry packages and commit-pinned Git copies only; a floating `github:` dependency such as this one has no update button.
 
-The plugin itself also offers an update: on the configuration page, a **Plugin update** section checks the remote repository every 30 minutes (`git ls-remote` HEAD against the commit recorded in the profile's `pnpm-lock.yaml`) and, when a newer commit exists, **Update now** runs `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` and reloads the plugin through HMR. Only a floating Git install can update this way; a local `link:` or commit-pinned install shows "unsupported". The page shows the installed and latest commits, the last check time, any failure, and for an available update the remote version and update notes (the GitHub Release notes between the installed and latest commits, falling back to commit summaries when no Release exists); the update is disabled while the configuration form has unsaved changes.
+The plugin itself also offers an update: on the configuration page, a **Plugin update** section checks the remote repository every 30 minutes (`git ls-remote` HEAD against the commit recorded in the profile's `pnpm-lock.yaml`) and, when a newer commit exists, **Update now** runs `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` and reloads the plugin through HMR. Only a floating Git install can update this way; an npm install, a local `link:` or a commit-pinned install shows "unsupported". The page shows the installed and latest commits, the last check time, any failure, and for an available update the remote version and update notes (the GitHub Release notes between the installed and latest commits, falling back to commit summaries when no Release exists); the update is disabled while the configuration form has unsaved changes.
 
 #### Migrating from `@local/dsh-workspace-superagent`
 
 Older installs recorded the bundle under the local-only package name `@local/dsh-workspace-superagent`. The profile uses the package name as the `dependencies` key and the `dsh.profile.bundles` entry, so a plain `install_bundle` of the new name would leave the old dependency behind. Remove the old bundle first, then install the new one:
 
-- **DSH plugin manager:** `remove_bundle` `@local/dsh-workspace-superagent`, then `install_bundle` `github:yakumioto/dsh-workspace-superagent`.
-- **CLI:** `dsh plugin --profile <profile> remove @local/dsh-workspace-superagent`, then `dsh plugin --profile <profile> add github:yakumioto/dsh-workspace-superagent`.
+- **DSH plugin manager:** `remove_bundle` `@local/dsh-workspace-superagent`, then `install_bundle` `@yakumioto/dsh-workspace-superagent` (for a GitHub source install, use `github:yakumioto/dsh-workspace-superagent` as the target).
+- **CLI:** `dsh plugin --profile <profile> remove @local/dsh-workspace-superagent`, then `dsh plugin --profile <profile> add @yakumioto/dsh-workspace-superagent` (use `github:yakumioto/dsh-workspace-superagent` for a GitHub source install).
 
 Check the profile's `package.json` afterwards: `@local/dsh-workspace-superagent` must no longer appear in `dependencies` or in `dsh.profile.bundles`; only `@yakumioto/dsh-workspace-superagent` should remain. Any profile-level `cordis.patch.yml` row that pins the old module name (`name: "@local/dsh-workspace-superagent"`) must be changed to `name: "@yakumioto/dsh-workspace-superagent"` (or drop the `name` and keep only the `id`), otherwise the loader skips that override as a name mismatch. Restart DSH or trigger a profile recomposition afterwards.
 
@@ -220,7 +229,7 @@ Issues and pull requests are welcome.
 - Read [AGENTS.md](AGENTS.md) first: it contains this project's autonomous-development conventions and domain documentation layout (`GLOSSARY.md`, `docs/adr/`, `docs/design/`). Terminology follows [GLOSSARY.md](GLOSSARY.md); significant decisions are recorded in `docs/adr/`.
 - Run `npm run check` (syntax checks + unit tests + lint) before submitting. CI runs `npm test` and `npm run lint` on pushes to `main` and on every pull request.
 - Keep changes focused: prefer the smallest correct change, follow existing patterns, and update related docs alongside code.
-- If the change is a release, raise the version in the top-level `VERSION` file (see Post-merge release); after the PR merges, the plugin tags and releases it.
+- If the change is a release, raise the version in the top-level `VERSION` file (see Post-merge release); after the PR merges, the plugin tags and releases it, and the CI `publish` job publishes the same version to npm.
 
 ### Layout
 
@@ -255,6 +264,8 @@ npm run check   # syntax checks, unit tests and lint
 CI runs `npm test` and then `npm run lint` on pushes to `main` and on every pull request (`.github/workflows/ci.yml`). Lint uses the single `.oxlintrc.json` configuration at the repository root; the defaults check `lib/`, `client.js` and `test/`.
 
 The same workflow also runs a `dsh-compat` matrix job that verifies the plugin against DSH `0.2.2-rc.5` and `0.3.0-rc.4` in Docker. `smanx/deepseek-harness` publishes no stable 0.2.2 / 0.3.0 tags, so the job uses the matching `devtools-min-<version>` variants (the same DSH version plus pnpm, which `dsh plugin add` needs). For each version it installs the current checkout with `file:` into a fresh `DSH_HOME` web profile, checks that the composed configuration schema reports `workspace-superagent` as `schema`, starts `dsh web --no-open`, exchanges the launch token from the startup URL for a session cookie, and calls the configuration page's `/workspace-superagent-admin/describe` RPC to confirm the plugin service is `ready` and returns its configuration. On failure the job uploads the install, DSH web and plugin debug logs as an artifact.
+
+On pushes to `main`, the same workflow's `publish` job runs after both `test` and `dsh-compat` succeed (pull requests never publish). It first verifies that the top-level `VERSION` and the `package.json` `version` agree (`npm run version:check`), then checks whether that version is already on npm: an existing version is skipped, otherwise it runs `npm publish --access public --provenance` through npm Trusted Publishing (OIDC, `id-token: write`). The first publish must be done by a maintainer: a package that does not exist on npm yet cannot have a Trusted Publisher, so publish the release version locally with `npm publish --access public`, then register the Trusted Publisher in the package's npmjs.com settings (repository `yakumioto/dsh-workspace-superagent`, workflow filename `ci.yml`). After that, every merge to `main` that raises `VERSION` publishes a new version automatically, and the same version is never published twice. The plugin's own post-merge release flow still creates the `vX.Y.Z` tag and GitHub Release.
 
 Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk adapter contract (ACK-first, frame messageId dedupe), the WeChat iLink adapter contract (long-poll cursor, uint64 message ids, context_token reply), prompt assembly and the router. The stage-1 integration harness is described in [experiments/stage1/README.md](experiments/stage1/README.md).
 

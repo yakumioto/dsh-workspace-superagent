@@ -1,6 +1,6 @@
 {
   "name": "@yakumioto/dsh-workspace-superagent",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "publishConfig": {
     "access": "public"
   },
@@ -34,8 +34,9 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check lib/index.js && node --check lib/admin.js && node --check lib/update.js && node --check lib/core/release.js && node --check lib/im/ilink.js && node --check lib/im/ilink-qr.js && node --check client.js && npm test && npm run lint",
-    "lint": "oxlint lib client.js test"
+    "check": "node --check lib/index.js && node --check lib/admin.js && node --check lib/update.js && node --check lib/core/release.js && node --check lib/im/ilink.js && node --check lib/im/ilink-qr.js && node --check client.js && npm run version:check && npm test && npm run lint",
+    "lint": "oxlint lib client.js test",
+    "version:check": "node .github/scripts/check-version.mjs"
   },
   "dsh": {
     "bundle": {
