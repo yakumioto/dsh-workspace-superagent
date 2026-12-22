@@ -1,7 +1,9 @@
 # ADR 0010 — Plugin Sessions follow their Workspace and get a title
 
-Date: 2026-12-21 · Status: accepted · Stage: Session grouping and naming
+Date: 2026-12-21 · Status: accepted (Main Session parts superseded by ADR 0014) · Stage: Session grouping and naming
 Supersedes: ADR 0008
+
+> **Main Session update (2026-12-22, issue #71):** the Main Session is now temporary per IM message, is not attached to Workspace membership and is disposed after its turn; the Main Session parts of this ADR are superseded by ADR 0014. Worker Sessions still follow the rules below.
 
 ## Context
 

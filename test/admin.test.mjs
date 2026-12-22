@@ -23,7 +23,7 @@ function makeAdmin(overrides = {}) {
     service: () => ({
       status: () => ({ bots: [], activeRuns: 1, queuedRuns: 2 }),
       repo: {
-        allBindings: () => [{ workspaceId: 'w1', workspacePath: '/tmp/w1', project: { repository: 'o/r', forge: 'github', host: 'github.com' }, mainSessionId: 's1' }],
+        allBindings: () => [{ workspaceId: 'w1', workspacePath: '/tmp/w1', project: { repository: 'o/r', forge: 'github', host: 'github.com' } }],
         activeRuns: () => [],
         queuedRuns: () => [],
       },
@@ -55,7 +55,7 @@ test('admin describe returns the effective config, revision, options and credent
   assert.equal(result.value.status.ready, true)
   assert.equal(result.value.status.activeRuns, 1)
   assert.equal(result.value.status.queuedRuns, 2)
-  assert.equal(result.value.status.bindings[0].mainSessionId, 's1')
+  assert.equal(Object.hasOwn(result.value.status.bindings[0], 'mainSessionId'), false)
   assert.deepEqual(result.value.defaultPrompts, DEFAULT_PROMPTS)
   assert.equal(typeof result.value.defaultPrompts.worker, 'string')
   assert.ok(result.value.defaultPrompts.worker.length > 0)

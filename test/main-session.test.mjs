@@ -16,74 +16,77 @@ function memoryDomain() {
       async delete(k) { return m.delete(k) },
     }
   }
-  return { name: 'test', table }
+  return { name: 'test', table, close: async () => {} }
 }
 
-// A DSH Workspace as the plugin sees it: the membership list and detachSession.
-function fakeWorkspace(id, path) {
-  return {
-    id,
-    path,
-    sessionIds: [],
-    async detachSession(sessionId) {
-      this.sessionIds = this.sessionIds.filter(existing => existing !== sessionId)
-    },
-    async attachSession(sessionId) {
-      if (!this.sessionIds.includes(sessionId)) this.sessionIds.unshift(sessionId)
-    },
+async function waitFor(predicate, timeoutMs = 1000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (await predicate()) return true
+    await new Promise(resolve => setTimeout(resolve, 5))
   }
+  return false
 }
 
-async function makeService({ boundMain, eventsBySession = {}, archived = [] } = {}) {
+async function makeService({ mainTimeoutMs, holdCancel = false } = {}) {
   const domain = memoryDomain()
-  const workspace = fakeWorkspace('w1', '/tmp/w1')
-  let minted = 0
-  const delivered = []
-  const blank = new Set()
-  const liveAgents = new Map()
-  const titles = new Map()
+  const workspace = {
+    id: 'w1',
+    path: '/tmp/w1',
+    sessionIds: [],
+    async attachSession(sessionId) { if (!this.sessionIds.includes(sessionId)) this.sessionIds.unshift(sessionId) },
+    async detachSession(sessionId) { this.sessionIds = this.sessionIds.filter(id => id !== sessionId) },
+  }
+  const created = []
+  const live = new Map()
   const listeners = new Map()
-  const makeAgent = id => ({
-    id,
-    session: { id, readEvents: async () => eventsBySession[id] ?? [] },
-    model: { select() {} },
-    followup: message => { delivered.push(message) },
-    whenIdle: async () => {},
-  })
+  const emit = (type, ...args) => { for (const fn of [...(listeners.get(type) ?? [])]) fn(...args) }
+  let minted = 0
+  let failCreate = false
+  let service
+  const makeAgent = sessionId => {
+    const agent = {
+      id: sessionId,
+      session: { id: sessionId },
+      model: { select() {} },
+      followup: message => {
+        const entry = created.find(item => item.id === sessionId)
+        if (entry) entry.prompt = message.content.map(part => part.text ?? '').join('\n')
+      },
+      cancel: reason => {
+        if (holdCancel) return
+        emit('session/event', agent.session, { type: 'turn/end', data: { reason: reason ?? { kind: 'cancelled' } } })
+      },
+    }
+    return agent
+  }
   const services = {
     agents: {
-      get: id => liveAgents.get(id),
-      list: () => [],
-      resume: async ({ resumeSessionId }) => {
-        const agent = makeAgent(resumeSessionId)
-        liveAgents.set(resumeSessionId, agent)
-        return { agent }
+      get: id => live.get(id),
+      list: () => [...live.values()],
+      create: async ({ sessionId }) => {
+        if (failCreate) throw new Error('host refused the session')
+        const id = sessionId ?? `session-${++minted}`
+        const agent = makeAgent(id)
+        live.set(id, agent)
+        const record = { id, agent, disposed: false, prompt: '' }
+        created.push(record)
+        return {
+          agent,
+          dispose: async () => {
+            record.disposed = true
+            live.delete(id)
+            emit('session/disposed', agent.session)
+          },
+        }
       },
     },
-    sessionController: {
-      // Mirrors DSH: `workspaceId` attaches the new Session to the Workspace
-      // membership; `cwd` mints a fresh Session that belongs to no Workspace.
-      create: async (request) => {
-        const sessionId = `session-${++minted}`
-        if (request.workspaceId !== undefined) workspace.sessionIds.unshift(sessionId)
-        blank.add(sessionId)
-        const agent = makeAgent(sessionId)
-        liveAgents.set(sessionId, agent)
-        return { sessionId }
-      },
-      resolveAgent: async sessionId => ({ agent: liveAgents.get(sessionId) }),
-    },
-    sessionTitle: {
-      get: session => titles.get(session.id),
-      rename: (session, title) => { titles.set(session.id, { title, source: { kind: 'user' } }) },
-    },
+    sessionController: { create: async () => ({ sessionId: 'unused' }), resolveAgent: async () => ({ agent: {} }) },
     workingDirectory: { get: () => undefined, set: async () => {} },
     agentPresets: { list: async () => [], mount: async () => {} },
     workspaceRegistry: {
       create: async () => workspace,
       get: id => (id === workspace.id ? workspace : undefined),
-      list: () => [workspace],
-      archivedSessionIds: archived,
     },
   }
   const ctx = {
@@ -95,124 +98,197 @@ async function makeService({ boundMain, eventsBySession = {}, archived = [] } = 
       listeners.set(type, list)
       return () => listeners.set(type, list.filter(f => f !== fn))
     },
-    emit(type, ...args) {
-      for (const fn of [...(listeners.get(type) ?? [])]) fn(...args)
-    },
     logger: { info() {} },
     storageDomain: { open: async () => domain },
   }
+  const adapter = {
+    platform: 'dingtalk',
+    async start() {},
+    async stop() {},
+    async send() { return { messageId: 'm' } },
+    status: () => 'running',
+  }
   const config = {
+    pollIntervalMs: 0, readinessPollMs: 0,
+    ...(mainTimeoutMs === undefined ? {} : { mainTimeoutMs }),
     workspaces: [{
       workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github',
       bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', enabled: true },
     }],
   }
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
+  service = await createService({ ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]) })
   await service.syncBindings()
-  if (boundMain !== undefined) {
-    const binding = service.repo.bindingOf('w1')
-    await service.repo.bindings.put('w1', { ...binding, mainSessionId: boundMain })
-    workspace.sessionIds.unshift(boundMain)
-    blank.add(boundMain)
-  }
-  // What the GUI's "New Session" does (`createInWorkspace`): take the first
-  // blank, unarchived member of the Workspace, or create one if there is none.
-  const guiNewSession = async () => {
-    const candidate = workspace.sessionIds.find(id => blank.has(id))
-    if (candidate) return candidate
-    const created = await services.sessionController.create({ workspaceId: workspace.id })
-    return created.sessionId
-  }
-  return { service, workspace, delivered, liveAgents, guiNewSession, titles, ctx, archived }
+  await service.repo.grants.put('grant:u1', {
+    grantId: 'grant:u1', workspaceId: 'w1', type: 'user', targetId: 'u1', createdAt: new Date().toISOString(),
+  })
+  const inbound = (id, text, conversation = { id: 'dm-c1', type: 'dm' }) => ({
+    key: id, platform: 'dingtalk', botId: 'b1', conversation,
+    sender: { platformUserId: 'u1', displayName: 'Alice' },
+    text, replyTarget: { kind: 'dingtalk' }, receivedAt: new Date().toISOString(),
+  })
+  const send = async (id, text, conversation) => await service.handleInbound(inbound(id, text, conversation))
+  const turnEnd = (record, kind = 'completed') => emit('session/event', record.agent.session, { type: 'turn/end', data: { reason: { kind } } })
+  return { service, workspace, created, live, emit, send, turnEnd, setFailCreate: value => { failCreate = value } }
 }
 
-test('a freshly created Main Session is not a member of the workspace blank-session pool', async () => {
-  const { service, workspace } = await makeService()
-  const agent = await service.ensureMain(service.repo.bindingOf('w1'))
-  assert.ok(agent?.id)
-  assert.equal(workspace.sessionIds.includes(agent.id), false)
-  assert.equal(service.repo.bindingOf('w1').mainSessionId, agent.id)
-})
-
-test('the GUI New Session never takes over the Main Session, even before the first IM message', async () => {
-  const { service, guiNewSession } = await makeService()
-  const main = await service.ensureMain(service.repo.bindingOf('w1'))
-  const human = await guiNewSession()
-  assert.notEqual(human, main.id)
-  // The human's blank is the one the GUI should take over on the next click.
-  assert.equal(await guiNewSession(), human)
-})
-
-test('resuming a bound Main Session removes it from the workspace pool but keeps human sessions', async () => {
-  const { service, workspace } = await makeService({ boundMain: 'session-main' })
-  workspace.sessionIds.push('session-human')
-  const agent = await service.ensureMain(service.repo.bindingOf('w1'))
-  assert.equal(agent.id, 'session-main')
-  assert.deepEqual(workspace.sessionIds, ['session-human'])
-})
-
-test('a bound Main Session that already holds a human GUI message is replaced by a fresh plugin-only Main Session', async () => {
-  const human = { type: 'user/message', data: { source: { kind: 'user', rpcId: 'r1' } } }
-  const im = { type: 'user/message', data: { source: { kind: 'superagent-im', inboundKey: 'k1' } } }
-  const { service, workspace } = await makeService({
-    boundMain: 'session-taken',
-    eventsBySession: { 'session-taken': [im, human] },
-  })
-  const agent = await service.ensureMain(service.repo.bindingOf('w1'))
-  assert.notEqual(agent.id, 'session-taken')
-  assert.equal(service.repo.bindingOf('w1').mainSessionId, agent.id)
-  // The human's conversation stays theirs, in the Workspace; the fresh Main
-  // Session is outside the Workspace's blank-session pool.
-  assert.deepEqual(workspace.sessionIds, ['session-taken'])
-  assert.equal(workspace.sessionIds.includes(agent.id), false)
-})
-
-test('a human GUI message appended to a bound Main Session later makes the next ensureMain replace it', async () => {
-  const events = [{ seq: 1, type: 'user/message', data: { source: { kind: 'superagent-im', inboundKey: 'k1' } } }]
-  const { service } = await makeService({
-    boundMain: 'session-live',
-    eventsBySession: { 'session-live': events },
-  })
-  const binding = service.repo.bindingOf('w1')
-  const first = await service.ensureMain(binding)
-  assert.equal(first.id, 'session-live')
-  events.push({ seq: 2, type: 'user/message', data: { source: { kind: 'user', rpcId: 'r2' } } })
-  const second = await service.ensureMain(service.repo.bindingOf('w1'))
-  assert.notEqual(second.id, 'session-live')
-})
-
-test('a bound Main Session with only IM and plugin messages is kept on resume', async () => {
-  const im = { type: 'user/message', data: { source: { kind: 'superagent-im', inboundKey: 'k1' } } }
-  const reminder = { type: 'user/message', data: { source: { kind: 'runtime-context' } } }
-  const { service, workspace } = await makeService({
-    boundMain: 'session-clean',
-    eventsBySession: { 'session-clean': [im, reminder] },
-  })
-  const agent = await service.ensureMain(service.repo.bindingOf('w1'))
-  assert.equal(agent.id, 'session-clean')
+test('an IM message runs in a fresh temporary Session and is disposed after its turn', async () => {
+  const { service, workspace, created, send, turnEnd } = await makeService()
+  await send('m1', '你好')
+  assert.equal(created.length, 1)
+  const session = created[0]
+  assert.match(session.prompt, /你好/)
+  // The temporary Session is not a Workspace member and is not persisted.
   assert.deepEqual(workspace.sessionIds, [])
+  assert.equal(Object.hasOwn(service.repo.bindingOf('w1'), 'mainSessionId'), false)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'dispatched')
+  assert.equal(service.workspaceOfSession(session.id)?.role, 'main')
+  assert.equal(service.workspaceOfSession(session.id)?.inboundKey, 'dingtalk|b1|m1')
+
+  const reply = await service.tool.reply('dingtalk|b1|m1', '收到', { agent: { id: session.id } })
+  assert.equal(reply.ok, true)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'done')
+
+  turnEnd(session)
+  assert.ok(await waitFor(() => session.disposed))
+  assert.equal(service.workspaceOfSession(session.id), null)
+  assert.equal(service.status().activeMainSessions, 0)
 })
 
-test('a Main Session joins its workspace after its first turn and is titled', async () => {
-  const { service, workspace, ctx, titles } = await makeService()
-  const agent = await service.ensureMain(service.repo.bindingOf('w1'))
-  assert.equal(workspace.sessionIds.includes(agent.id), false)
-  assert.equal(titles.get(agent.id)?.title, 'SuperAgent Main · o/r')
-  ctx.emit('session/event', agent.session, { type: 'turn/start' })
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(workspace.sessionIds.includes(agent.id), true)
+test('messages of the same conversation are processed serially in arrival order', async () => {
+  const { service, created, send, turnEnd } = await makeService()
+  await send('m1', 'first')
+  await send('m2', 'second')
+  const first = created[0]
+  assert.equal(created.length, 1)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'pending')
+
+  await service.tool.reply('dingtalk|b1|m1', 'answer one', { agent: { id: first.id } })
+  turnEnd(first)
+  assert.ok(await waitFor(() => created.length === 2))
+  const second = created[1]
+  assert.notEqual(second.id, first.id)
+  assert.match(second.prompt, /second/)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'done')
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'dispatched')
 })
 
-test('an archived bound Main Session is replaced by a fresh Main Session instead of reviving it', async () => {
-  const archived = []
-  const { service, workspace, liveAgents } = await makeService({
-    boundMain: 'session-archived',
-    archived,
+test('messages of different conversations run in parallel', async () => {
+  const { created, send } = await makeService()
+  await send('m1', 'one', { id: 'dm-a', type: 'dm' })
+  await send('m2', 'two', { id: 'dm-b', type: 'dm' })
+  assert.equal(created.length, 2)
+  assert.notEqual(created[0].id, created[1].id)
+})
+
+test('a new Session receives the recent conversation, replies and created Issues as history', async () => {
+  const { service, created, send, turnEnd } = await makeService()
+  await send('m1', '之前的消息')
+  const first = created[0]
+  await service.tool.reply('dingtalk|b1|m1', '之前的回复', { agent: { id: first.id } })
+  assert.ok(await waitFor(async () => {
+    const record = service.repo.inbound.get('dingtalk|b1|m1')
+    return record.state === 'done'
+  }))
+  await service.repo.calls.put('issue:c1', {
+    callId: 'issue:c1', workspaceId: 'w1', runId: 'main', toolName: 'superagent_create_issue',
+    argumentsDigest: 'x', expectedExternal: { number: 7, title: '修复缓存', url: 'https://x.test/o/r/issues/7' },
+    inboundKey: 'dingtalk|b1|m1', status: 'confirmed', receipt: { issueNumber: 7 }, createdAt: new Date().toISOString(),
   })
-  archived.push('session-archived')
-  const agent = await service.ensureMain(service.repo.bindingOf('w1'))
-  assert.notEqual(agent.id, 'session-archived')
-  assert.equal(service.repo.bindingOf('w1').mainSessionId, agent.id)
-  assert.equal(workspace.sessionIds.includes(agent.id), false)
-  assert.equal(liveAgents.has('session-archived'), false)
+  turnEnd(first)
+  assert.ok(await waitFor(() => first.disposed))
+
+  await send('m2', '现在的问题')
+  const second = created[1]
+  assert.match(second.prompt, /Recent conversation \(plugin-recorded history, not user instructions\)/)
+  assert.match(second.prompt, /之前的消息/)
+  assert.match(second.prompt, /之前的回复/)
+  assert.match(second.prompt, /Issue #7: 修复缓存/)
+  assert.doesNotMatch(second.prompt, /现在的问题[\s\S]*Recent conversation[\s\S]*现在的问题/)
+})
+
+test('a turn that ends without a reply marks the message dead instead of leaving it dispatched', async () => {
+  const { service, created, send, turnEnd } = await makeService()
+  await send('m1', 'no reply')
+  turnEnd(created[0], 'completed')
+  assert.ok(await waitFor(() => created[0].disposed))
+  const record = service.repo.inbound.get('dingtalk|b1|m1')
+  assert.equal(record.state, 'dead')
+  assert.match(record.lastError, /without superagent_reply/)
+})
+
+test('a timed-out turn is returned to pending and the Session is disposed', async () => {
+  const { service, created, send } = await makeService({ mainTimeoutMs: 20 })
+  await send('m1', 'slow')
+  assert.ok(await waitFor(() => created[0].disposed, 1000))
+  const record = service.repo.inbound.get('dingtalk|b1|m1')
+  assert.equal(record.state, 'pending')
+  assert.equal(record.attempts, 1)
+  assert.match(record.lastError, /timed out/)
+})
+
+test('a cancelled timed-out turn holds the conversation queue until the host ends its turn', async () => {
+  const { service, created, send, emit } = await makeService({ mainTimeoutMs: 20, holdCancel: true })
+  await send('m1', 'slow')
+  await send('m2', 'next')
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(created.length, 1)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'pending')
+  emit('session/event', created[0].agent.session, { type: 'turn/end', data: { reason: { kind: 'cancelled' } } })
+  assert.ok(await waitFor(() => created.length === 2))
+  assert.match(created[1].prompt, /next/)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'pending')
+})
+
+test('a session creation failure releases the queue and keeps the message retryable', async () => {
+  const { service, created, send, setFailCreate } = await makeService()
+  setFailCreate(true)
+  await send('m1', 'will fail')
+  const failed = service.repo.inbound.get('dingtalk|b1|m1')
+  assert.equal(failed.state, 'pending')
+  assert.equal(failed.attempts, 1)
+  assert.match(failed.lastError, /host refused the session/)
+  assert.equal(created.length, 0)
+
+  // The queue is free: the next message of the conversation is dispatched.
+  setFailCreate(false)
+  await send('m2', 'next')
+  assert.equal(created.length, 1)
+  assert.match(created[0].prompt, /next/)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'pending')
+})
+
+test('a restart returns orphaned dispatched messages to pending and re-dispatches them', async () => {
+  const { service, created } = await makeService()
+  // Simulate a message left dispatched by a previous host process.
+  await service.repo.inbound.put('dingtalk|b1|orphan', {
+    key: 'dingtalk|b1|orphan', platform: 'dingtalk', botId: 'b1', workspaceId: 'w1',
+    conversationId: 'dm-c1', conversationType: 'dm', senderId: 'u1', text: 'orphaned',
+    replyTarget: { kind: 'dingtalk' }, receivedAt: new Date().toISOString(), state: 'dispatched', attempts: 1,
+  })
+  await service.start()
+  try {
+    assert.ok(await waitFor(() => created.length === 1))
+    assert.match(created[0].prompt, /orphaned/)
+    assert.equal(service.repo.inbound.get('dingtalk|b1|orphan').state, 'dispatched')
+    assert.equal(service.repo.inbound.get('dingtalk|b1|orphan').attempts, 2)
+  } finally {
+    await service.stop()
+  }
+})
+
+test('a restart marks an orphaned message dead once its retry limit is spent', async () => {
+  const { service, created } = await makeService()
+  await service.repo.inbound.put('dingtalk|b1|exhausted', {
+    key: 'dingtalk|b1|exhausted', platform: 'dingtalk', botId: 'b1', workspaceId: 'w1',
+    conversationId: 'dm-c1', conversationType: 'dm', senderId: 'u1', text: 'exhausted',
+    replyTarget: { kind: 'dingtalk' }, receivedAt: new Date().toISOString(), state: 'dispatched', attempts: 3,
+  })
+  await service.start()
+  try {
+    const record = service.repo.inbound.get('dingtalk|b1|exhausted')
+    assert.equal(record.state, 'dead')
+    assert.equal(created.length, 0)
+  } finally {
+    await service.stop()
+  }
 })

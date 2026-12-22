@@ -73,23 +73,6 @@ function makeHost() {
   return { host, workspace, titled, titles, emit: (type, ...args) => ctx.emit(type, ...args), makeAgent, services }
 }
 
-test('a fresh Main Session joins its workspace only after its first turn starts', async () => {
-  const { host, workspace, emit } = makeHost()
-  const agent = await host.createMain('w1', 'standard', '/tmp/w1')
-  await host.ensureMember('w1', agent)
-  assert.deepEqual(workspace.sessionIds, [])
-  emit('session/event', agent.session, { type: 'turn/start' })
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.deepEqual(workspace.sessionIds, [agent.id])
-})
-
-test('a Main Session that already started a turn rejoins the workspace on resume', async () => {
-  const { host, workspace } = makeHost()
-  const agent = await host.resumeMain('session-old', 'standard')
-  await host.ensureMember('w1', agent)
-  assert.deepEqual(workspace.sessionIds, ['session-old'])
-})
-
 test('a titled Session keeps the plugin title and a user rename is not overwritten', async () => {
   const { host, titles, makeAgent } = makeHost()
   const agent = makeAgent('session-t', { openTurnStartSeq: null, lastTurn: 0 })
@@ -110,7 +93,7 @@ test('a Session without a title yet gets the plugin title even after an automati
 
 test('a Worker is titled and joins its workspace on its first turn', async () => {
   const { host, workspace, titles, emit } = makeHost()
-  const handle = await host.createWorker({
+  const handle = await host.createOwnedSession({
     sessionId: 'session-w', workspacePath: '/tmp/w1', title: 'WSA#3 - Fix',
   })
   await host.ensureMember('w1', handle.agent)
@@ -129,7 +112,8 @@ test('a failed attach is retried on the next turn start', async () => {
     if (failures-- > 0) throw new Error('workspace directory temporarily missing')
     return original.call(this, sessionId)
   }
-  const agent = await host.createMain('w1', 'standard', '/tmp/w1')
+  const handle = await host.createOwnedSession({ sessionId: 'session-retry', workspacePath: '/tmp/w1' })
+  const agent = handle.agent
   await host.ensureMember('w1', agent)
   emit('session/event', agent.session, { type: 'turn/start' })
   await new Promise(resolve => setTimeout(resolve, 0))

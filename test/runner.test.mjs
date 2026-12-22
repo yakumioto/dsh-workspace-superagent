@@ -116,7 +116,7 @@ async function harness({ purpose = 'work', proxy } = {}) {
   const workerTitles = []
   const memberCalls = []
   const host = {
-    async createWorker({ sessionId, title, setup }) {
+    async createOwnedSession({ sessionId, title, setup }) {
       workerTitles.push({ sessionId, title })
       const agent = {
         id: sessionId,
