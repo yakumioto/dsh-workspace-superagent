@@ -2,10 +2,11 @@
 
 Date: 2026-12-21 · Status: accepted · Stage: release flow follow-up (issue #47)
 Amends: ADR 0010 (a version-bump Run is also triggered before the merge)
+Amended: 2026-12-22 (issue #54 — the version is read from the top-level `VERSION` file)
 
 ## Context
 
-ADR 0010 made the post-merge release a strong validation: the `package.json` version at the
+ADR 0010 made the post-merge release a strong validation: the project version at the
 merge commit must be higher than every existing `vX.Y.Z` tag, otherwise the release is blocked
 with a PR comment and a durable `blocked` record that never retries. The version was bumped
 only by the Worker prompt rule, which depends on the author remembering it; a PR branch created
@@ -17,7 +18,7 @@ neither got a tag or Release. Nothing surfaced the problem before the human merg
 
 1. **The same version check runs before the merge in the readiness poll.** It is active when
    the workspace's `release` policy is on. For every open internal PR with a linked Issue,
-   readiness reads `package.json` at the PR head and the platform tags and runs the same strict
+   readiness reads the top-level `VERSION` file at the PR head and the platform tags and runs the same strict
    check as the release (`X.Y.Z`, strictly higher than the latest `vX.Y.Z` tag). The check is
    not limited to a ready PR: a PR with pending CI or a conflict is checked too, so the missing
    bump is reported as early as possible. A failing check keeps the Issue out of `processed`
@@ -45,7 +46,7 @@ neither got a tag or Release. Nothing surfaced the problem before the human merg
   the PR gets a comment, and a Worker Run bumps the version and pushes. The human still merges.
 - The Worker prompt rule stays as the primary path; this is the safety net for a forgotten or
   stale bump.
-- Each check costs two platform reads per readiness poll (package.json and tags) per open
+- Each check costs two platform reads per readiness poll (VERSION and tags) per open
   internal PR; the reads are skipped when `release` is off or no head commit is known.
 - Existing blocked releases (#42, #44, #46) are covered by a follow-up version bump PR; the
   blocked records stay `blocked` (their merges are fixed commits).
