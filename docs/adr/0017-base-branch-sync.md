@@ -2,6 +2,8 @@
 
 Date: 2026-12-22 · Status: accepted · Stage: base branch sync (issue #81)
 Amended by: ADR 0018 (base snapshots are reclaimed after their last IM Session is disposed)
+Amended by: ADR 0019 (2026-12-23, issue #98 — an open internal PR behind its base branch gets
+the latest base merged by a Worker Run, not only when a conflict is reported)
 
 ## Context
 

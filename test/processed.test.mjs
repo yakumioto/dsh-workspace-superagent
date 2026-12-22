@@ -188,6 +188,72 @@ test('forge readiness: GitHub mergeable + statusCheckRollup become hasConflicts/
   assert.equal(u.ciState, 'fail')
 })
 
+test('forge readiness: GitHub viewPr reports behindBase from the compare API against the base branch', async () => {
+  const calls = []
+  const run = async (argv) => {
+    calls.push(argv)
+    if (argv[1] === 'api' && String(argv[2]).includes('/compare/')) {
+      // behind_by > 0 means the PR head lacks commits from the base branch.
+      return { code: 0, stderr: '', stdout: JSON.stringify({ behind_by: 3, ahead_by: 1, status: 'behind' }) }
+    }
+    return {
+      code: 0, stderr: '',
+      stdout: JSON.stringify({
+        number: 3, title: 't', url: 'u', state: 'OPEN', isDraft: false,
+        mergeable: 'MERGEABLE', statusCheckRollup: [],
+        headRefName: 'agent/issue-1', headRefOid: 'sha-1',
+        baseRefName: 'main', baseRefOid: 'recorded-base', body: 'd', updatedAt: 't',
+      }),
+    }
+  }
+  const forge = createGithubForge(run)
+  const pr = await forge.viewPr('o/r', 3)
+  assert.equal(pr.behindBase, true)
+  assert.ok(calls.some(argv => String(argv[2]).includes('/compare/main...sha-1')))
+  // Up-to-date: behind_by 0; unknown on a failed compare.
+  const upToDate = await createGithubForge(async (argv) => {
+    if (String(argv[2]).includes('/compare/')) return { code: 0, stderr: '', stdout: JSON.stringify({ behind_by: 0, ahead_by: 2 }) }
+    return { code: 0, stderr: '', stdout: JSON.stringify({ number: 3, state: 'OPEN', headRefOid: 'sha-1', baseRefName: 'main', baseRefOid: 'b', mergeable: 'MERGEABLE', statusCheckRollup: [] }) }
+  }).viewPr('o/r', 3)
+  assert.equal(upToDate.behindBase, false)
+  const unknown = await createGithubForge(async (argv) => {
+    if (String(argv[2]).includes('/compare/')) return { code: 1, stderr: 'network', stdout: '' }
+    return { code: 0, stderr: '', stdout: JSON.stringify({ number: 3, state: 'OPEN', headRefOid: 'sha-1', baseRefName: 'main', baseRefOid: 'b', mergeable: 'MERGEABLE', statusCheckRollup: [] }) }
+  }).viewPr('o/r', 3)
+  assert.equal(unknown.behindBase, null, 'a failed compare is unknown, never "behind"')
+})
+
+test('forge readiness: GitLab diverged_commits_count and Gitea merge_base report behindBase', async () => {
+  const gl = recorder((call) => {
+    if (call.url.includes('/repository/branches/main')) return { body: { commit: { id: 'base-head' } } }
+    return {
+      body: {
+        iid: 5, state: 'opened', sha: 'sha-1', target_branch: 'main', source_branch: 'agent/issue-1',
+        updated_at: 't', has_conflicts: false, diverged_commits_count: 2,
+        head_pipeline: { status: 'success' },
+      },
+    }
+  })
+  const gitlab = createGitlabForge({ baseUrl: 'http://g/api/v4', token: async () => 't', fetchImpl: gl.fetchImpl })
+  const mr = await gitlab.viewPr('g/p', 5)
+  assert.equal(mr.behindBase, true)
+  assert.ok(gl.calls[0].url.includes('/merge_requests/5?include_diverged_commits_count=true'))
+  const gl2 = recorder(() => ({ body: { iid: 5, state: 'opened', sha: 's', target_branch: 'main', updated_at: 't', diverged_commits_count: 0 } }))
+  const upToDate = await createGitlabForge({ baseUrl: 'http://g/api/v4', token: async () => 't', fetchImpl: gl2.fetchImpl }).viewPr('g/p', 5)
+  assert.equal(upToDate.behindBase, false)
+  const gt = recorder((call) => {
+    if (call.url.endsWith('/status')) return { body: { state: 'success' } }
+    return { body: { number: 6, state: 'open', merged: false, mergeable: true, head: { ref: 'f', sha: 'head' }, base: { ref: 'main', sha: 'base-head' }, merge_base: 'old-base', updated_at: 't', body: 'd' } }
+  })
+  const gitea = createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl: gt.fetchImpl })
+  assert.equal((await gitea.viewPr('o/r', 6)).behindBase, true)
+  const gt2 = recorder((call) => {
+    if (call.url.endsWith('/status')) return { body: { state: 'success' } }
+    return { body: { number: 6, state: 'open', merged: false, mergeable: true, head: { ref: 'f', sha: 'head' }, base: { ref: 'main', sha: 'base-head' }, merge_base: 'base-head', updated_at: 't', body: 'd' } }
+  })
+  assert.equal((await createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl: gt2.fetchImpl }).viewPr('o/r', 6)).behindBase, false)
+})
+
 test('forge labels: each platform can add a label to an Issue', async () => {
   const gh = []
   const ghForge = createGithubForge(async (argv) => { gh.push(argv); return { code: 0, stderr: '', stdout: '{}' } })

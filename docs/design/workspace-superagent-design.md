@@ -189,6 +189,8 @@ export interface ImAdapter {
 
 **Base 分支同步**（ADR 0017）：插件从不 `pull` / `checkout` / `reset` 用户的工作区检出。准备 work Run 的 worktree 前总会经工作区 `proxy` 执行 `git fetch origin <baseBranch>`，同一工作区的在途 fetch 共用一个 Promise（并发 Run 不会竞争共享的 `.git`）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交并写入 Run 与 Worktree 记录；复用已有分支的 worktree 也执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base，便于合并最新 base。fetch 失败时记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run/Worktree 记录与 Worker 提示词，绝不静默当作成功。IM 临时 Session 启动时同样 fetch（同一工作区 60 秒内复用结果），并采用快照 worktree 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree；Session 的 `cwd` 仍是工作区路径（保持 Workspace 成员规则），提示词给出快照路径、工作区本地 `HEAD` 与 `origin/<baseBranch>` 的 ahead/behind 关系。快照按 commit 寻址，刷新不会改动旧快照；同一工作区的快照刷新用锁串行。每个 IM Session 结束并 dispose 后释放对快照的持有，最后一个持有者释放且快照干净、无存活 Session 指向时自动回收（ADR 0018）。
 
+**未合并 PR 自动同步与版本门禁**（ADR 0019）：就绪轮询的 `viewPr` 额外报告 `behindBase`（GitHub compare `behind_by > 0`、GitLab MR `diverged_commits_count > 0`、Gitea pull `merge_base !== base.sha`，读取失败为 `null`）；落后的内部 PR 由合成事件 `pr_base_sync`（id 绑定 head 与 base commit）启动 PR 分支上的 work Run 合并最新 base，推送后平台重新跑 CI，冲突/CI 失败分别落入 `pr_conflict_detected` / `pr_check_failed` 流程；外部 PR 与 `release/vX.Y.Z` 版本同步 PR 豁免。合并前版本检查（ADR 0011）同时比较 base 分支当前 `VERSION` 与最新 tag，二者都必须被 PR 的 `VERSION` 严格超过，否则评论并触发 `pr_version_missing`；CI 的 `check-version.mjs` 在 pull_request 上通过 `checkVersionBump` 执行同样的规则并输出当前版本、基线版本与最新 tag，`publish` 的 push 运行仍只做一致性校验。
+
 **释放会话的已知缺口**（宿主调研 §9-1）：`AgentHandle.dispose()` 会「停循环、等退出、注销 agent、从 store 移除 session」。Run 的权威记录在插件自己的 storage domain 里，不依赖会话日志持久；会话日志在 dispose 之后是否仍可读由 E2 验证，不作为设计前提。
 
 ---

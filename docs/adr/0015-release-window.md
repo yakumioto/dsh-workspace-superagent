@@ -10,6 +10,8 @@ that already declares its highest version is tagged directly even when another w
 Amended: 2026-12-22 (issue #92 — Release notes cover the tag range: every PR in the windows
 after the previous released window through the releasing window, including `no_release`
 windows, once per PR and in merge order)
+Amended: 2026-12-23 (issue #98 — the pre-merge early warning also requires the PR's `VERSION`
+to be strictly above the base branch's `VERSION`; version sync PRs are exempt; see ADR 0019)
 Amends: ADR 0010 §1, §3, §4, §5; ADR 0011 §3; ADR 0013 (the version stays the source of each
 PR's declared bump)
 Supersedes: the per-merge release model of ADR 0010
@@ -92,9 +94,10 @@ tags `v0.15.0`. The repository's manifest / npm publish flow verifies that `VERS
    with no bump closes as `no_release`, otherwise it stops in the terminal `blocked` state with
    its error, releasing its reserved version and no longer blocking later windows. A leftover
    exhausted `version_pr` record is recovered on the next tick without manual storage edits.
-6. **The pre-merge version check remains an early warning (ADR 0011).** Readiness still reports
-   a PR whose `VERSION` is not above the latest tag, starts the version-bump Run, and keeps the
-   Issue out of `processed`; this is not a merge gate. With the window, a PR merged with an
+6. **The pre-merge version check remains an early warning (ADR 0011, amended by ADR 0019).**
+   Readiness still reports a PR whose `VERSION` is not above the latest tag or the base
+   branch's current `VERSION`, starts the version-bump Run, and keeps the Issue out of
+   `processed`; this is not a merge gate. With the window, a PR merged with an
    unbumped version contributes no bump (a window with no bump releases nothing), while a
    missing or invalid `VERSION` falls back to a patch bump; the version sync PR is what fixes
    the files before release.
