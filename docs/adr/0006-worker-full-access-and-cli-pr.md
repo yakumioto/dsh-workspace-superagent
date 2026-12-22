@@ -15,7 +15,7 @@ The plugin used to enforce behaviour with code:
    from the deployment default. The Work Run then could not write the shared git
    dir or caches outside /tmp.
 2. A `tools/pre-execute` guard denied Worker `git merge`, `git push`, `git rebase`
-   and forge merge/create commands; Main and review Sessions had tools removed by
+   and forge merge/create commands; IM-triggered and review Sessions had tools removed by
    `tools.restrict`; review Sessions were `read-only` and had their
    `agent-instructions` rewritten; plugin tools refused to push/open a PR from the
    base branch.
@@ -32,22 +32,23 @@ prompt text, not in hard tool blocks the operator cannot see or adjust.
    `sandbox/mode = danger-full-access` and, when `permissionPresets` is
    available, calls `permissionPresets.set(session, 'danger-full-access')`.
    `approval/policy = never` stays so an unattended Run never blocks; it is a
-   session knob, not a tool restriction. Main Sessions are created without any
-   sandbox pin.
-2. **No technical restrictions on Worker, review or Main.**
+   session knob, not a tool restriction. IM-triggered Sessions are created without
+   any sandbox pin.
+2. **No technical restrictions on Worker, review or IM-triggered Sessions.**
    - The `tools/pre-execute` guard (`lib/tools/guards.js`) and its listener are
      removed: `git commit`, `git push`, `git merge`, `git rebase`, `gh`/`glab`/`tea`
      and raw API calls all run.
    - `tools.restrict` is no longer called anywhere: review does not remove
-     `bash`/write/plugin tools, Main is not reduced to read-only tools, and
+     `bash`/write/plugin tools, IM-triggered Sessions are not reduced to read-only tools, and
      `ask_user_question` is not denied.
    - Review no longer replaces `agent-instructions` with the base-branch text and
      is no longer `read-only`; the reviewed checkout is still a detached tree.
    - `superagent_push` / `superagent_create_pr` no longer refuse the base branch.
    - Merging is left to a human by convention (and by the prompts), not by code.
-3. **Prompts are configuration.** `Config.prompts = { worker, review, main }`
-   holds the instruction text for each role. `buildWorkerPrompt` /
-   `buildMainPrompt` render `{name}` placeholders from the Run's durable context
+3. **Prompts are configuration.** `Config.prompts = { worker, review, im }`
+   holds the instruction text selected by the trigger (updated by ADR 0016;
+   a legacy `prompts.main` is still read for the IM trigger). `buildWorkerPrompt` /
+   `buildImPrompt` render `{name}` placeholders from the Run's durable context
    and fall back to the built-in default when a prompt is empty. The config page
    edits the three prompts; `normalizeDraft` validates them and drops empty ones.
    The default `worker` prompt points at the plugin tools but names no forbidden
@@ -63,7 +64,7 @@ prompt text, not in hard tool blocks the operator cannot see or adjust.
 
 ## Consequences
 
-- A Worker, a review Session and the Main Session can run any command and use
+- A Worker, a review Session and an IM-triggered Session can run any command and use
   every tool; what they should do is stated by the prompts the operator edits in
   the config page.
 - A PR opened from a branch no work Run owns stays external and gets a review Run.

@@ -4,7 +4,7 @@ Date: 2026-12-19 · Status: accepted · Stage: 1 (single platform end-to-end)
 
 ## Context
 
-Stage 0 validated the DSH 0.3.0-rc.1 host surfaces. Stage 1 runs one platform end-to-end: DingTalk bot → Main Session → Issue → admission → Run → Worker → GitHub PR → review → new Worker on the same branch → human merge.
+Stage 0 validated the DSH 0.3.0-rc.1 host surfaces. Stage 1 runs one platform end-to-end: DingTalk bot → IM-triggered temporary Session → Issue → admission → Run → Worker → GitHub PR → review → new Worker on the same branch → human merge.
 
 ## Decisions
 
@@ -14,7 +14,7 @@ Stage 0 validated the DSH 0.3.0-rc.1 host surfaces. Stage 1 runs one platform en
 4. **Business success is the Worker's report tool, not turn end.** `superagent_report` is the structured result; `turn/end` is recorded as evidence only. No report → Run `unverified`.
 5. **PR provenance is the CallIntent ledger, or a work Run's branch.** `superagent_create_pr` writes a CallIntent before calling GitHub; a confirmed receipt matches the PR. Updated 2026-12-20: a Worker may also open its PR with the platform CLI (`gh pr create`), so a PR whose `headRef` equals the `branch` of a work Run in the workspace is internal too — the PR ticket gets `source: { kind: 'run', runId }`, `branch`/`worktreeId`, and an `implements` link to the Issue Ticket (ADR 0006). Branch name alone still never proves internal without a matching Run, and the PR author/body are never used.
 6. **No command or tool restrictions (updated 2026-12-20).** The `tools/pre-execute` guard is gone: a Worker may `git push`, `git merge`, `git rebase` and call any platform CLI; `superagent_push`/`superagent_create_pr` remain available but are not required. Merging is left to a human by convention and prompt text only. See ADR 0006.
-7. **Main Session has the full tool set (updated 2026-12-20).** `tools.restrict` is no longer used; it answers IM messages and creates issues, and what it should do is stated by the configurable `prompts.main`.
+7. **IM-triggered Session has the full tool set (updated 2026-12-20).** `tools.restrict` is no longer used; it answers IM messages and creates issues, and what it should do is stated by the configurable `prompts.im` (originally `prompts.main`, still read as a fallback).
 8. **IM inbound is ACK-first.** The DingTalk Stream callback ACKs synchronously with the frame's `headers.messageId`, then normalizes and queues the message; durable dedupe is a persisted inbound record keyed by platform/bot/messageId.
 9. **All business state lives in one storage domain** (`workspace_superagent`, zod schemas): bindings, bots, tickets, runs, events, worktrees, outbox, call intents, inbound queue.
 10. **Retry limit** is enforced by admission (`failed` count vs `retryLimit`) and the ticket moves to `needs_human`; no automatic loop beyond it.

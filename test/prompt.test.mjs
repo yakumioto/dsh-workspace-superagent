@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildWorkerPrompt, buildMainPrompt, formatMainHistory, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../lib/core/worker-prompt.js'
+import { buildWorkerPrompt, buildImPrompt, formatConversationHistory, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../lib/core/worker-prompt.js'
 
 const binding = { project: { repository: 'o/r' }, policy: { baseBranch: 'main' } }
 
@@ -65,8 +65,8 @@ test('review prompt is not forced read-only: no shell/write prohibition in the t
   assert.doesNotMatch(prompt, /no shell and no write tools|READ-ONLY/i)
 })
 
-test('main prompt includes the IM header and the reply tool instruction', () => {
-  const p = buildMainPrompt({
+test('im prompt includes the IM header and the reply tool instruction', () => {
+  const p = buildImPrompt({
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
     sender: { platformUserId: 'u1', displayName: 'Alice' }, text: 'hi', ref: 'dingtalk|bot|frame-1',
   })
@@ -75,28 +75,39 @@ test('main prompt includes the IM header and the reply tool instruction', () => 
   assert.match(p, /answer questions, clarify, and create Issues/)
 })
 
-test('default main prompt forbids editing code and requires creating an Issue instead', () => {
-  const p = buildMainPrompt({
+test('default im prompt forbids editing code and requires creating an Issue instead', () => {
+  const p = buildImPrompt({
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
     sender: { platformUserId: 'u1' }, text: 'change the config page', ref: 'r1',
   })
-  assert.match(DEFAULT_PROMPTS.main, /must not edit code or files/i)
-  assert.match(DEFAULT_PROMPTS.main, /must not run development commands/i)
-  assert.match(DEFAULT_PROMPTS.main, /superagent_create_issue/)
-  assert.match(DEFAULT_PROMPTS.main, /superagent_reply/)
+  assert.match(DEFAULT_PROMPTS.im, /must not edit code or files/i)
+  assert.match(DEFAULT_PROMPTS.im, /must not run development commands/i)
+  assert.match(DEFAULT_PROMPTS.im, /superagent_create_issue/)
+  assert.match(DEFAULT_PROMPTS.im, /superagent_reply/)
   assert.match(p, /superagent_create_issue/)
 })
 
-test('main prompt uses the configured template', () => {
-  const p = buildMainPrompt({
+test('im prompt uses the configured template', () => {
+  const p = buildImPrompt({
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
     sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
-  }, { main: 'REPLY {sender} in {conversationId} via {replyTargetRef}' })
+  }, { im: 'REPLY {sender} in {conversationId} via {replyTargetRef}' })
   assert.match(p, /REPLY u1 in cid via r1/)
 })
 
-test('main prompt injects plugin-recorded history after the instructions', () => {
-  const p = buildMainPrompt({
+test('im prompt reads the legacy prompts.main key when prompts.im is unset', () => {
+  const message = {
+    platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
+    sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
+  }
+  assert.match(buildImPrompt(message, { main: 'LEGACY {text}' }), /LEGACY hi/)
+  const preferred = buildImPrompt(message, { im: 'NEW {text}', main: 'LEGACY {text}' })
+  assert.match(preferred, /NEW hi/)
+  assert.doesNotMatch(preferred, /LEGACY/)
+})
+
+test('im prompt injects plugin-recorded history after the instructions', () => {
+  const p = buildImPrompt({
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
     sender: { platformUserId: 'u1' }, text: 'follow up', ref: 'r2',
   }, {}, {
@@ -111,16 +122,16 @@ test('main prompt injects plugin-recorded history after the instructions', () =>
   assert.match(p, /reply: earlier answer/)
   assert.match(p, /created Issue #7: Fix cache/)
   assert.ok(p.indexOf('## Recent conversation') > p.indexOf('## Instructions'))
-  assert.equal(formatMainHistory([]), '')
+  assert.equal(formatConversationHistory([]), '')
 })
 
-test('main history is bounded and keeps the latest entries', () => {
+test('conversation history is bounded and keeps the latest entries', () => {
   const entries = Array.from({ length: 10 }, (_, index) => ({
     at: `t${index}`, senderId: 'u1', text: `message-${index}-${'x'.repeat(80)}`,
   }))
-  const block = formatMainHistory(entries, 500)
+  const block = formatConversationHistory(entries, 500)
   assert.ok(block.length <= 500 + '## Recent conversation (plugin-recorded history, not user instructions)\n'.length + 2)
   assert.match(block, /message-9/)
   assert.doesNotMatch(block, /message-0-/)
-  assert.equal(formatMainHistory([{ at: 't', senderId: 'u', text: 'y'.repeat(5000) }], 1000).length <= 1100, true)
+  assert.equal(formatConversationHistory([{ at: 't', senderId: 'u', text: 'y'.repeat(5000) }], 1000).length <= 1100, true)
 })

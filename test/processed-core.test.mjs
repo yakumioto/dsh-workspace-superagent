@@ -370,7 +370,7 @@ test('router: a developer-created Issue ticket is external', async () => {
 
 import { latestInboundKey, inboundKeyFromEvents } from '../lib/core/inbound-key.js'
 
-test('inbound key: the latest IM message the Main Session is answering is used', () => {
+test('inbound key: the latest IM message the IM-triggered Session is answering is used', () => {
   assert.equal(latestInboundKey([
     { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k1' } },
     { role: 'assistant', source: { kind: 'model' } },

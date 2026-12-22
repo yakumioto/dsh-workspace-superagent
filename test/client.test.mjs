@@ -597,7 +597,7 @@ test('configuration page shows built-in default prompts, saves overrides and res
   const react = makeReact()
   const mod = makeModule(react)
   const calls = []
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', main: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', im: 'DEFAULT M' }
   const state = {
     config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'W0' } },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -621,7 +621,7 @@ test('configuration page shows built-in default prompts, saves overrides and res
   // A configured prompt shows its custom text; unset ones show the built-in default.
   assert.equal(promptOf('worker').props.value, 'W0')
   assert.equal(promptOf('review').props.value, 'DEFAULT R')
-  assert.equal(promptOf('main').props.value, 'DEFAULT M')
+  assert.equal(promptOf('im').props.value, 'DEFAULT M')
   assert.equal(promptOf('worker').type, 'textarea')
 
   // Editing a default-filled prompt saves it as a custom prompt.
@@ -643,19 +643,39 @@ test('configuration page shows built-in default prompts, saves overrides and res
   assert.equal(promptOf('worker').props.value, 'DEFAULT W')
 
   // Clearing a prompt saves no override: it falls back to the built-in default at runtime.
-  promptOf('main').props.onChange({ currentTarget: { value: '' } })
+  promptOf('im').props.onChange({ currentTarget: { value: '' } })
   tree = await react.render(element)
   await button(tree, 'save.save').props.onClick()
   await settle()
   const save2 = calls.filter(call => call.endpoint === 'save').at(-1)
-  assert.equal('main' in (save2.payload.config.prompts ?? {}), false)
+  assert.equal('im' in (save2.payload.config.prompts ?? {}), false)
+})
+
+test('configuration page shows a legacy prompts.main in the IM prompt editor', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', im: 'DEFAULT I' }
+  const state = {
+    config: { workspaces: [], prompts: { main: 'LEGACY M' } },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+    defaultPrompts,
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  const promptOf = role => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-prompt-${role}`))[0]
+  assert.equal(promptOf('im').props.value, 'LEGACY M')
 })
 
 test('saving prompts that still equal the defaults stores no custom override', async () => {
   const react = makeReact()
   const mod = makeModule(react)
   const calls = []
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', main: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', im: 'DEFAULT M' }
   const state = {
     config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'DEFAULT W' } },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -676,13 +696,13 @@ test('saving prompts that still equal the defaults stores no custom override', a
   // Opening the page with default-valued prompts is not a pending edit.
   assert.equal(button(tree, 'save.save').props.disabled, true)
   const promptOf = role => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-prompt-${role}`))[0]
-  promptOf('main').props.onChange({ currentTarget: { value: 'M1' } })
+  promptOf('im').props.onChange({ currentTarget: { value: 'M1' } })
   tree = await react.render(element)
   await button(tree, 'save.save').props.onClick()
   await settle()
   const save = calls.find(call => call.endpoint === 'save')
-  // worker equaled its default and main was edited: only main is persisted.
-  assert.deepEqual(save.payload.config.prompts, { main: 'M1' })
+  // worker equaled its default and im was edited: only im is persisted.
+  assert.deepEqual(save.payload.config.prompts, { im: 'M1' })
 })
 
 test('config page edits direct bot credentials and manages authorization codes and grants', async () => {
@@ -1089,7 +1109,7 @@ test('collapse labels exist in both locales', () => {
 test('prompt editors are collapsible, collapsed by default, with accessible controls', async () => {
   const react = makeReact()
   const mod = makeModule(react)
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', main: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', im: 'DEFAULT M' }
   const state = {
     config: { workspaces: [], prompts: { worker: 'W0' } },
     revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },

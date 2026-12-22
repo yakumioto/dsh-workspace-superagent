@@ -1,13 +1,15 @@
 # ADR 0010 — Plugin Sessions follow their Workspace and get a title
 
-Date: 2026-12-21 · Status: accepted (Main Session parts superseded by ADR 0014) · Stage: Session grouping and naming
+Date: 2026-12-21 · Status: accepted (Main Session parts superseded by ADR 0014 and ADR 0016) · Stage: Session grouping and naming
 Supersedes: ADR 0008
 
 > **Main Session update (2026-12-22, issue #71):** the Main Session is now temporary per IM message, is not attached to Workspace membership and is disposed after its turn; the Main Session parts of this ADR are superseded by ADR 0014. Worker Sessions still follow the rules below.
+>
+> **Trigger update (2026-12-22, issue #77):** the Main Session concept was removed; an IM-triggered temporary Session is titled `SuperAgent IM · <repository>` and uses `prompts.im`. Worker and review Session rules below still apply.
 
 ## Context
 
-The plugin's Main, Worker and review Sessions were never Workspace members (ADR 0008),
+The plugin's temporary Sessions (IM-triggered, Worker and review) were never Workspace members (ADR 0008),
 so the GUI showed every one of them under "未分组" with an "未命名" title. A human
 looking at a repository's Workspace could not see the plugin's conversations, and
 could not tell which Issue or PR a Session belonged to.
@@ -19,7 +21,7 @@ reopen that takeover (issue #9). A Session is blank only until its first turn.
 ## Decision
 
 1. **A plugin Session joins its bound repository Workspace, not a separate
-   "SuperAgent" Workspace.** Main, Worker and review Sessions are created with
+   "SuperAgent" Workspace.** All temporary Sessions are created with
    `meta.cwd` = the Workspace path (the Worker later moves its execution
    directory to the worktree with `workingDirectory.set`, which leaves the
    immutable SessionHeader cwd and so the `attachSession` check intact).
@@ -30,7 +32,7 @@ reopen that takeover (issue #9). A Session is blank only until its first turn.
    attached immediately. A Session that was already taken over by a human is
    left alone.
 3. **Every plugin-owned Session gets a readable title through the host title
-   service**: `SuperAgent Main · <repository>` for the Main Session, and
+   service**: `SuperAgent IM · <repository>` for an IM-triggered Session, and
    `WSA#<n> - <ticket title>` for an Issue Worker, `WSA!<n> - <ticket title>` for a PR Worker.
    An already-set title (for example a human's rename) is never overwritten.
 4. **No separate SuperAgent Workspace.** Keeping Sessions in the repository

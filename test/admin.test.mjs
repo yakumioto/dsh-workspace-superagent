@@ -184,6 +184,59 @@ test('normalizeDraft keeps unknown top-level fields and reports a missing direct
   )
 })
 
+test('normalizeDraft migrates legacy prompts.main and mainTimeoutMs to the trigger model', () => {
+  const current = { ...baseConfig, mainTimeoutMs: 1234, prompts: { main: 'LEGACY M', worker: 'W' } }
+  const next = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+    prompts: { main: 'LEGACY M', worker: 'W', im: 'IM' },
+  }, current, { directoryExists: () => true })
+  assert.deepEqual(next.prompts, { worker: 'W', im: 'IM' })
+  assert.equal(next.sessionTimeoutMs, 1234)
+  assert.equal('mainTimeoutMs' in next, false)
+
+  const migrated = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+    prompts: { main: 'LEGACY M' },
+  }, baseConfig, { directoryExists: () => true })
+  assert.deepEqual(migrated.prompts, { im: 'LEGACY M' })
+
+  // Saving a draft without prompts still migrates the current legacy key.
+  const untouched = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+  }, current, { directoryExists: () => true })
+  assert.deepEqual(untouched.prompts, { worker: 'W', im: 'LEGACY M' })
+
+  const timeout = normalizeDraft({
+    sessionTimeoutMs: 9999,
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+  }, current, { directoryExists: () => true })
+  assert.equal(timeout.sessionTimeoutMs, 9999)
+  assert.equal('mainTimeoutMs' in timeout, false)
+  assert.throws(
+    () => normalizeDraft({ sessionTimeoutMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] }, current, { directoryExists: () => true }),
+    (error) => error.code === 'superagent/invalid-config' && error.details.issues.some(issue => issue.path === 'sessionTimeoutMs'),
+  )
+})
+
+test('admin describe presents legacy prompts.main and mainTimeoutMs under the new keys', async () => {
+  const legacy = { ...baseConfig, mainTimeoutMs: 1234, prompts: { main: 'LEGACY M' } }
+  const admin = createAdmin({
+    config: legacy,
+    revision: () => revisionOf(legacy),
+    isWritable: () => true,
+    service: () => undefined,
+    workspaces: () => [],
+    presets: async () => [],
+    credentials: async () => undefined,
+  })
+  const result = await admin.handle('describe', {})
+  assert.equal(result.ok, true)
+  assert.equal(result.value.config.prompts.im, 'LEGACY M')
+  assert.equal('main' in result.value.config.prompts, false)
+  assert.equal(result.value.config.sessionTimeoutMs, 1234)
+  assert.equal('mainTimeoutMs' in result.value.config, false)
+})
+
 test('revisionOf changes when the raw config changes', () => {
   assert.equal(revisionOf({ a: 1 }), revisionOf({ a: 1 }))
   assert.notEqual(revisionOf({ a: 1 }), revisionOf({ a: 2 }))

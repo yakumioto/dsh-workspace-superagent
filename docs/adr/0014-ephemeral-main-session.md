@@ -1,7 +1,9 @@
 # ADR 0014 — The Main Session is temporary per IM message
 
-Date: 2026-12-22 · Status: accepted · Stage: Main Session lifecycle
+Date: 2026-12-22 · Status: accepted (naming and prompt parts superseded by ADR 0016) · Stage: Main Session lifecycle
 Supersedes: ADR 0008 and the Main Session parts of ADR 0010 (issue #71)
+
+> **Update (2026-12-22, issue #77):** the temporary Session lifecycle is shared by all triggers and the IM prompt key is now `prompts.im` (a legacy `prompts.main` is read as a fallback); the Main Session concept and `role: 'main'` branch are removed. See ADR 0016. The per-message temporary Session behaviour below remains.
 
 ## Context
 

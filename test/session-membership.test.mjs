@@ -76,10 +76,10 @@ function makeHost() {
 test('a titled Session keeps the plugin title and a user rename is not overwritten', async () => {
   const { host, titles, makeAgent } = makeHost()
   const agent = makeAgent('session-t', { openTurnStartSeq: null, lastTurn: 0 })
-  await host.ensureTitle(agent, 'SuperAgent Main · o/r')
-  assert.equal(titles.get('session-t').title, 'SuperAgent Main · o/r')
+  await host.ensureTitle(agent, 'SuperAgent IM · o/r')
+  assert.equal(titles.get('session-t').title, 'SuperAgent IM · o/r')
   titles.set('session-t', { title: 'Human title', source: { kind: 'user' } })
-  await host.ensureTitle(agent, 'SuperAgent Main · o/r')
+  await host.ensureTitle(agent, 'SuperAgent IM · o/r')
   assert.equal(titles.get('session-t').title, 'Human title')
 })
 

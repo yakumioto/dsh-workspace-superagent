@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRunner } from '../lib/core/runner.js'
+import { createSessionRegistry } from '../lib/core/session-registry.js'
+import { createSessionLauncher } from '../lib/core/session-lifecycle.js'
 import { createRepo } from '../lib/store/repo.js'
 
 function memoryDomain() {
@@ -30,9 +32,19 @@ const binding = {
 }
 
 /** A runner wired to a fake host, a fake sandbox policy and a fake git. */
-async function harness({ purpose = 'work', proxy } = {}) {
+async function harness({
+  purpose = 'work', proxy, workerTimeoutMs, sessionTimeoutMs, cancelGraceMs,
+  holdTurn = false, cancelEmits = false, disposeOnDeliver = false,
+} = {}) {
   const repo = createRepo(memoryDomain())
-  const bound = proxy === undefined ? binding : { ...binding, policy: { ...binding.policy, proxy } }
+  const bound = {
+    ...binding,
+    policy: {
+      ...binding.policy,
+      ...(proxy === undefined ? {} : { proxy }),
+      ...(workerTimeoutMs === undefined ? {} : { workerTimeoutMs }),
+    },
+  }
   await repo.bindings.put('w1', bound)
   const review = purpose === 'review'
   const ticket = review
@@ -113,6 +125,7 @@ async function harness({ purpose = 'work', proxy } = {}) {
   let runner
   const delivered = []
   const deliveredPrompts = []
+  const sessionEntries = []
   const workerTitles = []
   const memberCalls = []
   const host = {
@@ -121,7 +134,9 @@ async function harness({ purpose = 'work', proxy } = {}) {
       const agent = {
         id: sessionId,
         session: { id: sessionId, append: (type, data) => appended.push({ type, data }) },
-        cancel() {},
+        cancel(reason) {
+          if (cancelEmits) ctx.emit('session/event', agent.session, { type: 'turn/end', data: { reason: reason ?? { kind: 'cancelled' } } })
+        },
       }
       const agentCtx = { tools: { restrict: filter => { restricted = filter; return () => {} } } }
       if (setup) await setup(agentCtx, agent)
@@ -136,19 +151,33 @@ async function harness({ purpose = 'work', proxy } = {}) {
     deliver(agent, message) {
       delivered.push(String(agent.id))
       deliveredPrompts.push(String(message ?? ''))
+      sessionEntries.push(sessions.get(String(agent.id)))
       void runner.receiveReport(String(agent.id), { status: 'succeeded', summary: 'done' })
-      ctx.emit('session/event', { id: String(agent.id) }, {
-        type: 'turn/end', data: { reason: { kind: 'completed' } },
-      })
+      if (disposeOnDeliver) {
+        ctx.emit('session/disposed', agent.session)
+        return
+      }
+      if (!holdTurn) {
+        ctx.emit('session/event', { id: String(agent.id) }, {
+          type: 'turn/end', data: { reason: { kind: 'completed' } },
+        })
+      }
     },
   }
+  const sessions = createSessionRegistry()
+  const launcher = createSessionLauncher({
+    ctx, host, sessions, log: message => log(message),
+    ...(cancelGraceMs === undefined ? {} : { cancelGraceMs }),
+  })
   runner = createRunner({
     ctx, repo, host, worktrees, run: (argv, options) => runCommand(argv, options),
     log: (message) => log(message),
     finishRun: async (_runId, outcome) => { events.push(`finish:${outcome.status}`) },
+    sessions, launcher,
+    sessionTimeoutMs: () => sessionTimeoutMs ?? null,
   })
   return {
-    runner, repo, run, ticket, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
+    runner, repo, run, ticket, sessions, sessionEntries, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
     workerTitles, memberCalls, drains,
     restricted: () => restricted,
     setRunCommand(next) { runCommand = next },
@@ -258,4 +287,50 @@ test('runner: a workspace proxy reaches its git subprocesses and stays absent wh
   const plain = await harness()
   await plain.runner.execute(plain.run.runId)
   assert.ok(plain.runCalls.every(call => call.env === undefined))
+})
+
+test('runner: a worker Session is registered with the worker trigger and its Run', async () => {
+  const h = await harness({ purpose: 'work' })
+  await h.runner.execute(h.run.runId)
+  assert.equal(h.sessionEntries.length, 1)
+  assert.equal(h.sessionEntries[0].trigger, 'worker')
+  assert.equal(h.sessionEntries[0].run.runId, 'run-1')
+  assert.equal(h.sessions.get(h.sessionEntries[0].agent.id), null)
+})
+
+test('runner: a review Session is registered with the review trigger and its Run', async () => {
+  const h = await harness({ purpose: 'review' })
+  await h.runner.execute(h.run.runId)
+  assert.equal(h.sessionEntries.length, 1)
+  assert.equal(h.sessionEntries[0].trigger, 'review')
+  assert.equal(h.sessionEntries[0].run.runId, 'run-1')
+})
+
+test('runner: a timed-out worker Session is cancelled and disposed', async () => {
+  const h = await harness({ purpose: 'work', workerTimeoutMs: 20, holdTurn: true, cancelEmits: true })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'cancelled')
+  assert.ok(h.events.includes('dispose'))
+  assert.equal(h.sessions.size, 0)
+})
+
+test('runner: sessionTimeoutMs is the fallback timeout when workerTimeoutMs is unset', async () => {
+  const h = await harness({ purpose: 'work', sessionTimeoutMs: 20, holdTurn: true, cancelEmits: true })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'cancelled')
+  assert.ok(h.events.includes('dispose'))
+})
+
+test('runner: a timed-out Session that never ends is disposed after the cancel grace', async () => {
+  const h = await harness({ purpose: 'work', workerTimeoutMs: 20, holdTurn: true, cancelGraceMs: 20 })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'cancelled')
+  assert.ok(h.events.includes('dispose'))
+})
+
+test('runner: a Session disposed without turn/end stays unverified', async () => {
+  const h = await harness({ purpose: 'work', holdTurn: true, disposeOnDeliver: true })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'unverified')
+  assert.ok(h.events.includes('dispose'))
 })
