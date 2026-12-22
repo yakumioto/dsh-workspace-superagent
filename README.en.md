@@ -1,0 +1,258 @@
+# dsh-workspace-superagent
+
+English | [简体中文](README.md)
+
+Binds DSH workspaces to Git repositories and IM bots; turns messages into Issues, Runs, and pull requests for human review.
+
+A per-workspace resident development assistant for DeepSeek Harness (DSH 0.3.0-rc.1). One DSH Workspace is one Git project: an IM bot talks to that workspace's resident **Main Session**; Git Issue events that meet the admission policy trigger a fresh **Worker Session** per Run, which works in a plugin-managed worktree and opens a pull request. A human always performs the merge.
+
+Core flow and capabilities:
+
+- **End-to-end main flow** — DingTalk Stream bot → Main Session creates an Issue → admission → Run → Worker opens a GitHub PR → review events trigger a new Worker on the same branch → human merge.
+- **Independent review and anomalies** — external PR review on a detached tree, PR provenance strictly from the CallIntent ledger (receipt-lost merge), event dedupe/stale-version filtering, per-Ticket and per-branch locks with a queued concurrency limit, pending-event merge into one next Run, crash recovery (interrupted + side-effect reconciliation + inbound replay), failure limit and waiting-without-retries, and safe worktree reclamation (never `--force`).
+- **Three Git platforms** — the same core flow on GitHub (`gh`), GitLab (REST v4) and Gitea (REST v1), each with its own ForgePort.
+- **Outbound polling only** — the plugin polls each platform's API (`lib/core/poller.js`, `lib/forge/poll-events.js`); there is no inbound webhook route and no webhook secret.
+
+See [docs/design/workspace-superagent-design.md](docs/design/workspace-superagent-design.md) for the full design, [docs/adr/0002-stage2-review-and-recovery.md](docs/adr/0002-stage2-review-and-recovery.md) and [docs/adr/0003-three-git-platforms.md](docs/adr/0003-three-git-platforms.md) for the stage decisions, and [docs/research/stage0-host-experiments.md](docs/research/stage0-host-experiments.md) for the host experiments it rests on. Per-platform endpoints, limits and rationale are in [docs/research/polling-git-platforms.md](docs/research/polling-git-platforms.md) and [docs/adr/0005-poll-git-platforms.md](docs/adr/0005-poll-git-platforms.md).
+
+## Install
+
+The plugin is distributed from this GitHub repository under the public package name `@yakumioto/dsh-workspace-superagent`. Install it into a DSH profile with the DSH CLI:
+
+```
+dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
+```
+
+Or through the DSH plugin manager (do not edit the profile by hand):
+
+```
+plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })
+```
+
+The profile records the bundle under its package name `@yakumioto/dsh-workspace-superagent` with a floating `github:` dependency.
+
+For local development, install the checkout instead:
+
+```
+plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
+```
+
+`package.json` declares `dsh.bundle.patch = ./cordis.patch.yml`, which inserts one Host row `workspace-superagent` with an empty `config.workspaces`. Configure workspaces in the profile's `cordis.patch.yml` (or on that Host row) as shown below.
+
+### Update
+
+Installing the plugin again is not an update: with the plugin already installed, DSH refuses the same spec as `already-installed`, and a different spelling of the same GitHub source (the full URL versus the saved `github:owner/repo`) makes pnpm write the saved form back, so DSH cannot tell which package was installed and reports `ambiguous-install` ("无法从依赖变更中确定安装了哪一个包"). Nothing was removed, so the plugin keeps working. See [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md) for the evidence. Update with one of:
+
+- **DSH plugin manager:** `remove_bundle` the package `@yakumioto/dsh-workspace-superagent`, then `install_bundle` the same spec again.
+- **CLI, for the GitHub install:** `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` (or `add github:yakumioto/dsh-workspace-superagent`) to re-resolve to the latest default-branch commit, then restart DSH or trigger a profile recomposition.
+- **Local `link:` install:** update the source checkout; the changed files are picked up at the next profile recomposition (for example `plugin_manager set_plugin` on the bundle row with `enabled: true`), or restart DSH. If the install path moves, remove the bundle and install it again from the new path.
+
+DSH's plugin-page update action covers registry packages and commit-pinned Git copies only; a floating `github:` dependency such as this one has no update button.
+
+The plugin itself also offers an update: on the configuration page, a **Plugin update** section checks the remote repository every 30 minutes (`git ls-remote` HEAD against the commit recorded in the profile's `pnpm-lock.yaml`) and, when a newer commit exists, **Update now** runs `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` and reloads the plugin through HMR. Only a floating Git install can update this way; a local `link:` or commit-pinned install shows "unsupported". The page shows the installed and latest commits, the last check time, any failure, and for an available update the remote version and update notes (the GitHub Release notes between the installed and latest commits, falling back to commit summaries when no Release exists); the update is disabled while the configuration form has unsaved changes.
+
+#### Migrating from `@local/dsh-workspace-superagent`
+
+Older installs recorded the bundle under the local-only package name `@local/dsh-workspace-superagent`. The profile uses the package name as the `dependencies` key and the `dsh.profile.bundles` entry, so a plain `install_bundle` of the new name would leave the old dependency behind. Remove the old bundle first, then install the new one:
+
+- **DSH plugin manager:** `remove_bundle` `@local/dsh-workspace-superagent`, then `install_bundle` `github:yakumioto/dsh-workspace-superagent`.
+- **CLI:** `dsh plugin --profile <profile> remove @local/dsh-workspace-superagent`, then `dsh plugin --profile <profile> add github:yakumioto/dsh-workspace-superagent`.
+
+Check the profile's `package.json` afterwards: `@local/dsh-workspace-superagent` must no longer appear in `dependencies` or in `dsh.profile.bundles`; only `@yakumioto/dsh-workspace-superagent` should remain. Any profile-level `cordis.patch.yml` row that pins the old module name (`name: "@local/dsh-workspace-superagent"`) must be changed to `name: "@yakumioto/dsh-workspace-superagent"` (or drop the `name` and keep only the `id`), otherwise the loader skips that override as a name mismatch. Restart DSH or trigger a profile recomposition afterwards.
+
+### Configuration
+
+```yaml
+- id: workspace-superagent
+  config:
+    readinessPollMs: 60000                   # poll internal PRs for mergeability/CI, and re-check blocked worktrees
+    pollIntervalMs: 60000                    # poll Git platforms for events (0 disables)
+    prompts:                                 # optional instruction overrides; empty = default
+      worker: '...'                          # {repository} {baseBranch} {worktreePath} {branch}
+      review: '...'                          # {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}
+      main: '...'                            # {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}
+    workspaces:
+      - workspacePath: /path/to/project        # existing directory, registered as a DSH Workspace
+        forge: github                          # github (default) | gitlab | gitea
+        host: github.com                       # required for gitlab/gitea (e.g. git.example.com)
+        apiUrl: https://git.example/api/v4     # optional; defaults to https://<host>/api/v4 or /api/v1
+        repository: owner/name                 # repository path (GitLab: namespace/project)
+        tokenRef: GIT_TOKEN                    # gitlab/gitea API token credential ref (github uses gh login)
+        triggerLabels: []                      # empty = an opened Issue starts a Run
+        allowedIdentities: []                  # empty = any actor
+        maxConcurrency: 2
+        retryLimit: 3
+        agentPreset: standard
+        baseBranch: main
+        worktreeDir: .worktrees
+        workerTimeoutMs: 1800000               # default 30 min
+        reviewExternalPr: true                 # review external PRs (prompts.review)
+        reclaimWorktrees: true                 # reclaim delivered, clean worktrees
+        release: true                          # tag + GitHub Release after a merge (default on)
+        model: { provider: ..., model: ... }   # optional Worker/Main model override
+        bot:
+          botId: my-dingtalk-bot
+          platform: dingtalk                     # dingtalk | ilink
+          clientId: APPKEY                       # DingTalk AppKey; for ilink the ilink_bot_id
+          clientSecret: APPSECRET                # DingTalk AppSecret; for ilink the bot_token (password input on the page)
+          enabled: true
+```
+
+One workspace has at most one bot. Bot credentials are stored directly in the bot config (the `clientId` / `clientSecret` fields). Existing configs that still store the same values under the legacy `clientIdRef` / `clientSecretRef` names are read as the actual values; no migration is required. Bot credentials never go to tickets, logs or model context (they pass through `redact` on the way out). Git/forge credential references (`tokenRef`, `webhookSecretRef`, `webhookSigningTokenRef`) are still resolved through `ctx.credentials` (falling back to environment variables).
+
+IM access is controlled by **pairing-code authorization**, not a whitelist. A message from a user or group with no grant is stored but not delivered to the Main Session; the bot replies in the same conversation with a one-time code:
+
+```
+你还没有权限，请在 DSH「工作区 SuperAgent」配置页输入授权码 XXXXXX，10 分钟内有效。
+```
+
+- A direct message (`conversationType === '1'`) authorizes its sender (`senderStaffId`).
+- A group message (`conversationType === '2'`) authorizes the whole group (`conversationId`, labelled with `conversationTitle`).
+- Codes are short-lived (10 minutes), single-use, persisted in the storage domain, and reused for the same target while unexpired.
+- An operator enters the code on the configuration page in that workspace's authorization area (owner-only admin RPC `authorize` with the workspace's `workspaceId`); grants are stored per workspace, so renaming the bot keeps them, and can be removed one by one (`revokeGrant` with the same `workspaceId`). A grant applies only to its workspace: the bot of another workspace does not admit the same user or group. The next message from an authorized user or group enters the Main Session immediately.
+- Removing the bot from the config (unbinding or removing the workspace row) deletes its durable bot record together with that workspace's grants and codes; renaming `botId` replaces the record and keeps the grants.
+
+## Features
+
+### IM inbound (DingTalk Stream)
+
+Each enabled DingTalk bot connects with `dingtalk-stream`, ACKs the Stream frame synchronously with its `headers.messageId`, dedupes by that key durably, checks the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized target), and delivers an authorized message to the workspace Main Session.
+
+### IM inbound (WeChat iLink)
+
+`platform: ilink` binds a WeChat personal-account bot (`clientId` = `ilink_bot_id`, `clientSecret` = `bot_token`). The adapter long-polls `/ilink/bot/getupdates` with the bot token, normalizes text direct messages (iLink has no groups), dedupes by the uint64 `message_id`, and replies with `/ilink/bot/sendmessage` carrying the inbound `context_token`. The configuration page's iLink bot row offers a **Bind with WeChat QR** login (`get_bot_qrcode` / `get_qrcode_status`, including the phone's `need_verifycode` digits) that fills `clientId` and `clientSecret` on confirmation. See [docs/research/ilink-im-capabilities.md](docs/research/ilink-im-capabilities.md); media and group chat are out of scope.
+
+### Main Session
+
+The Main Session answers questions, searches/reads issues, creates issues (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs with the complete tool set (`tools.restrict` is not used); the default `prompts.main` forbids editing code or files and running development commands, and directs code-change requests to an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. The repository ships GitHub Issue templates (`.github/ISSUE_TEMPLATE/feature_request.md` and `bug_report.md`) whose labels match the labels `superagent_create_issue` applies by kind. It is created with the workspace path as `cwd`, kept out of the Workspace's session membership until its first turn starts (so the GUI's "New Session" blank-session reuse never picks it), and then attached to its repository Workspace under the title `SuperAgent Main · <repository>`. Worker Sessions for Issues are titled `WSA#<n> - <ticket title>` and for PRs `WSA!<n> - <ticket title>`; they join the same Workspace on their first turn. If a bound Main Session already contains a human GUI message, or a human archived it, the next start replaces it with a fresh dedicated Main Session instead of delivering IM into it; a human's own GUI sessions are never used for IM delivery.
+
+### Git polling
+
+`pollIntervalMs` (default 60 s): the plugin calls the platform API itself (`issues?since=/updated_after=`, comments, reviews of tracked PRs, CI of their head commits), diffs each Issue/PR against the last snapshot, and turns the changes into the same normalized events as before, stored once per stable event id. Tickets update on the next poll; Runs only start when admission passes. The first poll records a baseline of open Issues/PRs instead of replaying old activity; failures keep the cursor and back off (2× per failure, capped at 15 min). No inbound route is registered and no webhook secret is needed. GitHub uses the `gh` login (classic token / App token; check runs are not available to fine-grained PATs), GitLab needs `api` (write) scope, Gitea needs `read:issue` + `read:repository` (and write scopes).
+
+### Admission
+
+Admission is made by pure rules in `lib/core/ticket-logic.js`: trigger labels (empty = no gate, so an opened Issue starts a Run), allowed identities, ticket state/lock, branch lock, workspace concurrency and retry limit.
+
+### Processed marker
+
+An Issue whose linked PR passes CI and has no merge conflict is marked `processed` — comment on the Issue, label `已处理`, and a reply to the IM conversation that created the Issue (IM-created only; a developer-created Issue just gets comment + label). The Issue is never closed by the plugin: the PR body carries `Closes #<n>`, so the platform closes it when a human merges. Readiness is checked on PR events and by a poll (`readinessPollMs`). When release is on, readiness also checks that the version in the top-level `VERSION` file at the PR head is higher than the latest `vX.Y.Z` tag; a PR that does not raise it is not marked ready, gets one comment on the PR, and starts a version-bump Run on its branch (`pr_version_missing`).
+
+### Conflict repair
+
+When that poll finds an internal PR with a real merge conflict, it ingests a synthetic `pr_conflict_detected` event (id bound to the PR head and base commits) which starts a work Run on the PR branch asking the Worker to merge the base branch and resolve the conflict. Repeated polls of the same head/base are deduped; a new head or base asks again. A conflict reported for a superseded head is ignored.
+
+### Run / Worker
+
+Every Run creates a brand-new Session through `ctx.agents.create` (the plugin holds the `AgentHandle` to `dispose()` it), moves it into `.worktrees/<slug>` with `workingDirectory.set`, sends the event/ticket/history prompt, and records `turn/end` + `superagent_report` as the result. No report → `unverified`.
+
+### Plugin tools for Workers
+
+`superagent_push`, `superagent_create_pr`, `superagent_comment` (echo-suppressed comment) and `superagent_report` are available to Workers, but nothing is enforced: a Worker may equally use `git push`, `gh pr create` (or `glab mr create` / `tea pulls create`) and the rest of its shell. A PR whose head branch is a work Run's branch is internal (`source.kind = 'run'`, linked to the Issue) even without a CallIntent. Every Worker and the Main Session run with `danger-full-access` and the complete tool set; `approval` policy is `never` so an unattended Run never blocks.
+
+### Prompts are configuration
+
+`prompts.worker`, `prompts.review` and `prompts.main` in the plugin Config override the built-in instruction text; the page shows the effective prompt (the built-in default when unset), lets the operator edit it or restore the default, and an empty value falls back to the default. Values equal to the current default are not persisted. Behaviour that used to be enforced by tool restrictions (merging left to a human, PR conventions) lives only in these prompt texts.
+
+### External PR review
+
+An external PR ticket is reviewed on a detached tree pinned to the reviewed commit, with the same full access and tools as any Worker; what the review should do and not do is stated by `prompts.review`. Its events never grant write access to the branch.
+
+### Human merge
+
+A poll sees the merge/close and updates the PR ticket (`closed`/`merged`); a delivered, clean worktree with no live Session (other than a subagent) pointing at it is reclaimed with `git worktree remove` (never `--force`); unmerged close, failed runs, dirty trees and missing directories keep the scene. A Worker's derived subagent Sessions are drained when its Run ends and never hold a worktree; a blocked worktree is re-evaluated when a Session is disposed and on the periodic reclaim sweep.
+
+### Post-merge release
+
+`release: true` (default on, per workspace): when a human merges an internal PR into the base branch, the plugin reads the top-level `VERSION` file at the merge commit (strict `X.Y.Z`; an optional leading `v` and surrounding whitespace are normalized; tags are `vX.Y.Z`, the v0.0.0 rule) and creates the tag plus the platform Release (GitHub Release / GitLab Release / Gitea Release) with notes built from the PR title, its linked Issue and the PR description. `VERSION` is the only version source, so a repository without `package.json` (Go, Python, ...) releases the same way. Strong validation: the version must be higher than every existing `vX.Y.Z` tag; a merge that does not raise the version is blocked — no tag, no release — and a comment is posted on the PR explaining why. The same check runs before the merge in readiness (see Processed marker), so a missing or invalid version is caught on the PR instead of after the merge; a blocked merge is fixed by a follow-up PR that raises the version and merges. Nothing is guessed: an invalid or missing `VERSION` file blocks the same way, and the comment names `VERSION` so the fix is direct. Every write goes through a durable release record (`pending → tagged → released` or `blocked`), so a restart or the next poll resumes a half-done release instead of duplicating a tag or a Release. A tag at another commit is never moved. A repository still keeping only `package.json` `version` is not migrated automatically: add a top-level `VERSION` file in a PR (the comment on its PR says so) and merge it. Turn `release: false` off in the workspace card to disable it.
+
+### Recovery
+
+On start, a Run left `running` becomes `interrupted` (ticket `needs_human`) after unconfirmed PR/comment intents are reconciled against the platform; pending inbound IM messages are re-delivered; queued Runs resume.
+
+### Configuration page
+
+The bundle also ships a browser half (`client.js`, declared as `dsh.client`). It registers the same **Workspace SuperAgent** page in three places, all under the id `workspace-superagent`:
+
+- as a global main panel with a sidebar entry (`main` key + `sidebar.panellist` row, order 15) — the page then shows a tab bar, **Overview** (service status, bound workspaces, IM bots) and **Configuration** (poll interval and workspace form); selecting the sidebar row opens it without binding a Session;
+- as a Settings section (`settings.section`, order 30, with a navigation icon), showing status and configuration together without tabs;
+- on the bundle's page in Plugins, which reuses the Settings section entry.
+
+The page:
+
+- reads the effective config and the registered workspaces through the authenticated Connection RPC channel `/workspace-superagent-admin`;
+- shows service status (bindings, active and queued runs, configured IM bots) and whether each credential reference resolves (never the secret value);
+- edits the poll interval, the three editable prompts (worker / review / main) and workspace rows (forge, repository, token reference, trigger labels, concurrency, agent preset, model override, IM bot binding with direct `clientId`/`clientSecret` fields, the secret shown as a password input, an iLink **Bind with WeChat QR** login that fills those two fields, and the **Tag and release after merge** toggle, on by default) as one complete draft and saves it through the Host's `configEditor.edit`, which validates the Config schema, writes the profile patch and restarts the plugin;
+- chooses each workspace row's DSH workspace from a dropdown of the registered DSH Workspaces, labelled by their DSH titles; a saved path that is no longer registered stays selectable so it is never silently cleared;
+- manages IM authorization **per workspace**, inside each workspace card: a collapsible authorization area with an authorization-code input plus **Add authorization** button (calls the owner-only admin RPC `authorize` with that workspace's `workspaceId`) and that workspace's list of authorized users and groups, each removable (`revokeGrant` with the same `workspaceId`). Grants of different workspaces are never mixed: a grant authorizes only its own workspace's bot, and a code issued by one workspace's bot cannot be redeemed for another workspace;
+- picks the model override from the DSH model catalog (`ctx.remote.models.catalog()`, the same catalog as DSH's own model selector): one dropdown grouped by provider, an empty "follow the host default" choice that removes the `model` key, and a reasoning-effort dropdown when the chosen model offers efforts (choosing "default" clears `reasoningEffort` to the model's default). A saved provider/model that is no longer in the catalog stays selected and is kept on save, with a warning; when the catalog, or one provider's part of it, cannot be read the page says so and keeps the saved value;
+- guards saves with a revision hash and surfaces schema/conflict errors;
+- shows a **Plugin update** section on the overview: the installed and latest Git commits, the last check time, for an available update the new version and update notes (sourced from GitHub Releases between the installed and latest commits, or commit summaries when no Release exists), **Check for updates** and **Update now** (see [Update](#update)).
+
+The IM bot block has an explicit **Remove bot** button (and the bind checkbox) to unbind it. Removing a workspace row disables its durable binding at the next start (tickets and run history stay); removing the bot deletes its durable bot record and that workspace's grants and codes, so it disappears from the overview immediately. Renaming a workspace's `botId` replaces the old bot record and keeps the grants. Binding the same platform + `botId` in two workspaces is still refused. A field the page does not show (`ghCommand`, and a model's `reasoningEffort`) keeps the value the raw row carried.
+
+Saving a config restarts the plugin (the Config has no volatile fields); runs in progress go through the normal recovery path. The RPC channel requires an authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`, `requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`, `ilinkQrStart`, `ilinkQrStatus`, `ilinkQrVerify`, `ilinkQrCancel`. The four `ilinkQr*` endpoints run the WeChat iLink QR-code login; an unknown session is refused with `superagent/ilink-qr-unknown`. `describe` includes the plugin update snapshot (`update`: supported, current, latest, available, checkedAt, error, plus version, tag, notes and notesSource for the remote update — the version from the remote `VERSION` and GitHub Release notes between the installed and latest commits, falling back to commit summaries when no Release exists) and `checkUpdate` / `updatePlugin` return the same snapshot; `updatePlugin` rejects with `superagent/update-unsupported` for a non-Git install and `superagent/update-failed` when the update command fails. `describe` and `status` report grants per binding (`status.bindings[].grants`) rather than as one global list; `authorize` and `revokeGrant` accept an optional `workspaceId` that scopes the operation to that workspace (a code from another workspace is refused with `superagent/code-workspace-mismatch`, and a grant not in that workspace with `superagent/unknown-grant`). Without `workspaceId` the endpoints keep their previous behavior.
+
+### Known limitations
+
+- Gitea 1.22 has no CI-status webhook, which no longer matters: CI is read via the commit status API on every poll; failed CI on Gitea does trigger a repair Run now. Its combined commit status is read on the readiness poll.
+- Readiness needs a review approval where a project requires one; the plugin only checks CI and merge conflicts.
+- GitLab core flow is verified on a real local GitLab CE 17.10.0; a stub harness remains for offline regression.
+- Comment-result reconciliation after a crash is conservative: an unconfirmed comment stays `unknown` (never posted twice) rather than being searched for on the platform.
+- Real GitHub API and real DingTalk gateway are not exercised by the integration harness (fake `gh`, injected IM; the gateway was verified in stage 0).
+- WeChat iLink has no group chat and only text items are handled (media is skipped); binding uses the QR-code login on the configuration page.
+
+## Contributing
+
+Issues and pull requests are welcome.
+
+### Issues
+
+- Use the repository's GitHub Issue templates: `.github/ISSUE_TEMPLATE/feature_request.md` (feature) and `bug_report.md` (bug); their labels match the labels `superagent_create_issue` applies by `kind`.
+- The project uses the triage labels `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human` and `wontfix`; see [docs/agents/triage-labels.md](docs/agents/triage-labels.md).
+- Clear reproduction steps, actual behaviour and expected behaviour speed things up a lot.
+
+### Pull requests
+
+- Read [AGENTS.md](AGENTS.md) first: it contains this project's autonomous-development conventions and domain documentation layout (`GLOSSARY.md`, `docs/adr/`, `docs/design/`). Terminology follows [GLOSSARY.md](GLOSSARY.md); significant decisions are recorded in `docs/adr/`.
+- Run `npm run check` (syntax checks + unit tests + lint) before submitting. CI runs `npm test` and `npm run lint` on pushes to `main` and on every pull request.
+- Keep changes focused: prefer the smallest correct change, follow existing patterns, and update related docs alongside code.
+- If the change is a release, raise the version in the top-level `VERSION` file (see Post-merge release); after the PR merges, the plugin tags and releases it.
+
+### Layout
+
+```
+VERSION               release version (the v0.0.0 rule source; package.json mirrors it)
+lib/index.js          plugin entry (apply/inject/Config), surface
+lib/config.js         Config schema
+lib/admin.js          operator RPC (config, grants, requeue)
+lib/update.js         plugin self-update (remote HEAD vs lockfile, dsh plugin update)
+lib/store/            storage domain (zod) + repo access
+lib/im/               IM contract + DingTalk Stream and WeChat iLink adapters
+lib/forge/            GitHub/Gitea/GitLab ForgePorts + poll event synthesis
+lib/core/             service, router/admission, runner, worktrees, session host, prompts, release,
+                      provenance (CallIntent matching)
+lib/tools/            plugin tool registration
+test/                 unit tests (node --test)
+experiments/stage1/   stage-1 isolated-DSH_HOME harness + fake gh
+experiments/stage2/   stage-2 harness: external review, anomalies, crash recovery (README.md)
+experiments/stage3/   stage-3 harness: real local Gitea e2e, real local GitLab CE e2e, GitLab stub
+```
+
+### Test and lint
+
+Node 24.22.3 or newer is required (`engines.node` in `package.json`).
+
+```bash
+npm test        # unit tests (node --test)
+npm run lint    # static checks with oxlint
+npm run check   # syntax checks, unit tests and lint
+```
+
+CI runs `npm test` and then `npm run lint` on pushes to `main` and on every pull request (`.github/workflows/ci.yml`). Lint uses the single `.oxlintrc.json` configuration at the repository root; the defaults check `lib/`, `client.js` and `test/`.
+
+Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk adapter contract (ACK-first, frame messageId dedupe), the WeChat iLink adapter contract (long-poll cursor, uint64 message ids, context_token reply), prompt assembly and the router. The stage-1 integration harness is described in [experiments/stage1/README.md](experiments/stage1/README.md).
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE).

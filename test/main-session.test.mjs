@@ -34,7 +34,7 @@ function fakeWorkspace(id, path) {
   }
 }
 
-async function makeService({ boundMain, eventsBySession = {} } = {}) {
+async function makeService({ boundMain, eventsBySession = {}, archived = [] } = {}) {
   const domain = memoryDomain()
   const workspace = fakeWorkspace('w1', '/tmp/w1')
   let minted = 0
@@ -83,6 +83,7 @@ async function makeService({ boundMain, eventsBySession = {} } = {}) {
       create: async () => workspace,
       get: id => (id === workspace.id ? workspace : undefined),
       list: () => [workspace],
+      archivedSessionIds: archived,
     },
   }
   const ctx = {
@@ -122,7 +123,7 @@ async function makeService({ boundMain, eventsBySession = {} } = {}) {
     const created = await services.sessionController.create({ workspaceId: workspace.id })
     return created.sessionId
   }
-  return { service, workspace, delivered, liveAgents, guiNewSession, titles, ctx }
+  return { service, workspace, delivered, liveAgents, guiNewSession, titles, ctx, archived }
 }
 
 test('a freshly created Main Session is not a member of the workspace blank-session pool', async () => {
@@ -134,7 +135,7 @@ test('a freshly created Main Session is not a member of the workspace blank-sess
 })
 
 test('the GUI New Session never takes over the Main Session, even before the first IM message', async () => {
-  const { service, workspace, guiNewSession } = await makeService()
+  const { service, guiNewSession } = await makeService()
   const main = await service.ensureMain(service.repo.bindingOf('w1'))
   const human = await guiNewSession()
   assert.notEqual(human, main.id)
@@ -200,4 +201,18 @@ test('a Main Session joins its workspace after its first turn and is titled', as
   ctx.emit('session/event', agent.session, { type: 'turn/start' })
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(workspace.sessionIds.includes(agent.id), true)
+})
+
+test('an archived bound Main Session is replaced by a fresh Main Session instead of reviving it', async () => {
+  const archived = []
+  const { service, workspace, liveAgents } = await makeService({
+    boundMain: 'session-archived',
+    archived,
+  })
+  archived.push('session-archived')
+  const agent = await service.ensureMain(service.repo.bindingOf('w1'))
+  assert.notEqual(agent.id, 'session-archived')
+  assert.equal(service.repo.bindingOf('w1').mainSessionId, agent.id)
+  assert.equal(workspace.sessionIds.includes(agent.id), false)
+  assert.equal(liveAgents.has('session-archived'), false)
 })
