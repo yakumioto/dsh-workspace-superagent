@@ -251,6 +251,8 @@ npm run check   # syntax checks, unit tests and lint
 
 CI runs `npm test` and then `npm run lint` on pushes to `main` and on every pull request (`.github/workflows/ci.yml`). Lint uses the single `.oxlintrc.json` configuration at the repository root; the defaults check `lib/`, `client.js` and `test/`.
 
+The same workflow also runs a `dsh-compat` matrix job that verifies the plugin against DSH `0.2.2-rc.5` and `0.3.0-rc.4` in Docker. `smanx/deepseek-harness` publishes no stable 0.2.2 / 0.3.0 tags, so the job uses the matching `devtools-min-<version>` variants (the same DSH version plus pnpm, which `dsh plugin add` needs). For each version it installs the current checkout with `file:` into a fresh `DSH_HOME` web profile, checks that the composed configuration schema reports `workspace-superagent` as `schema`, starts `dsh web --no-open`, exchanges the launch token from the startup URL for a session cookie, and calls the configuration page's `/workspace-superagent-admin/describe` RPC to confirm the plugin service is `ready` and returns its configuration. On failure the job uploads the install, DSH web and plugin debug logs as an artifact.
+
 Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk adapter contract (ACK-first, frame messageId dedupe), the WeChat iLink adapter contract (long-poll cursor, uint64 message ids, context_token reply), prompt assembly and the router. The stage-1 integration harness is described in [experiments/stage1/README.md](experiments/stage1/README.md).
 
 ## License
