@@ -1,6 +1,6 @@
 {
   "name": "@yakumioto/dsh-workspace-superagent",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "publishConfig": {
     "access": "public"
   },

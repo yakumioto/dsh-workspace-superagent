@@ -392,6 +392,7 @@ test('release window: mixed bump order opens a version sync PR, then tags its me
   assert.match(notes, /PR #78/)
   assert.match(notes, /Issue #73/)
   assert.match(notes, /Issue #75/)
+  assert.doesNotMatch(notes, /PR #900\b/, 'the version sync PR is not listed as a business PR')
 
   const record = repo.releases.get(first.releaseId)
   assert.equal(record.state, 'released')
@@ -492,6 +493,86 @@ test('release window: PRs declaring the latest tagged version close without a ve
   assert.equal(forge.calls.tags.length, 0)
   assert.equal(forge.calls.releases.length, 0)
   assert.equal(runs.length, 0)
+})
+
+test('release window: release notes include an earlier no_release window merged before the release tag', async () => {
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z')
+  let nowMs = t0
+  const { repo, forge, manager } = setup({
+    tags: [{ name: 'v0.16.0', sha: 'base' }],
+    mergeShas: { 86: 'merge-86', 89: 'merge-89' },
+    versions: { 'merge-86': '0.16.0', 'merge-89': '0.16.1' },
+    now: () => nowMs,
+  })
+  forge.state.packageJsons['merge-86'] = JSON.stringify({ name: 'x', version: '0.16.0' })
+  forge.state.packageJsons['merge-89'] = JSON.stringify({ name: 'x', version: '0.16.1' })
+  await addPr(repo, 86, { title: 'feat(release): sync window version in a PR before tagging', issue: { number: 82, title: '版本同步 PR' } })
+  await addPr(repo, 89, { title: 'fix(release): treat unbumped VERSION as no bump', issue: { number: 88, title: '无升级窗口' } })
+
+  // #86 declares the current tag version: its window closes without a release.
+  await manager.onPrMerged(binding, merged(86))
+  nowMs = t0 + 5 * 60_000
+  const quiet = await manager.tick(binding)
+  assert.equal(quiet[0].state, 'no_release')
+  assert.equal(forge.calls.releases.length, 0)
+
+  // #89 declares and lands 0.16.1: the tag range covers #86 as well.
+  nowMs = t0 + 6 * 60_000
+  await manager.onPrMerged(binding, merged(89))
+  nowMs = t0 + 11 * 60_000
+  const released = await manager.tick(binding)
+  assert.equal(released[0].state, 'released')
+  assert.equal(released[0].tag, 'v0.16.1')
+  const notes = forge.calls.releases[0].notes
+  assert.match(notes, /- PR #86: feat\(release\): sync window version in a PR before tagging \(Issue #82: 版本同步 PR\)/)
+  assert.match(notes, /- PR #89: fix\(release\): treat unbumped VERSION as no bump \(Issue #88: 无升级窗口\)/)
+  assert.ok(notes.indexOf('PR #86') < notes.indexOf('PR #89'), 'PRs are listed in merge order')
+  assert.equal(notes.match(/PR #86\b/g).length, 1, 'each PR appears once')
+})
+
+test('release window: release notes carry a no_release window into the next release after an earlier tag', async () => {
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z')
+  let nowMs = t0
+  const { repo, forge, manager } = setup({
+    tags: [{ name: 'v0.16.0', sha: 'base' }],
+    mergeShas: { 89: 'merge-89', 91: 'merge-91', 92: 'merge-92' },
+    versions: { 'merge-89': '0.16.1', 'merge-91': '0.16.1', 'merge-92': '0.16.2' },
+    now: () => nowMs,
+  })
+  for (const sha of ['merge-89', 'merge-91', 'merge-92']) {
+    forge.state.packageJsons[sha] = JSON.stringify({ name: 'x', version: sha === 'merge-89' ? '0.16.1' : sha === 'merge-91' ? '0.16.1' : '0.16.2' })
+  }
+  await addPr(repo, 89, { title: 'fix(release): close the window without a release' })
+  await addPr(repo, 91, { title: 'fix(release): recover exhausted version PRs' })
+  await addPr(repo, 92, { title: 'feat: next change' })
+
+  // #89 releases v0.16.1.
+  await manager.onPrMerged(binding, merged(89))
+  nowMs = t0 + 5 * 60_000
+  assert.equal((await manager.tick(binding))[0].state, 'released')
+  assert.equal(forge.calls.releases[0].tag, 'v0.16.1')
+
+  // #91 merges while the latest tag is still v0.16.1: no_release, not in any tag.
+  nowMs = t0 + 6 * 60_000
+  await manager.onPrMerged(binding, merged(91))
+  nowMs = t0 + 11 * 60_000
+  assert.equal((await manager.tick(binding))[0].state, 'no_release')
+
+  // #92 releases v0.16.2: its notes pick up the awaiting #91, but not the
+  // already released v0.16.1 PR #89.
+  nowMs = t0 + 12 * 60_000
+  await manager.onPrMerged(binding, merged(92))
+  nowMs = t0 + 17 * 60_000
+  const released = await manager.tick(binding)
+  assert.equal(released[0].state, 'released')
+  assert.equal(released[0].tag, 'v0.16.2')
+  const notes = forge.calls.releases[1].notes
+  assert.match(notes, /^## v0\.16\.2/)
+  assert.match(notes, /- PR #91: fix\(release\): recover exhausted version PRs/)
+  assert.match(notes, /- PR #92: feat: next change/)
+  assert.ok(notes.indexOf('PR #91') < notes.indexOf('PR #92'), 'PRs are listed in merge order')
+  assert.doesNotMatch(notes, /PR #89\b/, 'an already released PR is not listed again')
+  assert.equal(notes.match(/PR #91\b/g).length, 1, 'each PR appears once')
 })
 
 test('release window: a pending window resolved under the old bump rule closes when its declarations are not above the tag', async () => {
@@ -662,6 +743,34 @@ test('release window: an interrupted Release resumes without duplicating the tag
   assert.equal(second[0].state, 'released')
   assert.equal(forge.calls.tags.length, 1, 'the tag is not created twice')
   assert.equal(forge.calls.releases.length, 1)
+})
+
+test('release window: a tagged record resumed with notes from the old window-only rule gets the tag-range notes', async () => {
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z')
+  const { repo, forge, manager } = setup({
+    tags: [{ name: 'v0.16.0', sha: 'base' }, { name: 'v0.16.1', sha: 'merge-89' }],
+    now: () => t0 + 10 * 60_000,
+  })
+  await repo.releases.put('release:w1:o/r:pr:86', {
+    releaseId: 'release:w1:o/r:pr:86', workspaceId: 'w1', repository: 'o/r', state: 'no_release',
+    openedAt: '2026-12-22T09:00:00.000Z', dueAt: '2026-12-22T09:05:00.000Z',
+    items: [{ prNumber: 86, title: 'feat(release): sync window version', issueNumber: 82, issueTitle: '版本同步 PR' }],
+    createdAt: 't', updatedAt: 't',
+  })
+  await repo.releases.put('release:w1:o/r:pr:89', {
+    releaseId: 'release:w1:o/r:pr:89', workspaceId: 'w1', repository: 'o/r', state: 'tagged',
+    openedAt: '2026-12-22T09:10:00.000Z', dueAt: '2026-12-22T09:15:00.000Z',
+    items: [{ prNumber: 89, title: 'fix(release): close the window without a release' }],
+    version: '0.16.1', tag: 'v0.16.1', sha: 'merge-89', title: 'Release v0.16.1',
+    notes: '## v0.16.1\n\n- PR #89: fix(release): close the window without a release\n',
+    createdAt: 't', updatedAt: 't',
+  })
+  const results = await manager.tick(binding)
+  assert.equal(results[0].state, 'released')
+  const notes = forge.calls.releases[0].notes
+  assert.match(notes, /- PR #86: feat\(release\): sync window version \(Issue #82: 版本同步 PR\)/)
+  assert.match(notes, /- PR #89: fix\(release\): close the window without a release/)
+  assert.equal(repo.releases.get('release:w1:o/r:pr:89').notes, notes)
 })
 
 test('release window: a version taken by another commit opens a version sync PR for the next patch and never moves the tag', async () => {
