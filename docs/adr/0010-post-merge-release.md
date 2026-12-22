@@ -4,6 +4,7 @@ Date: 2026-12-21 · Status: accepted · Stage: release flow (issue #25)
 Amended: 2026-12-22 (issue #54 — the version source is the top-level `VERSION` file, not
 `package.json`; see ADR 0013)
 Amended: 2026-12-22 (issue #73 — merged PRs are batched by a release window; see ADR 0015)
+Amended: 2026-12-22 (issue #88 — an unbumped `VERSION` is not a patch bump; see ADR 0015)
 
 ## Context
 
@@ -33,10 +34,10 @@ without `package.json` can release.
    so the agent that wrote the PR bumps the version before the merge.
 3. **A release window batches merged PRs (ADR 0015).** Merges are collected into a
    per-workspace `releaseWindowMs` window (default 5 minutes). Each PR's `VERSION` at its merge
-   commit declares its bump level relative to the latest `vX.Y.Z` tag; when the window closes
-   the window releases the latest tag raised by the highest level (`major > minor > patch`).
-   A missing or invalid `VERSION` is reported once on that PR (naming `VERSION`) and counts as
-   a patch bump instead of blocking the window.
+   commit declares its concrete version; when the window closes the window releases the highest
+   version declared above the latest `vX.Y.Z` tag, and a window with no such declaration closes
+   without a release. A missing or invalid `VERSION` is reported once on that PR (naming
+   `VERSION`) and counts as a patch bump instead of blocking the window.
 4. **Idempotent through a durable window record, tag before Release.** Each window gets a
    `releases` row (`open → pending → tagged → released`). The tag is created at the last merged
    PR's merge commit and re-read from the platform (`listTags`) before creating it, so a restart
@@ -54,7 +55,8 @@ without `package.json` can release.
 ## Consequences
 
 - A project whose `VERSION` version is not bumped before a merge is flagged before the merge
-  (ADR 0011) and, if merged anyway, releases in its window as a patch bump.
+  (ADR 0011) and, if merged anyway, contributes no bump to its window (a missing or invalid
+  `VERSION` falls back to a patch bump); a window with no bump releases nothing.
 - Releases are created with the operator's existing platform credentials (gh login / tokenRef);
   no new permission is needed beyond repository write and release creation.
 - The plugin creates a lightweight tag; signed/annotated tags and release assets are out of

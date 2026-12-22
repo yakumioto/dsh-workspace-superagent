@@ -6,6 +6,9 @@ Amended: 2026-12-22 (issue #73 — the release window reads each PR's `VERSION` 
 commit to derive its bump level; issue #82 — a version sync PR writes the window's combined
 version into `VERSION` and, when present, `package.json`/lockfile; the tag commit must declare
 the tag version in both files. See ADR 0015)
+Amended: 2026-12-22 (issue #88 — a `VERSION` at or below the latest tag is not a bump; the
+window targets the highest declared version and closes without release when nothing is above
+the latest tag. See ADR 0015)
 
 ## Context
 
@@ -43,8 +46,9 @@ all pointed at `package.json`, so the fix has to reach code, prompt, comments an
 ## Consequences
 
 - Language-agnostic repositories release normally after a merge.
-- A forgotten `VERSION` is caught by the pre-merge check before the merge; if merged anyway its
-  release window counts the PR as a patch bump (ADR 0015).
+- A forgotten `VERSION` is caught by the pre-merge check before the merge; if merged anyway a
+  missing or invalid `VERSION` falls back to a patch bump, while a valid version at or below
+  the latest tag contributes no bump (ADR 0015).
 - Existing managed repositories have one more file to keep in sync until they migrate; their
   blocked release comment now names `VERSION` (not `package.json`).
 - The plugin's own `package.json` `version` remains for npm/DSH tooling and must equal `VERSION`;

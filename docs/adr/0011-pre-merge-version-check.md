@@ -5,6 +5,8 @@ Amends: ADR 0010 (a version-bump Run is also triggered before the merge)
 Amended: 2026-12-22 (issue #54 — the version is read from the top-level `VERSION` file)
 Amended: 2026-12-22 (issue #73 — the check is an early warning for the release window; see
 ADR 0015)
+Amended: 2026-12-22 (issue #88 — an unbumped `VERSION` contributes no bump; a window with no
+bump closes without a release; see ADR 0015)
 
 ## Context
 
@@ -32,10 +34,11 @@ neither got a tag or Release. Nothing surfaced the problem before the human merg
    bound to the head commit and the failed check; the router dedupes repeated polls and a new
    head or a new tag asks again. The event is a normal internal-PR trigger for a work Run; it
    does not overwrite the PR title or body.
-3. **The pre-merge comment points to a fix that can succeed.** Because the release window
-   (ADR 0015) counts an unbumped or invalid PR as a patch bump, the comment asks the author to
-   raise `VERSION` before merging so the window carries the intended bump level; a follow-up
-   PR is optional rather than required to unblock a release.
+3. **The pre-merge comment points to a fix that can succeed.** The release window (ADR 0015)
+   counts a missing or invalid `VERSION` as a patch bump, while a valid version at or below the
+   latest tag contributes no bump (a window with no bump releases nothing). The comment asks the
+   author to raise `VERSION` before merging so the window carries the intended version; a
+   follow-up PR is optional rather than required to unblock a release.
 4. **The check is skipped while `release` is off, or when the platform read fails or no head
    commit is known.** It never blocks readiness on an unreadable file or tag list; the
    post-merge validation still applies. It stays active after the Issue was marked processed:
@@ -49,5 +52,6 @@ neither got a tag or Release. Nothing surfaced the problem before the human merg
   stale bump.
 - Each check costs two platform reads per readiness poll (VERSION and tags) per open
   internal PR; the reads are skipped when `release` is off or no head commit is known.
-- A PR merged without a usable bump still releases through its window as a patch bump; the
-  early warning remains the way to get the intended minor/major level.
+- A PR merged with a missing or invalid `VERSION` still releases through its window as a patch
+  bump; a valid but unbumped `VERSION` contributes no bump, so a window with no bump closes
+  without a release. The early warning remains the way to get the intended version.
