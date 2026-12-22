@@ -76,6 +76,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
         forge: github                          # github（默认）| gitlab | gitea
         host: github.com                       # gitlab/gitea 必填（如 git.example.com）
         apiUrl: https://git.example/api/v4     # 可选；默认 https://<host>/api/v4 或 /api/v1
+        proxy: http://127.0.0.1:7890           # 可选；该工作区经此代理访问 Git 平台（http:// 或 socks5://），也可写 { url, noProxy }
         repository: owner/name                 # 仓库路径（GitLab 为 namespace/project）
         tokenRef: GIT_TOKEN                    # gitlab/gitea 的 API token 凭据引用（github 使用 gh 登录）
         triggerLabels: []                      # 留空 = 打开的 Issue 即启动 Run
@@ -99,6 +100,8 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
 ```
 
 一个工作区最多绑定一个机器人。机器人凭据直接存放在 bot 配置的 `clientId` / `clientSecret` 字段中；仍使用旧字段名 `clientIdRef` / `clientSecretRef` 的现有配置会按值读取，无需迁移。机器人凭据不会进入 ticket、日志或模型上下文（对外传递时经过 `redact`）。Git/forge 的凭据引用（`tokenRef`、`webhookSecretRef`、`webhookSigningTokenRef`）仍通过 `ctx.credentials` 解析（找不到时回退到环境变量）。
+
+每个工作区可以配置可选代理 `proxy`（`http://` 或 `socks5://`，也可写成 `{ url, noProxy? }`；`noProxy` 是逗号分隔的主机名/域名后缀，命中的目标直连）。该工作区的 Git 平台 API（GitLab/Gitea REST、GitHub 的 `gh`）、polling/readiness/release、以及插件为该工作区执行的 `git`/`gh` 子进程（fetch、push、ls-remote 等）都会走这个代理；未配置时行为不变（沿用环境变量或直连）。代理只注入到该工作区的请求和子进程，不会泄漏到其他工作区；配置页对应的工作区卡片可以填写代理地址和不走代理的地址。
 
 IM 访问由**配对码授权**控制，而不是白名单。没有授权的用户或群发来的消息会被记录，但不会投递给 Main Session；机器人会在同一会话中回复一次性授权码：
 

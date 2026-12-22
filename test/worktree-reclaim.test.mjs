@@ -23,8 +23,8 @@ const WORKTREE_ID = 'w1|agent/issue-1'
 function fakeSubprocess(calls) {
   const sha = 'a'.repeat(40)
   return {
-    spawn({ argv, cwd }) {
-      calls.push({ argv, cwd })
+    spawn({ argv, cwd, env }) {
+      calls.push({ argv, cwd, env })
       const command = argv.join(' ')
       let out = ''
       if (command === 'git rev-parse HEAD') out = `${sha}\n`
@@ -41,7 +41,7 @@ function fakeSubprocess(calls) {
   }
 }
 
-async function makeService({ readinessPollMs = 0 } = {}) {
+async function makeService({ readinessPollMs = 0, proxy } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'wsa-reclaim-'))
   const worktreePath = join(dir, '.worktrees', 'issue-1')
   await mkdir(worktreePath, { recursive: true })
@@ -98,7 +98,7 @@ async function makeService({ readinessPollMs = 0 } = {}) {
   }
   const config = {
     pollIntervalMs: 0, readinessPollMs,
-    workspaces: [{ workspacePath: dir, repository: 'o/r', forge: 'github' }],
+    workspaces: [{ workspacePath: dir, repository: 'o/r', forge: 'github', ...(proxy ? { proxy } : {}) }],
   }
   const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
   await service.syncBindings()
@@ -168,4 +168,14 @@ test('reclaim: the periodic sweep reclaims a worktree that was blocked earlier',
   } finally {
     await service.stop()
   }
+})
+
+
+test('reclaim: a workspace proxy reaches the worktree git subprocesses', async () => {
+  const proxy = 'http://127.0.0.1:7890'
+  const { service, binding, worktree, calls } = await makeService({ proxy })
+  assert.deepEqual(binding.policy.proxy, { url: proxy })
+  await service.worktrees.evaluateReclaim(binding, worktree)
+  assert.ok(calls.length > 0)
+  assert.ok(calls.every(call => call.env?.HTTPS_PROXY === proxy && call.env?.HTTP_PROXY === proxy && call.env?.ALL_PROXY === proxy))
 })

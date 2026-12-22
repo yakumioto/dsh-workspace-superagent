@@ -2,7 +2,9 @@
 
 **Workspace** — One DSH workspace registered by path, which this plugin treats as one Git project. A workspace owns one `WorkspaceBinding`.
 
-**WorkspaceBinding** — The durable record binding a workspace to its project (`forge`, `repository`), its `policy` (trigger labels, allowed identities, concurrency, retry limit, agent preset, base branch, worktree directory) and its Main Session.
+**WorkspaceBinding** — The durable record binding a workspace to its project (`forge`, `repository`), its `policy` (trigger labels, allowed identities, concurrency, retry limit, agent preset, base branch, worktree directory, workspace proxy) and its Main Session.
+
+**Workspace proxy** — An optional outbound HTTP or SOCKS5 proxy configured per workspace (`proxy: http://…` / `socks5://…`, or `{ url, noProxy? }`). It carries that workspace's Git platform requests and its plugin-run `git`/`gh` subprocesses (polling, readiness, release, fetch, push, ls-remote); hosts in `noProxy` stay direct. It is scoped to the workspace and never changes another workspace's routing or the process environment; without one, routing is unchanged.
 
 **BotBinding** — One IM bot bound to exactly one workspace; a workspace has at most one bot. A bot serves one workspace; binding the same platform + botId to another workspace is refused. Its platform is `dingtalk` (DingTalk Stream) or `ilink` (WeChat iLink Bot, direct messages only). Its credentials are the actual AppKey/AppSecret values (`clientId`/`clientSecret`; for `ilink`, the `ilink_bot_id` and `bot_token`). An `ilink` bot can be bound by scanning a QR code on the configuration page; the scan fills those two credentials. A botId rename replaces the record and keeps the workspace's grants. Removing the bot deletes the record and its grants.
 

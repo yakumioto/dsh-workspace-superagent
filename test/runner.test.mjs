@@ -30,9 +30,10 @@ const binding = {
 }
 
 /** A runner wired to a fake host, a fake sandbox policy and a fake git. */
-async function harness({ purpose = 'work' } = {}) {
+async function harness({ purpose = 'work', proxy } = {}) {
   const repo = createRepo(memoryDomain())
-  await repo.bindings.put('w1', binding)
+  const bound = proxy === undefined ? binding : { ...binding, policy: { ...binding.policy, proxy } }
+  await repo.bindings.put('w1', bound)
   const review = purpose === 'review'
   const ticket = review
     ? {
@@ -97,7 +98,7 @@ async function harness({ purpose = 'work' } = {}) {
   }
   const runCalls = []
   let runCommand = async (argv, options = {}) => {
-    runCalls.push({ argv, cwd: options.cwd })
+    runCalls.push({ argv, cwd: options.cwd, env: options.env })
     if (argv.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir') {
       return { code: 0, stdout: '/repo/.git\n', stderr: '' }
     }
@@ -241,4 +242,20 @@ test('runner: ending a Run drains the Worker\'s derived subagent Sessions before
   assert.equal(status, 'succeeded')
   assert.deepEqual(h.drains, [h.workerTitles[0].sessionId])
   assert.ok(h.events.indexOf('drain') < h.events.indexOf('dispose'), 'drain precedes the Worker dispose')
+})
+
+test('runner: a workspace proxy reaches its git subprocesses and stays absent when unset', async () => {
+  const proxy = { url: 'http://127.0.0.1:7890' }
+  const proxied = await harness({ proxy })
+  await proxied.runner.execute(proxied.run.runId)
+  const gitCalls = proxied.runCalls.filter(call => call.argv[0] === 'git')
+  assert.ok(gitCalls.length > 0)
+  for (const call of gitCalls) {
+    assert.equal(call.env.HTTPS_PROXY, proxy.url)
+    assert.equal(call.env.HTTP_PROXY, proxy.url)
+    assert.equal(call.env.ALL_PROXY, proxy.url)
+  }
+  const plain = await harness()
+  await plain.runner.execute(plain.run.runId)
+  assert.ok(plain.runCalls.every(call => call.env === undefined))
 })

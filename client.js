@@ -100,6 +100,12 @@ window.__ModuleLoader__.load({
       'field.hostHint': 'GitLab 与 Gitea 必填，如 git.example.com。',
       'field.apiUrl': 'API 地址',
       'field.apiUrlHint': '可选；默认 https://<host>/api/v4 或 /api/v1。',
+      'field.proxy': '工作区代理',
+      'field.proxyHint': '可选；该工作区的 Git 平台 API 与 git/gh 子进程经此代理访问，例如 http://127.0.0.1:7890（HTTP 代理，HTTPS 目标也经它）或 socks5://127.0.0.1:1080。留空沿用环境变量或直连。',
+      'field.proxyPlaceholder': 'http://127.0.0.1:7890 或 socks5://127.0.0.1:1080',
+      'field.proxyNoProxy': '不走代理的地址',
+      'field.proxyNoProxyHint': '逗号分隔的主机名或域名后缀，如 localhost,.internal.example。',
+      'field.proxyNoProxyPlaceholder': 'localhost,.internal.example',
       'field.repository': '仓库',
       'field.repositoryHint': 'owner/name（GitLab 为 namespace/project）。',
       'field.tokenRef': '平台令牌引用',
@@ -271,6 +277,12 @@ window.__ModuleLoader__.load({
       'field.hostHint': 'Required for GitLab and Gitea, e.g. git.example.com.',
       'field.apiUrl': 'API URL',
       'field.apiUrlHint': 'Optional; defaults to https://<host>/api/v4 or /api/v1.',
+      'field.proxy': 'Workspace proxy',
+      'field.proxyHint': 'Optional; this workspace\'s Git API and git/gh subprocesses use this proxy, e.g. http://127.0.0.1:7890 (HTTP proxy, HTTPS targets included) or socks5://127.0.0.1:1080. Empty keeps the environment variables or direct connection.',
+      'field.proxyPlaceholder': 'http://127.0.0.1:7890 or socks5://127.0.0.1:1080',
+      'field.proxyNoProxy': 'Hosts without proxy',
+      'field.proxyNoProxyHint': 'Comma-separated hosts or domain suffixes, e.g. localhost,.internal.example.',
+      'field.proxyNoProxyPlaceholder': 'localhost,.internal.example',
       'field.repository': 'Repository',
       'field.repositoryHint': 'owner/name (GitLab: namespace/project).',
       'field.tokenRef': 'Platform token reference',
@@ -508,11 +520,14 @@ window.__ModuleLoader__.load({
 
     function fromWorkspace(row) {
       const bot = row.bot && typeof row.bot === 'object' && row.bot.botId ? row.bot : null
+      const proxy = row.proxy
       return {
         workspacePath: row.workspacePath ?? '',
         forge: row.forge ?? 'github',
         host: row.host ?? '',
         apiUrl: row.apiUrl ?? '',
+        proxyUrl: typeof proxy === 'string' ? proxy : (typeof proxy?.url === 'string' ? proxy.url : ''),
+        proxyNoProxy: proxy && typeof proxy === 'object' && typeof proxy.noProxy === 'string' ? proxy.noProxy : '',
         repository: row.repository ?? '',
         tokenRef: row.tokenRef ?? '',
         triggerLabels: listText(row.triggerLabels ?? []),
@@ -570,6 +585,12 @@ window.__ModuleLoader__.load({
             reviewExternalPr: row.reviewExternalPr,
             reclaimWorktrees: row.reclaimWorktrees,
             release: row.release,
+          }
+          if (row.proxyUrl.trim() !== '') {
+            next.proxy = {
+              url: row.proxyUrl.trim(),
+              ...(row.proxyNoProxy.trim() !== '' ? { noProxy: row.proxyNoProxy.trim() } : {}),
+            }
           }
           if (row.modelKey !== '') {
             const [provider, model] = splitModelKey(row.modelKey)
@@ -1464,6 +1485,8 @@ window.__ModuleLoader__.load({
                   field('forge', t('field.forge'), { kind: 'select', options: FORGES.map(forge => ({ value: forge, label: forge })) }),
                   field('host', t('field.host'), { hint: t('field.hostHint'), placeholder: 'git.example.com' }),
                   field('apiUrl', t('field.apiUrl'), { hint: t('field.apiUrlHint') }),
+                  field('proxyUrl', t('field.proxy'), { hint: t('field.proxyHint'), placeholder: t('field.proxyPlaceholder') }),
+                  field('proxyNoProxy', t('field.proxyNoProxy'), { hint: t('field.proxyNoProxyHint'), placeholder: t('field.proxyNoProxyPlaceholder') }),
                   field('tokenRef', t('field.tokenRef'), { hint: t('field.tokenRefHint'), credentialKey: 'tokenRef' }),
                   field('triggerLabels', t('field.triggerLabels'), { hint: t('field.triggerLabelsHint') }),
                   field('allowedIdentities', t('field.allowedIdentities'), { hint: t('field.allowedIdentitiesHint') }),

@@ -199,7 +199,7 @@ export interface ImAdapter {
 
 | 实体 | 唯一键 | 主要字段 |
 |---|---|---|
-| `WorkspaceBinding` | `workspaceId` | `workspacePath`, `projectRef {forge, host, repository}`, `mainSessionId`, `enabled`, `policy {triggerLabels, allowedIdentities, maxConcurrency, retryLimit, worktreeRetentionDays}`, `createdAt` |
+| `WorkspaceBinding` | `workspaceId` | `workspacePath`, `projectRef {forge, host, repository}`, `mainSessionId`, `enabled`, `policy {triggerLabels, allowedIdentities, maxConcurrency, retryLimit, worktreeRetentionDays, proxy?}`, `createdAt` |
 | `BotBinding` | `botId` / 唯一 `workspaceId`（反向唯一） | `platform`, `clientId`, `clientSecret`, `enabled` |
 | `Grant` | `grantId`（按工作区多条） | `workspaceId`, `type`（user / group）, `targetId`, `label?` |
 | `AuthCode` | `code` | `workspaceId`, `type`, `targetId`, `label?`, `expiresAt`, `usedAt?` |

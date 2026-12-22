@@ -76,6 +76,7 @@ Check the profile's `package.json` afterwards: `@local/dsh-workspace-superagent`
         forge: github                          # github (default) | gitlab | gitea
         host: github.com                       # required for gitlab/gitea (e.g. git.example.com)
         apiUrl: https://git.example/api/v4     # optional; defaults to https://<host>/api/v4 or /api/v1
+        proxy: http://127.0.0.1:7890           # optional; this workspace's Git access proxy (http:// or socks5://), or { url, noProxy }
         repository: owner/name                 # repository path (GitLab: namespace/project)
         tokenRef: GIT_TOKEN                    # gitlab/gitea API token credential ref (github uses gh login)
         triggerLabels: []                      # empty = an opened Issue starts a Run
@@ -99,6 +100,8 @@ Check the profile's `package.json` afterwards: `@local/dsh-workspace-superagent`
 ```
 
 One workspace has at most one bot. Bot credentials are stored directly in the bot config (the `clientId` / `clientSecret` fields). Existing configs that still store the same values under the legacy `clientIdRef` / `clientSecretRef` names are read as the actual values; no migration is required. Bot credentials never go to tickets, logs or model context (they pass through `redact` on the way out). Git/forge credential references (`tokenRef`, `webhookSecretRef`, `webhookSigningTokenRef`) are still resolved through `ctx.credentials` (falling back to environment variables).
+
+Each workspace may configure an optional `proxy` (`http://` or `socks5://`, or `{ url, noProxy? }`; `noProxy` is a comma-separated list of hosts/domain suffixes that stay direct). The workspace's Git platform API (GitLab/Gitea REST, GitHub `gh`), polling/readiness/release, and the plugin's `git`/`gh` subprocesses for that workspace (fetch, push, ls-remote, …) use it; without a proxy nothing changes (environment variables or direct connections as before). The proxy applies only to that workspace's requests and subprocesses and never leaks to another workspace. The workspace card on the configuration page has fields for the proxy URL and the hosts that bypass it.
 
 IM access is controlled by **pairing-code authorization**, not a whitelist. A message from a user or group with no grant is stored but not delivered to the Main Session; the bot replies in the same conversation with a one-time code:
 
