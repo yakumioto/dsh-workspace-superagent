@@ -4,7 +4,7 @@ English | [简体中文](README.md)
 
 Binds DSH workspaces to Git repositories and IM bots; turns messages into Issues, Runs, and pull requests for human review.
 
-A per-workspace resident development assistant for DeepSeek Harness (DSH 0.3.0-rc.1). One DSH Workspace is one Git project: an IM bot talks to that workspace's resident **Main Session**; Git Issue events that meet the admission policy trigger a fresh **Worker Session** per Run, which works in a plugin-managed worktree and opens a pull request. A human always performs the merge.
+A per-workspace resident development assistant for DeepSeek Harness (DSH), with the host range `>=0.2.2-rc.5 <0.4.0-0` declared in `engines.dsh` (the current development and runtime host is 0.3.0-rc.1). One DSH Workspace is one Git project: an IM bot talks to that workspace's resident **Main Session**; Git Issue events that meet the admission policy trigger a fresh **Worker Session** per Run, which works in a plugin-managed worktree and opens a pull request. A human always performs the merge.
 
 Core flow and capabilities:
 
@@ -30,6 +30,8 @@ plugin_manager install_bundle({ target: "@yakumioto/dsh-workspace-superagent" })
 ```
 
 The profile records the bundle under its package name `@yakumioto/dsh-workspace-superagent` as an npm dependency; the DSH plugin page and market show updates as semantic versions (for example `0.10.0 → 0.11.0`).
+
+`engines.dsh` in `package.json` declares the supported DSH host range as `>=0.2.2-rc.5 <0.4.0-0`. When installing and loading the plugin, DSH checks that range with prerelease-aware semantic-version comparison and refuses to load on an unsupported host. When `engines.dsh` is declared, DSH considers it alone for compatibility and ignores `@deepseek-ai/dsh-*` entries in `peerDependencies`; the `@deepseek-ai/schemastery` peer declaration is unaffected.
 
 You can also install from the GitHub source (always the latest default-branch commit; the version matches `VERSION`, but the update list shows a commit hash instead of a version):
 
@@ -263,7 +265,7 @@ npm run check   # syntax checks, unit tests and lint
 
 CI runs `npm test` and then `npm run lint` on pushes to `main` and on every pull request (`.github/workflows/ci.yml`). Lint uses the single `.oxlintrc.json` configuration at the repository root; the defaults check `lib/`, `client.js` and `test/`.
 
-The same workflow also runs a `dsh-compat` matrix job that verifies the plugin against DSH `0.2.2-rc.5` and `0.3.0-rc.4` in Docker. `smanx/deepseek-harness` publishes no stable 0.2.2 / 0.3.0 tags, so the job uses the matching `devtools-min-<version>` variants (the same DSH version plus pnpm, which `dsh plugin add` needs). For each version it installs the current checkout with `file:` into a fresh `DSH_HOME` web profile, checks that the composed configuration schema reports `workspace-superagent` as `schema`, starts `dsh web --no-open`, exchanges the launch token from the startup URL for a session cookie, and calls the configuration page's `/workspace-superagent-admin/describe` RPC to confirm the plugin service is `ready` and returns its configuration. On failure the job uploads the install, DSH web and plugin debug logs as an artifact.
+The same workflow also runs a `dsh-compat` matrix job that verifies the plugin against DSH `0.2.2-rc.5` and `0.3.0-rc.4` in Docker. `smanx/deepseek-harness` publishes no stable 0.2.2 / 0.3.0 tags, so the job uses the matching `devtools-min-<version>` variants (the same DSH version plus pnpm, which `dsh plugin add` needs). For each version it installs the current checkout with `file:` into a fresh `DSH_HOME` web profile, checks that the composed configuration schema reports `workspace-superagent` as `schema`, starts `dsh web --no-open`, exchanges the launch token from the startup URL for a session cookie, and calls the configuration page's `/workspace-superagent-admin/describe` RPC to confirm the plugin service is `ready` and returns its configuration. Unit tests also verify that `engines.dsh` covers every DSH version in that matrix, including prereleases. On failure the job uploads the install, DSH web and plugin debug logs as an artifact.
 
 On pushes to `main`, the same workflow's `publish` job runs after both `test` and `dsh-compat` succeed (pull requests never publish). It first verifies that the top-level `VERSION` and the `package.json` `version` agree (`npm run version:check`), then checks whether that version is already on npm: an existing version is skipped, otherwise it runs `npm publish --access public --provenance` through npm Trusted Publishing (OIDC, `id-token: write`). The first publish must be done by a maintainer: a package that does not exist on npm yet cannot have a Trusted Publisher, so publish the release version locally with `npm publish --access public`, then register the Trusted Publisher in the package's npmjs.com settings (repository `yakumioto/dsh-workspace-superagent`, workflow filename `ci.yml`). After that, every merge to `main` that raises `VERSION` publishes a new version automatically, and the same version is never published twice. The plugin's own post-merge release flow still creates the `vX.Y.Z` tag and GitHub Release.
 

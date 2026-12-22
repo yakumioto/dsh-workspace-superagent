@@ -34,6 +34,8 @@ DSH 的兼容性预检只读取 `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-*` 的 
 
 ## 安装形态
 
+> 2026-12-22 更新：插件随后已发布到 npm，npm 探测与市场安装方式见文末「2026-12-22 更新」；本节保留当日调研时的 GitHub 安装形态。
+
 本插件不发布 npm 包，公开安装形态是直接从 GitHub 源码安装。贡献指南的站点脚本对
 GitHub 条目生成的就是 `dsh plugin --profile web add github:owner/repo`
 （awesome-dsh-plugin `scripts/build-site.mjs:446-447`）。
@@ -73,3 +75,19 @@ DSH 的运行时解析层会把 `@deepseek-ai/schemastery` 指向宿主安装自
 tarball；后续需要时再补。提交 awesome-dsh-plugin 的条目数据（
 `data/plugins/yakumioto__dsh-workspace-superagent.yml`，category `workflow`）由后续 issue
 单独处理。
+
+## 2026-12-22 更新：npm 发布与市场 npm 安装
+
+- `@yakumioto/dsh-workspace-superagent` 已发布到 npm（0.10.0、0.11.0，latest 0.11.0），
+  npm 包元数据的 `repository.url` 指回 `github.com/yakumioto/dsh-workspace-superagent`。
+  本地 web profile 也已按 npm 依赖 `"^0.11.0"` 安装。
+- awesome-dsh-plugin 的 `scripts/probe-npm.mjs` 会从仓库 `package.json` 读取包名，到
+  npm registry 查包并核对 `repository` 指回同一仓库；成功后把包名写入 npm 映射，站点与
+  dsh-market 的安装命令随之改为 `dsh plugin --profile web add <包名>`。
+- 2026-12-22 抓取 `https://awesome-dsh-plugin.com/plugins.json` 时，该条目仍是
+  `"npm": null`、`"install": "dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent"`；
+  目录 `updated` 为 2026-12-21，还没有做发布后的 npm 探测。本仓库账号对
+  `awesome-dsh-plugin/awesome-dsh-plugin` 只有公开读权限，无法触发其 `workflow_dispatch`
+  定向刷新，只能等待下一次 nightly 构建（02:23 UTC）重新探测。届时以公开
+  `plugins.json` 中该条目 `npm` 非空、`install` 为
+  `dsh plugin --profile web add @yakumioto/dsh-workspace-superagent` 为准。
