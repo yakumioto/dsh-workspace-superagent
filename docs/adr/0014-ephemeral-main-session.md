@@ -1,9 +1,11 @@
 # ADR 0014 — The Main Session is temporary per IM message
 
-Date: 2026-12-22 · Status: accepted (naming and prompt parts superseded by ADR 0016) · Stage: Main Session lifecycle
+Date: 2026-12-22 · Status: accepted (naming and prompt parts superseded by ADR 0016; membership and title amended by issue #80) · Stage: Main Session lifecycle
 Supersedes: ADR 0008 and the Main Session parts of ADR 0010 (issue #71)
 
 > **Update (2026-12-22, issue #77):** the temporary Session lifecycle is shared by all triggers and the IM prompt key is now `prompts.im` (a legacy `prompts.main` is read as a fallback); the Main Session concept and `role: 'main'` branch are removed. See ADR 0016. The per-message temporary Session behaviour below remains.
+>
+> **Update (2026-12-22, issue #80):** an IM-triggered temporary Session now joins its binding's Workspace membership after its first `turn/start` (never while blank, see ADR 0010), and its title carries the message summary so per-message Sessions are distinguishable in the Workspace list.
 
 ## Context
 
@@ -21,8 +23,13 @@ in the outbox, and creation CallIntents. The Session log is not a business recor
 1. **Every IM message gets a fresh temporary Main Session.** `dispatchInbound` creates a
    Session with the workspace path as `cwd`, the binding's preset and model, delivers the
    prompt (source `superagent-im` with the `inboundKey`), waits for `turn/end` (with a
-   timeout that cancels the turn) and disposes the Session. The Session is not attached to
-   Workspace membership and `binding.mainSessionId` no longer exists.
+   timeout that cancels the turn) and disposes the Session. It joins the binding's
+   Workspace membership after its first `turn/start`; until then it stays detached so a
+   blank Session is never a GUI "New Session" reuse target (ADR 0010). Its title is
+   `SuperAgent IM · <message summary> · <short id>` (the short id is a hash of the inbound
+   key), capped at the host's 80-byte title budget with the id always kept, so each
+   message's Session is distinguishable in the Workspace list.
+   `binding.mainSessionId` no longer exists.
 2. **Conversation continuity is plugin-provided.** Before dispatch the plugin reads recent
    inbound messages of the same conversation (`workspace`, `botId`, `conversationId`), their
    sent outbox replies and confirmed issue-creation calls, and renders a bounded "Recent
@@ -47,8 +54,11 @@ in the outbox, and creation CallIntents. The Session log is not a business recor
 
 ## Consequences
 
-- A human's GUI Sessions are never involved in IM traffic and no blank-session takeover
-  concern remains for the Main Session.
+- A human's GUI Sessions are never involved in IM traffic; the deferred membership keeps a
+  blank temporary Session out of the "New Session" reuse pool.
+- Every IM message leaves its own titled temporary Session in the Workspace list; the
+  title's message summary distinguishes them. There is no automatic archive or cleanup of
+  those Sessions, and none is recorded on the binding.
 - The resident create/resume/archive/takeover repair code and `mainSessionId` field are
   removed. Worker Sessions still join their Workspace after their first turn (ADR 0010)
   and are titled and disposed as before.

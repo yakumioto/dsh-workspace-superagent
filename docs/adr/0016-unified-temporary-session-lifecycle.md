@@ -21,11 +21,11 @@ than by what had started it.
 ## Decision
 
 1. **Every plugin-owned temporary Session uses one lifecycle.** `lib/core/session-lifecycle.js`
-   creates the owned Session (`ctx.agents.create`), registers it, optionally joins Workspace
-   membership, runs trigger-specific preparation, delivers exactly one prompt, waits for
+   creates the owned Session (`ctx.agents.create`), registers it, joins Workspace membership
+   after the first `turn/start`, runs trigger-specific preparation, delivers exactly one prompt, waits for
    `turn/end` (a timeout cancels the turn and releases after a grace period), runs the
    after-turn hook, drains derived subagent Sessions and disposes the Session. The trigger only
-   parameterizes prompt, source kind, timeout, whether the Session joins the Workspace, and
+   parameterizes prompt, source kind, timeout and
    trigger hooks; no caller implements its own create/wait/dispose sequence.
 2. **Triggers are `im`, `worker` and `review`.** They select `prompts.im`, `prompts.worker`
    and `prompts.review` respectively. The IM-triggered Session is still one fresh Session per
@@ -45,8 +45,8 @@ than by what had started it.
    fallback and migrated on save.
 5. **Queues and membership keep their meaning.** Messages of one IM conversation still run
    serially in fresh Sessions; ticket and branch locks remain unchanged. An IM-triggered Session
-   stays outside Workspace membership, while a worker or review Session joins its Workspace on
-   its first turn.
+   joins its Workspace after its first `turn/start` like a worker or review Session, so it is
+   listed in the Workspace but is never a blank "New Session" reuse target (ADR 0010).
 
 ## Consequences
 
