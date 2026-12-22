@@ -26,8 +26,9 @@ in the outbox, and creation CallIntents. The Session log is not a business recor
    timeout that cancels the turn) and disposes the Session. It joins the binding's
    Workspace membership after its first `turn/start`; until then it stays detached so a
    blank Session is never a GUI "New Session" reuse target (ADR 0010). Its title is
-   `SuperAgent IM · <message summary> · <short id>` (the short id is a hash of the inbound
-   key), capped at the host's 80-byte title budget with the id always kept, so each
+   `问答 · <message summary> · <short id>` (the short id is the first 4 hex characters of a
+   hash of the inbound key; issue #95 unified the title format), capped at the host's
+   80-byte title budget with the id always kept, so each
    message's Session is distinguishable in the Workspace list.
    `binding.mainSessionId` no longer exists.
 2. **Conversation continuity is plugin-provided.** Before dispatch the plugin reads recent
