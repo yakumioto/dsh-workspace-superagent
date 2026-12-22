@@ -1584,3 +1584,65 @@ test('iLink QR locale strings exist in both languages', () => {
     }
   }
 })
+
+test('workspace proxy fields load string/object config and save an object only when set', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [
+        { workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', triggerLabels: [], proxy: 'socks5://127.0.0.1:1080' },
+        { workspacePath: '/tmp/w2', repository: 'o/w2', forge: 'github', triggerLabels: [] },
+      ],
+    },
+    revision: 'rev-1',
+    writable: true,
+    options: { workspaces: [{ id: 'w1', path: '/tmp/w1' }, { id: 'w2', path: '/tmp/w2' }], presets: [{ id: 'standard' }] },
+    credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+  }
+  const saves = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') { saves.push(payload); state.revision = `rev-${saves.length + 1}`; return { ok: true, value: { saved: true } } }
+    return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
+  })
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  findAll(tree, node => node.type === 'button' && typeof node.props?.onClick === 'function' && node.props?.['aria-controls']).at(0).props.onClick()
+  tree = await react.render(element)
+
+  const url = field(tree, 0, 'proxyUrl')
+  assert.equal(url.props.value, 'socks5://127.0.0.1:1080', 'string form is shown as the proxy URL')
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'field.proxyHint').length > 0)
+  url.props.onChange({ currentTarget: { value: 'http://127.0.0.1:7890' } })
+  tree = await react.render(element)
+  field(tree, 0, 'proxyNoProxy').props.onChange({ currentTarget: { value: ' localhost,.internal ' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  assert.equal(saves.length, 1)
+  assert.deepEqual(saves[0].config.workspaces[0].proxy, { url: 'http://127.0.0.1:7890', noProxy: 'localhost,.internal' })
+  assert.equal('proxy' in saves[0].config.workspaces[1], false, 'an unset proxy stays omitted')
+})
+
+test('proxy locale strings exist in both languages', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    for (const key of ['field.proxy', 'field.proxyHint', 'field.proxyPlaceholder', 'field.proxyNoProxy', 'field.proxyNoProxyHint']) {
+      assert.equal(typeof dict[key], 'string', key)
+      assert.notEqual(dict[key], '', key)
+    }
+  }
+  assert.notEqual(zh['field.proxy'], en['field.proxy'])
+})

@@ -475,3 +475,28 @@ test('admin describe flattens workspace registry entities into plain values the 
   assert.deepEqual(result.value.options.workspaces, [{ id: 'w1', path: '/tmp/w1', title: 'Alpha' }])
   assert.deepEqual(JSON.parse(JSON.stringify(result.value.options.workspaces)), [{ id: 'w1', path: '/tmp/w1', title: 'Alpha' }])
 })
+
+test('workspace proxy: string and object forms normalize, validate protocol and drop defaults', () => {
+  const next = normalizeDraft({
+    workspaces: [
+      { workspacePath: '/tmp/w1', repository: 'o/r', proxy: ' socks5://127.0.0.1:1080 ' },
+      { workspacePath: '/tmp/w2', repository: 'o/r2', proxy: { url: ' http://127.0.0.1:7890 ', noProxy: ' localhost,.internal ' } },
+      { workspacePath: '/tmp/w3', repository: 'o/r3', proxy: { url: 'http://127.0.0.1:7890', noProxy: '   ' } },
+      { workspacePath: '/tmp/w4', repository: 'o/r4', proxy: '' },
+    ],
+  }, baseConfig, { directoryExists: () => true })
+  assert.deepEqual(next.workspaces[0].proxy, { url: 'socks5://127.0.0.1:1080' })
+  assert.deepEqual(next.workspaces[1].proxy, { url: 'http://127.0.0.1:7890', noProxy: 'localhost,.internal' })
+  assert.deepEqual(next.workspaces[2].proxy, { url: 'http://127.0.0.1:7890' })
+  assert.equal('proxy' in next.workspaces[3], false)
+  assert.throws(
+    () => normalizeDraft({ workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', proxy: 'ftp://127.0.0.1:21' }] }, baseConfig),
+    (error) => error.code === 'superagent/invalid-config'
+      && error.details.issues.some(issue => issue.path === 'workspaces.0.proxy'),
+  )
+  assert.throws(
+    () => normalizeDraft({ workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', proxy: { url: '' } }] }, baseConfig),
+    (error) => error.code === 'superagent/invalid-config'
+      && error.details.issues.some(issue => issue.path === 'workspaces.0.proxy'),
+  )
+})
