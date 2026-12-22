@@ -47,6 +47,14 @@ test('external PR admits a read-only review attempt only on open/synchronize/reo
   assert.equal(evaluateAdmission({ ticket: internal, event: opened, policy }).admit, false)
 })
 
+test('admission: a closed or merged PR ticket is never admitted again', () => {
+  const internal = { ticketId: 'p1', objectType: 'pr', number: 5, repository: 'o/r', state: 'tracking', externalState: 'open', source: { kind: 'run', runId: 'r1' } }
+  const comment = { kind: 'pr_comment', objectType: 'pr', number: 5, repository: 'o/r', actor: 'alice' }
+  assert.equal(evaluateAdmission({ ticket: { ...internal, state: 'closed' }, event: comment, policy }).reason, 'closed')
+  assert.equal(evaluateAdmission({ ticket: { ...internal, externalState: 'merged' }, event: comment, policy }).reason, 'pr-not-open')
+  assert.equal(evaluateAdmission({ ticket: { ...internal, externalState: 'closed' }, event: comment, policy }).reason, 'pr-not-open')
+})
+
 test('PR own comment does not self-trigger', () => {
   const internal = { ticketId: 'p1', objectType: 'pr', number: 5, repository: 'o/r', state: 'tracking', source: { kind: 'run', runId: 'r1' } }
   const ev = { kind: 'pr_comment', objectType: 'pr', number: 5, repository: 'o/r', actor: 'bot', commentId: 77 }
@@ -62,6 +70,20 @@ test('state transitions: issue closed/reopened, PR merged/closed', () => {
   assert.equal(stateAfterEvent(p, { kind: 'pr_merged', objectType: 'pr' }).state, 'closed')
   assert.equal(stateAfterEvent(p, { kind: 'pr_merged', objectType: 'pr' }).externalState, 'merged')
   assert.equal(stateAfterEvent(p, { kind: 'pr_closed', objectType: 'pr' }).externalState, 'closed')
+})
+
+test('a merged PR is terminal: late snapshots, checks and comments never reopen it', () => {
+  const merged = { ticketId: 'p1', objectType: 'pr', state: 'closed', externalState: 'merged' }
+  for (const kind of ['pr_synchronized', 'pr_check_completed', 'pr_check_failed', 'pr_comment', 'pr_review_submitted', 'pr_opened']) {
+    const next = stateAfterEvent(merged, { kind, objectType: 'pr' })
+    assert.equal(next.externalState, 'merged', kind)
+    assert.equal(next.state, 'closed', kind)
+  }
+  const closed = { ticketId: 'p2', objectType: 'pr', state: 'closed', externalState: 'closed' }
+  assert.equal(stateAfterEvent(closed, { kind: 'pr_synchronized', objectType: 'pr' }).externalState, 'closed')
+  const reopened = stateAfterEvent(closed, { kind: 'pr_reopened', objectType: 'pr' })
+  assert.equal(reopened.externalState, 'open')
+  assert.equal(reopened.state, 'tracking')
 })
 
 test('old event version never overwrites newer state (same version does not raise state)', () => {
