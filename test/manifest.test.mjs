@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import semver from 'semver'
 import { PACKAGE_NAME } from '../lib/update.js'
+import { checkCommitVersion } from '../lib/core/release.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = (name) => readFileSync(join(root, name), 'utf8')
@@ -36,6 +37,17 @@ test('package is a versioned MIT package linked back to its repository', () => {
   assert.equal(manifest.license, 'MIT')
   assert.ok(existsSync(join(root, 'LICENSE')))
   assert.equal(manifest.repository?.url, 'git+https://github.com/yakumioto/dsh-workspace-superagent.git')
+})
+
+test('the release commit mirrors VERSION in package.json and the lockfile, so npm publish accepts a version sync PR', () => {
+  const version = read('VERSION').trim()
+  assert.deepEqual(
+    checkCommitVersion({ versionText: read('VERSION'), packageJsonText: read('package.json'), expected: version }),
+    { ok: true, declared: version },
+  )
+  const lock = JSON.parse(read('package-lock.json'))
+  assert.equal(lock.version, version)
+  assert.equal(lock.packages[''].version, version)
 })
 
 test('package uses a public npm name shared by the update code, client module and lockfile', () => {

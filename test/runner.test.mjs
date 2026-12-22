@@ -47,22 +47,34 @@ async function harness({
   }
   await repo.bindings.put('w1', bound)
   const review = purpose === 'review'
-  const ticket = review
+  const release = purpose === 'release'
+  const releaseRecord = release
     ? {
-      ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
-      state: 'tracking', title: 'PR', labels: [], links: [], createdAt: 't', updatedAt: 't',
-      source: { kind: 'external', actor: 'eve' }, headSha: 'sha-1', headRef: 'feature/x',
+      releaseId: 'release:w1:o/r:pr:1', workspaceId: 'w1', repository: 'o/r', state: 'version_pr',
+      version: '0.15.0', tag: 'v0.15.0', items: [], createdAt: 't', updatedAt: 't',
     }
-    : {
-      ticketId: 'w1|o/r|issue|1', workspaceId: 'w1', objectType: 'issue', number: 1, repository: 'o/r',
-      state: 'tracking', title: 'Fix', labels: [], links: [], createdAt: 't', updatedAt: 't',
-      source: { kind: 'external', actor: 'eve' },
-    }
-  await repo.tickets.put(ticket.ticketId, ticket)
+    : null
+  if (releaseRecord) await repo.releases.put(releaseRecord.releaseId, releaseRecord)
+  const ticket = release
+    ? null
+    : review
+      ? {
+        ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+        state: 'tracking', title: 'PR', labels: [], links: [], createdAt: 't', updatedAt: 't',
+        source: { kind: 'external', actor: 'eve' }, headSha: 'sha-1', headRef: 'feature/x',
+      }
+      : {
+        ticketId: 'w1|o/r|issue|1', workspaceId: 'w1', objectType: 'issue', number: 1, repository: 'o/r',
+        state: 'tracking', title: 'Fix', labels: [], links: [], createdAt: 't', updatedAt: 't',
+        source: { kind: 'external', actor: 'eve' },
+      }
+  if (ticket) await repo.tickets.put(ticket.ticketId, ticket)
   const run = {
-    runId: 'run-1', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [],
+    runId: 'run-1', workspaceId: 'w1',
+    ticketId: release ? `release:${releaseRecord.releaseId}` : ticket.ticketId,
+    triggerEventIds: [],
     sessionId: '', status: 'queued', purpose, startedAt: 't',
-    ...(review ? { reviewedHead: 'sha-1' } : { branch: 'agent/issue-1' }),
+    ...(review ? { reviewedHead: 'sha-1' } : release ? { branch: 'release/v0.15.0', releaseId: releaseRecord.releaseId } : { branch: 'agent/issue-1' }),
   }
   await repo.runs.put(run.runId, run)
 
@@ -191,6 +203,19 @@ async function harness({
     },
   }
 }
+
+test('runner: a release version sync Run uses a synthetic release Ticket and the release prompt', async () => {
+  const h = await harness({ purpose: 'release' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  const prompt = h.deliveredPrompts[0]
+  assert.match(prompt, /Release version sync/)
+  assert.match(prompt, /release window release:w1:o\/r:pr:1/)
+  assert.match(prompt, /target version 0\.15\.0 \(tag v0\.15\.0\)/)
+  assert.match(prompt, /package\.json/)
+  assert.match(prompt, /release\/v0\.15\.0/)
+  assert.match(h.workerTitles[0].title, /Release v0\.15\.0 version sync/)
+})
 
 test('runner: a Work Run pins danger-full-access, sets the preset, and registers the shared Git dir before releasing it', async () => {
   const h = await harness({ purpose: 'work' })

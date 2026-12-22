@@ -3,7 +3,9 @@
 Date: 2026-12-22 · Status: accepted · Stage: release flow follow-up (issue #54)
 Amends: ADR 0010 §2 (version source), ADR 0011 (pre-merge check reads `VERSION`)
 Amended: 2026-12-22 (issue #73 — the release window reads each PR's `VERSION` at its merge
-commit to derive its bump level; see ADR 0015)
+commit to derive its bump level; issue #82 — a version sync PR writes the window's combined
+version into `VERSION` and, when present, `package.json`/lockfile; the tag commit must declare
+the tag version in both files. See ADR 0015)
 
 ## Context
 
@@ -22,7 +24,9 @@ all pointed at `package.json`, so the fix has to reach code, prompt, comments an
 2. **No fallback to `package.json`.** A repository that has not added `VERSION` blocks exactly
    like a repository with an invalid version, and the PR comment names `VERSION` so the fix is
    direct. Silently reading `package.json` again would keep the language coupling the issue removes
-   and would make the version source ambiguous when both files exist.
+   and would make the version source ambiguous when both files exist. `package.json` is never a
+   bump source; when present it mirrors `VERSION` as build metadata, and the release verifies the
+   mirror at the tagged commit (the version sync PR updates both).
 3. **Every version read and message uses `VERSION`.** The post-merge release reads
    `VERSION` at the merge commit, the pre-merge readiness check reads `VERSION` at the PR head,
    the version-bump event asks the Worker to edit `VERSION`, the Worker prompt rule says
