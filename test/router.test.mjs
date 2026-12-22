@@ -78,6 +78,97 @@ test('router: an event arriving while a run is active stays pending for re-evalu
   assert.equal(runs, 1)
 })
 
+const commentEvent = (delivery, extra = {}) => ({
+  providerEventId: delivery, repository: 'o/r', objectType: 'issue', number: 1, kind: 'issue_commented',
+  actor: 'alice', body: 'please change the behaviour', commentId: delivery,
+  labels: ['ready-for-agent'], version: 'v1', title: 'Fix', state: 'open', ...extra,
+})
+
+test('router: a comment on a waiting_external or processed Issue admits a Run and clears waiting/processed state', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  await repo.tickets.put('w1|o/r|issue|1', {
+    ticketId: 'w1|o/r|issue|1', workspaceId: 'w1', objectType: 'issue', number: 1, repository: 'o/r',
+    state: 'waiting_external', externalState: 'open', waitReason: 'waiting for PR review',
+    recoveryCondition: 'new pr review or comment', labels: ['ready-for-agent'], links: [],
+    createdAt: 't', updatedAt: 't',
+  })
+  const waiting = await router.handleEvent(binding, commentEvent('c1'))
+  assert.equal(waiting.admit, true)
+  assert.equal(created.length, 1)
+  const waitingTicket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(waitingTicket.state, 'tracking')
+  assert.equal(waitingTicket.waitReason, undefined)
+  assert.equal(waitingTicket.recoveryCondition, undefined)
+
+  await repo.tickets.put('w1|o/r|issue|2', {
+    ticketId: 'w1|o/r|issue|2', workspaceId: 'w1', objectType: 'issue', number: 2, repository: 'o/r',
+    state: 'processed', externalState: 'open', labels: ['ready-for-agent'], links: [],
+    processed: { at: 't', prNumber: 3, complete: true },
+    createdAt: 't', updatedAt: 't',
+  })
+  const processed = await router.handleEvent(binding, commentEvent('c2', { number: 2 }))
+  assert.equal(processed.admit, true)
+  const processedTicket = repo.ticketOf('w1', 'o/r', 'issue', 2)
+  assert.equal(processedTicket.state, 'tracking')
+  assert.equal(processedTicket.processed, undefined)
+
+  // A self comment never clears the waiting state or starts a Run.
+  await repo.tickets.put('w1|o/r|issue|3', {
+    ticketId: 'w1|o/r|issue|3', workspaceId: 'w1', objectType: 'issue', number: 3, repository: 'o/r',
+    state: 'waiting_external', externalState: 'open', waitReason: 'waiting for PR review',
+    labels: ['ready-for-agent'], links: [], createdAt: 't', updatedAt: 't',
+  })
+  const selfComment = { ...commentEvent('c3', { number: 3 }), commentId: 77 }
+  await repo.calls.put('comment:self', {
+    callId: 'comment:self', workspaceId: 'w1', runId: 'run-x', toolName: 'superagent_comment',
+    argumentsDigest: 'x', status: 'confirmed', receipt: { commentId: 77 }, createdAt: 't',
+  })
+  const self = await router.handleEvent(binding, selfComment)
+  assert.equal(self.admit, false)
+  assert.equal(self.reason, 'self-event')
+  const selfTicket = repo.ticketOf('w1', 'o/r', 'issue', 3)
+  assert.equal(selfTicket.state, 'waiting_external')
+  assert.equal(selfTicket.waitReason, 'waiting for PR review')
+  assert.equal(selfTicket.comments, undefined)
+  assert.equal(created.length, 2)
+})
+
+test('router: comments merged while a Run is active are kept for the next Run without duplicates', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  await repo.tickets.put('w1|o/r|issue|1', {
+    ticketId: 'w1|o/r|issue|1', workspaceId: 'w1', objectType: 'issue', number: 1, repository: 'o/r',
+    state: 'tracking', externalState: 'open', labels: ['ready-for-agent'], links: [],
+    createdAt: 't', updatedAt: 't',
+  })
+  const first = await router.handleEvent(binding, commentEvent('m1', { body: 'first idea', version: 'v2' }))
+  assert.equal(first.admit, true)
+  const run = repo.runOf(first.runId) ?? {}
+  await repo.runs.put(first.runId, {
+    ...run, runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId,
+    triggerEventIds: [], sessionId: '', branch: 'agent/issue-1', status: 'running', startedAt: 't',
+  })
+  const second = await router.handleEvent(binding, commentEvent('m2', { body: 'second idea', version: 'v3' }))
+  assert.equal(second.admit, false)
+  assert.equal(second.reason, 'ticket-busy')
+  const busyTicket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.deepEqual(busyTicket.comments.map(c => c.body), ['first idea', 'second idea'])
+
+  // The queued event is re-evaluated after the Run ends: both comments stay
+  // in the ticket context, and re-handling the same event adds no copy.
+  await repo.runs.put(first.runId, { ...repo.runOf(first.runId), status: 'succeeded' })
+  const again = await router.handleEvent(binding, commentEvent('m2', { body: 'second idea', version: 'v3' }))
+  assert.equal(again.admit, true)
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.deepEqual(ticket.comments.map(c => c.body), ['first idea', 'second idea'])
+  assert.equal(created.length, 2)
+})
+
 test('router: external PR opened starts one read-only review run; review events do not', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)

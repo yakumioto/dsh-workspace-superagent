@@ -158,9 +158,11 @@ Each inbound message is persisted in the `inbound` table as `pending` / `dispatc
 
 Admission is made by pure rules in `lib/core/ticket-logic.js`: trigger labels (empty = no gate, so an opened Issue starts a Run), allowed identities, ticket state/lock, branch lock, workspace concurrency and retry limit.
 
+A new comment on an open Issue admits a Run from `waiting_external` or `processed` (`needs_human` and closed Issues never start automatically), clearing the wait state and the `processed` marker. The Worker prompt includes the Issue's recent comments (up to 20), so merging several pending events into one Run does not lose intermediate comments.
+
 ### Processed marker
 
-An Issue whose linked PR passes CI and has no merge conflict is marked `processed` — comment on the Issue, label `已处理`, and a reply to the IM conversation that created the Issue (IM-created only; a developer-created Issue just gets comment + label). The Issue is never closed by the plugin: the PR body carries `Closes #<n>`, so the platform closes it when a human merges. Readiness is checked on PR events and by a poll (`readinessPollMs`). When release is on, readiness also checks that the version in the top-level `VERSION` file at the PR head is higher than the latest `vX.Y.Z` tag; a PR that does not raise it is not marked ready, gets one comment on the PR, and starts a version-bump Run on its branch (`pr_version_missing`).
+An Issue whose linked PR passes CI and has no merge conflict is marked `processed` — comment on the Issue, label `已处理`, and a reply to the IM conversation that created the Issue (IM-created only; a developer-created Issue just gets comment + label). The Issue is never closed by the plugin: the PR body carries `Closes #<n>`, so the platform closes it when a human merges. Readiness is checked on PR events and by a poll (`readinessPollMs`). When release is on, readiness also checks that the version in the top-level `VERSION` file at the PR head is higher than the latest `vX.Y.Z` tag; a PR that does not raise it is not marked ready, gets one comment on the PR, and starts a version-bump Run on its branch (`pr_version_missing`). An Issue with an active Run is not marked `processed`; comment admission clears the marker, and readiness marks it again once the new work is ready (comment and label writes are deduplicated through CallIntent, so the same comment is never posted twice).
 
 ### Conflict repair
 
