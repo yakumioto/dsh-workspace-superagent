@@ -1066,6 +1066,125 @@ test('release window: a version taken before the release PR merges restarts via 
   assert.equal(repo.releases.get(record.releaseId).version, '0.14.2')
 })
 
+test('release window: an exhausted version PR re-judged without a bump closes as no_release and no longer blocks the next window', async () => {
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z')
+  let nowMs = t0
+  const { repo, forge, manager, runs } = setup({
+    tags: [{ name: 'v0.16.0', sha: 'base' }],
+    mergeShas: { 89: 'merge-89' },
+    versions: { 'merge-89': '0.16.1' },
+    now: () => nowMs,
+  })
+  forge.state.packageJsons['merge-89'] = JSON.stringify({ name: 'x', version: '0.16.1' })
+  await repo.releases.put('release:w1:o/r:pr:86', {
+    releaseId: 'release:w1:o/r:pr:86', workspaceId: 'w1', repository: 'o/r', state: 'version_pr',
+    openedAt: '2026-12-22T10:00:00.000Z', dueAt: '2026-12-22T10:05:00.000Z',
+    items: [{ prNumber: 86, sha: 'merge-86', declaredVersion: '0.16.0', bump: 'patch' }],
+    version: '0.16.1', tag: 'v0.16.1', sha: 'merge-86', title: 'Release v0.16.1', notes: 'release notes',
+    versionPrBranch: 'release/v0.16.1', versionPrAttempts: 3,
+    error: 'release PR #87 was closed without merging', createdAt: 't', updatedAt: 't',
+  })
+  await addPr(repo, 89)
+  nowMs = t0 + 2 * 60_000
+  const later = await manager.onPrMerged(binding, merged(89))
+  assert.equal(later.state, 'queued')
+
+  nowMs = t0 + 7 * 60_000
+  const results = await manager.tick(binding)
+  const dead = repo.releases.get('release:w1:o/r:pr:86')
+  assert.equal(dead.state, 'no_release')
+  assert.equal(results[0].state, 'no_release')
+  const released = repo.releases.get(later.releaseId)
+  assert.equal(released.state, 'released')
+  assert.equal(released.version, '0.16.1')
+  assert.equal(forge.calls.tags.length, 1)
+  assert.deepEqual(forge.calls.tags[0], { name: 'v0.16.1', sha: 'merge-89' })
+  assert.equal(forge.calls.releases.length, 1)
+  assert.equal(forge.calls.releases[0].tag, 'v0.16.1')
+  assert.equal(runs.length, 0, 'the merged commit already declares the target: no version sync PR')
+})
+
+test('release window: an exhausted version PR with a bump becomes blocked, frees its reservation and does not block later windows', async () => {
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z')
+  let nowMs = t0
+  const { repo, forge, manager, runs } = setup({
+    tags: [{ name: 'v0.16.0', sha: 'base' }],
+    mergeShas: { 89: 'merge-89' },
+    versions: { 'merge-89': '0.16.2' },
+    now: () => nowMs,
+  })
+  forge.state.packageJsons['merge-89'] = JSON.stringify({ name: 'x', version: '0.16.2' })
+  forge.state.branchPrs.set('release/v0.16.2', [
+    { number: 87, state: 'closed', url: 'https://x.test/o/r/pull/87' },
+  ])
+  await repo.releases.put('release:w1:o/r:pr:86', {
+    releaseId: 'release:w1:o/r:pr:86', workspaceId: 'w1', repository: 'o/r', state: 'version_pr',
+    openedAt: '2026-12-22T10:00:00.000Z', dueAt: '2026-12-22T10:05:00.000Z',
+    items: [{ prNumber: 86, sha: 'merge-86', declaredVersion: '0.16.1', bump: 'patch' }],
+    version: '0.16.2', tag: 'v0.16.2', sha: 'merge-86', title: 'Release v0.16.2', notes: 'release notes',
+    versionPrBranch: 'release/v0.16.2', versionPrNumber: 87, versionPrAttempts: 3,
+    error: 'release PR #87 was closed without merging', createdAt: 't', updatedAt: 't',
+  })
+  await addPr(repo, 89)
+  nowMs = t0 + 2 * 60_000
+  const later = await manager.onPrMerged(binding, merged(89))
+  assert.equal(later.state, 'queued')
+
+  nowMs = t0 + 7 * 60_000
+  const results = await manager.tick(binding)
+  const dead = repo.releases.get('release:w1:o/r:pr:86')
+  assert.equal(dead.state, 'blocked')
+  assert.equal(dead.error, 'release PR #87 was closed without merging')
+  assert.equal(results[0].state, 'blocked')
+  const released = repo.releases.get(later.releaseId)
+  assert.equal(released.state, 'released')
+  assert.equal(released.version, '0.16.2')
+  assert.equal(forge.calls.tags.length, 1)
+  assert.deepEqual(forge.calls.tags[0], { name: 'v0.16.2', sha: 'merge-89' })
+  assert.equal(forge.calls.releases.length, 1)
+  assert.equal(runs.length, 0)
+})
+
+test('release window: a commit that already declares the highest version is released directly even when another window reserved it', async () => {
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z')
+  let nowMs = t0
+  const { repo, forge, manager, runs } = setup({
+    tags: [{ name: 'v0.16.0', sha: 'base' }],
+    mergeShas: { 89: 'merge-89' },
+    versions: { 'merge-89': '0.16.1' },
+    now: () => nowMs,
+  })
+  forge.state.packageJsons['merge-89'] = JSON.stringify({ name: 'x', version: '0.16.1' })
+  await addPr(repo, 89)
+  nowMs = t0 + 2 * 60_000
+  const later = await manager.onPrMerged(binding, merged(89))
+  assert.equal(later.state, 'queued')
+  // A later record still reserves 0.16.1 in version_pr, but the window's own
+  // merged commit already declares 0.16.1 above the latest tag.
+  await repo.releases.put('release:w1:o/r:pr:86', {
+    releaseId: 'release:w1:o/r:pr:86', workspaceId: 'w1', repository: 'o/r', state: 'version_pr',
+    openedAt: '2026-12-22T10:03:00.000Z', dueAt: '2026-12-22T10:08:00.000Z',
+    items: [{ prNumber: 86, sha: 'merge-86', declaredVersion: '0.16.0', bump: 'patch' }],
+    version: '0.16.1', tag: 'v0.16.1', sha: 'merge-86', title: 'Release v0.16.1', notes: 'release notes',
+    versionPrBranch: 'release/v0.16.1', versionPrAttempts: 3,
+    error: 'release PR #87 was closed without merging', createdAt: 't', updatedAt: 't',
+  })
+
+  nowMs = t0 + 7 * 60_000
+  const results = await manager.tick(binding)
+  assert.equal(results[0].state, 'released')
+  assert.equal(results[0].tag, 'v0.16.1')
+  const released = repo.releases.get(later.releaseId)
+  assert.equal(released.state, 'released')
+  assert.equal(released.version, '0.16.1', 'the reserved version does not bump the declared version')
+  assert.equal(forge.calls.tags.length, 1)
+  assert.deepEqual(forge.calls.tags[0], { name: 'v0.16.1', sha: 'merge-89' })
+  assert.equal(forge.calls.releases.length, 1)
+  assert.equal(forge.calls.releases[0].tag, 'v0.16.1')
+  assert.equal(runs.length, 0)
+  assert.equal(repo.releases.get('release:w1:o/r:pr:86').state, 'no_release')
+})
+
 // ---- service integration: a polled pr_merged event queues into the release window ----
 
 function fakeSubprocess(calls, { version = '0.15.0\n', packageVersion = version } = {}) {

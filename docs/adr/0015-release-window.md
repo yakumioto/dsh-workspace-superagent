@@ -4,6 +4,9 @@ Date: 2026-12-22 · Status: accepted · Stage: release flow redesign (issue #73)
 amended by issue #82 (version sync PR)
 Amended: 2026-12-22 (issue #88 — an unbumped `VERSION` is not a patch bump; the window targets
 the highest declared version and closes without release when nothing is above the latest tag)
+Amended: 2026-12-22 (issue #90 — retry-exhausted `version_pr` records re-judge to `no_release`
+or stop in terminal `blocked` and release their reserved version; a window's own merge commit
+that already declares its highest version is tagged directly even when another window reserved it)
 Amends: ADR 0010 §1, §3, §4, §5; ADR 0011 §3; ADR 0013 (the version stays the source of each
 PR's declared bump)
 Supersedes: the per-merge release model of ADR 0010
@@ -46,7 +49,9 @@ tags `v0.15.0`. The repository's manifest / npm publish flow verifies that `VERS
 3. **One release per window, at the highest declared version, written into the repository
    before tagging.** When the window closes the plugin takes the highest concrete version
    declared by its PRs that is above the latest `vX.Y.Z` tag (skipping versions already taken
-   by a tag or reserved by another unfinished window). When no PR declares a version above the
+   by a tag or reserved by another unfinished window, unless the window's last merged commit
+   already declares that version: then it is tagged directly instead of bumped). When no PR
+   declares a version above the
    latest tag, the window closes as `no_release`: no version sync PR, tag or Release is
    created. If the last merged PR's merge commit already declares exactly the target version in
    `VERSION` (and in `package.json` when the repository has one), the plugin tags that merge
@@ -69,13 +74,18 @@ tags `v0.15.0`. The repository's manifest / npm publish flow verifies that `VERS
    earlier window to finish, then computes from the tag it produced.
 5. **Durable window records and idempotent writes.** A `releases` row per
    `(workspace, repository, first PR)` holds `state: open → pending → version_pr → tagged →
-   released` (or `no_release` when nothing is above the latest tag), the window's
+   released`, or `no_release` when nothing is above the latest tag, or `blocked` when a
+   version sync PR exhausts its retry limit with a remaining bump), the window's
    `openedAt`/`dueAt`, its `items` (PR number, title, linked Issue,
    merge commit, declared version, bump level), the version PR's fixed branch / number / Run /
    merge commit and its attempt count. A re-delivered merge never adds the PR twice; a retry or
    restart resumes resolving, reuses an already-open version PR (by branch or recorded number)
    instead of creating another, and resumes tagging and releasing without duplicating a tag or
-   a Release. A retry limit bounds repeated Worker Runs that fail to open the version PR.
+   a Release. A retry limit bounds repeated Worker Runs that fail to open the version PR. Once
+   the limit is spent the window re-judges its declarations against the latest tag: a window
+   with no bump closes as `no_release`, otherwise it stops in the terminal `blocked` state with
+   its error, releasing its reserved version and no longer blocking later windows. A leftover
+   exhausted `version_pr` record is recovered on the next tick without manual storage edits.
 6. **The pre-merge version check remains an early warning (ADR 0011).** Readiness still reports
    a PR whose `VERSION` is not above the latest tag, starts the version-bump Run, and keeps the
    Issue out of `processed`; this is not a merge gate. With the window, a PR merged with an
