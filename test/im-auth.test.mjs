@@ -6,6 +6,15 @@ import { normalizeDraft } from '../lib/admin.js'
 import { authorizationTarget, isAuthorizedByGrants } from '../lib/im/types.js'
 import { authPromptText, generateAuthCode, normalizeAuthCode, reusableCode } from '../lib/im/auth.js'
 
+async function waitFor(predicate, timeoutMs = 1000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (predicate()) return true
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  return false
+}
+
 function memoryDomain(tables = new Map()) {
   const table = name => {
     if (!tables.has(name)) tables.set(name, new Map())
@@ -257,14 +266,14 @@ test('grants: multiple users and groups, removal revokes authorization immediate
   await service.handleInbound(dm('m4', 'u1'))
   await service.handleInbound(dm('m5', 'u2'))
   await service.handleInbound(group('m6', 'g1', 'u3'))
-  assert.equal(delivered.length, 3)
+  assert.ok(await waitFor(() => delivered.length === 3), 'the three authorized messages are dispatched')
 
   const userGrant = service.repo.grantsOfWorkspace('w1').find(g => g.type === 'user' && g.targetId === 'u1')
   assert.equal(await service.revokeGrant(userGrant.grantId), true)
   await service.handleInbound(dm('m7', 'u1'))
   assert.equal(delivered.length, 3, 'revoked user is no longer dispatched')
   await service.handleInbound(dm('m8', 'u2'))
-  assert.equal(delivered.length, 4, 'other grants stay')
+  assert.ok(await waitFor(() => delivered.length === 4), 'other grants stay')
   assert.equal(await service.revokeGrant('missing'), false)
 })
 

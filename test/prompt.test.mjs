@@ -141,6 +141,74 @@ test('im prompt injects plugin-recorded history after the instructions', () => {
   assert.equal(formatConversationHistory([]), '')
 })
 
+test('im prompt states the workspace head relation and the read-only base snapshot', () => {
+  const p = buildImPrompt({
+    platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
+    sender: { platformUserId: 'u1' }, text: 'what changed?', ref: 'r1',
+  }, {}, {
+    base: {
+      ok: true, baseBranch: 'main', commit: 'b'.repeat(40), path: '/repo/.worktrees/base-bbbbbbbbbbbb',
+      workspacePath: '/repo', localHead: 'a'.repeat(40), relation: { ahead: 0, behind: 3 },
+      sync: { ok: true, baseBranch: 'main', commit: 'b'.repeat(40), fetchedAt: '2026-12-22T00:00:00.000Z' },
+    },
+  })
+  assert.match(p, /## Workspace base/)
+  assert.match(p, /Workspace local HEAD: a{40}/)
+  assert.match(p, /origin\/main: b{40}/)
+  assert.match(p, /0 commit\(s\) ahead of and 3 commit\(s\) behind origin\/main/)
+  assert.match(p, /Read-only snapshot worktree of origin\/main: \/repo\/\.worktrees\/base-bbbbbbbbbbbb/)
+  assert.ok(p.indexOf('## Workspace base') > p.indexOf('superagent_reply'))
+})
+
+test('im prompt states a base sync failure explicitly', () => {
+  const p = buildImPrompt({
+    platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
+    sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
+  }, {}, {
+    base: {
+      ok: false, baseBranch: 'main', workspacePath: '/repo', localHead: 'a'.repeat(40),
+      error: 'git fetch origin main failed: network unreachable',
+    },
+  })
+  assert.match(p, /Base sync failed: git fetch origin main failed: network unreachable/)
+  assert.match(p, /may be out of date/)
+  assert.doesNotMatch(p, /Read-only snapshot worktree/)
+})
+
+test('im prompt distinguishes a failed snapshot from a failed fetch', () => {
+  const p = buildImPrompt({
+    platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
+    sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
+  }, {}, {
+    base: {
+      ok: false, baseBranch: 'main', commit: 'b'.repeat(40), workspacePath: '/repo',
+      localHead: 'a'.repeat(40), relation: { ahead: 0, behind: 1 },
+      error: 'git worktree add --detach failed: boom',
+      sync: { ok: true, baseBranch: 'main', commit: 'b'.repeat(40), fetchedAt: '2026-12-22T00:00:00.000Z' },
+    },
+  })
+  assert.match(p, /origin\/main: b{40}/)
+  assert.match(p, /1 commit\(s\) behind origin\/main/)
+  assert.match(p, /Base snapshot unavailable: git worktree add --detach failed: boom/)
+  assert.doesNotMatch(p, /Base sync failed/)
+})
+
+test('worker prompt notes the fetched base and an explicit fetch-failure fallback', () => {
+  const fresh = workerPrompt({
+    baseSync: { ok: true, baseBranch: 'main', commit: 'b'.repeat(40), fetchedAt: '2026-12-22T00:00:00.000Z' },
+    worktreeBase: 'b'.repeat(40),
+  })
+  assert.match(fresh, /origin\/main: b{40}/)
+  assert.match(fresh, new RegExp(`Worktree base commit: b{40}`))
+  assert.match(fresh, /merge origin\/main before changing code/)
+  const failed = workerPrompt({
+    baseSync: { ok: false, baseBranch: 'main', commit: 'a'.repeat(40), error: 'git fetch origin main failed: timeout' },
+    worktreeBase: 'a'.repeat(40),
+  })
+  assert.match(failed, /Base sync failed: git fetch origin main failed: timeout; fell back to local HEAD a{40}/)
+  assert.match(failed, /may be out of date/)
+})
+
 test('conversation history is bounded and keeps the latest entries', () => {
   const entries = Array.from({ length: 10 }, (_, index) => ({
     at: `t${index}`, senderId: 'u1', text: `message-${index}-${'x'.repeat(80)}`,
