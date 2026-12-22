@@ -3,6 +3,7 @@
 Date: 2026-12-21 · Status: accepted · Stage: release flow (issue #25)
 Amended: 2026-12-22 (issue #54 — the version source is the top-level `VERSION` file, not
 `package.json`; see ADR 0013)
+Amended: 2026-12-22 (issue #73 — merged PRs are batched by a release window; see ADR 0015)
 
 ## Context
 
@@ -30,31 +31,30 @@ without `package.json` can release.
    anything else blocks the release. The Worker
    prompt states the rule (a feature bumps the minor, a fix the patch) when release is enabled,
    so the agent that wrote the PR bumps the version before the merge.
-3. **Strong validation, never a guess.** The merged version must be greater than every existing
-   `vX.Y.Z` tag (numeric comparison). A merge that does not raise the version, an invalid or
-   missing version, a tag already pointing at another commit, or a version already released all
-   block: no tag, no Release; one comment on the PR explains why. A blocked record is
-   re-evaluated on a later `pr_merged` (for example a follow-up fix commit).
-4. **Idempotent through a durable record, tag before Release.** Each `(workspace, tag)` gets a
-   `releases` row (`pending → tagged → released`, or `blocked`). The tag is created first and
-   re-read from the platform (`listTags`) before creating it, so a restart or a lost receipt
-   resumes instead of duplicating. A tag that already exists at the merge commit is adopted (the
-   release is created); a tag at another commit blocks. The Release is looked up by tag before
-   creation. Every retryable failure leaves the record `pending`/`tagged` and is resumed on the
-   readiness timer and at startup. The blocked-PR comment is guarded by a CallIntent keyed by
-   (PR, tag, reason), so re-deliveries do not comment twice.
-5. **Release notes are generated deterministically from durable state**: the tag heading, the
-   linked Issue (`issue #N: title`), the PR (`PR #N: title`) and the PR description with closing
-   keywords (`Closes #N`) removed. The title is `Release vX.Y.Z`.
+3. **A release window batches merged PRs (ADR 0015).** Merges are collected into a
+   per-workspace `releaseWindowMs` window (default 5 minutes). Each PR's `VERSION` at its merge
+   commit declares its bump level relative to the latest `vX.Y.Z` tag; when the window closes
+   the window releases the latest tag raised by the highest level (`major > minor > patch`).
+   A missing or invalid `VERSION` is reported once on that PR (naming `VERSION`) and counts as
+   a patch bump instead of blocking the window.
+4. **Idempotent through a durable window record, tag before Release.** Each window gets a
+   `releases` row (`open → pending → tagged → released`). The tag is created at the last merged
+   PR's merge commit and re-read from the platform (`listTags`) before creating it, so a restart
+   or a lost receipt resumes instead of duplicating. A tag that already exists at the merge
+   commit is adopted; a tag at another commit takes the next patch version and is never moved.
+   The Release is looked up by tag before creation. Every retryable failure leaves the record
+   `pending`/`tagged` and is resumed on the release timer and at startup.
+5. **Release notes are generated deterministically from durable state**: the tag heading and
+   every PR of the window (`PR #N: title` with its linked Issue `Issue #N: title`). The title
+   is `Release vX.Y.Z`.
 6. **ForgePort grows the minimal release surface**: `getFile`, `listTags`, `createTag`,
    `createRelease`, `findRelease`, `getMergeCommit` on GitHub (`gh`), GitLab (REST v4) and Gitea
    (REST v1). The tag is a lightweight tag at the merge commit on all three.
 
 ## Consequences
 
-- A project whose `VERSION` version is not bumped before a merge gets a blocked release and
-  a PR comment; this is intentional ("strong validation") and is fixed by a follow-up PR that
-  bumps the version and merges.
+- A project whose `VERSION` version is not bumped before a merge is flagged before the merge
+  (ADR 0011) and, if merged anyway, releases in its window as a patch bump.
 - Releases are created with the operator's existing platform credentials (gh login / tokenRef);
   no new permission is needed beyond repository write and release creation.
 - The plugin creates a lightweight tag; signed/annotated tags and release assets are out of

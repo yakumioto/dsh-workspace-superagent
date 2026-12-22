@@ -1215,7 +1215,7 @@ test('release locale strings exist in both languages', () => {
   mod.apply(ctx)
   const { zh, en } = ctx.locale.dicts[0].dict
   for (const dict of [zh, en]) {
-    for (const key of ['field.release', 'field.releaseHint']) {
+    for (const key of ['field.release', 'field.releaseHint', 'field.releaseWindowMs']) {
       assert.equal(typeof dict[key], 'string', key)
       assert.notEqual(dict[key], '', key)
     }

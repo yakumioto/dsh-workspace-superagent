@@ -210,7 +210,7 @@ export interface ImAdapter {
 | `Worktree` | `worktreeId` / `path` | `repository`, `path`, `branch`, `baseCommit`, `ownerTicketIds`, `state`（active / retained / reclaimable / reclaimed / unknown） |
 | `OutboxItem` | `outboxId` | `kind`（im-reply / forge-comment / forge-pr / push）, `idempotencyKey`, `payload`, `status`, `attempts` |
 | `CallIntent` | `callId` | `runId`, `toolName`, `argumentsDigest`, `expectedExternal`, `createdAt`, `status`, `receipt` |
-| `Release` | `releaseId`（`workspaceId|pr:<n>`） | `prNumber`, `sha?`, `version?`, `tag?`, `notes?`, `url?`, `state`（§4.2）, `reason?`, `error?`, `updatedAt` |
+| `Release` | `releaseId`（`workspaceId|repository|pr:<首 PR>`） | `openedAt`, `dueAt`, `items [{prNumber, title, issueNumber?, sha?, declaredVersion?, bump?, invalidVersion?}]`, `sha?`, `version?`, `tag?`, `notes?`, `url?`, `state`（§4.2）, `error?`, `updatedAt` |
 | `Cursor` | `(workspaceId, source)` | 轮询游标、最后已处理事件时间 |
 | `InboundQueueItem` | `(platform, botId, key)` | `payload`, `state`（pending / dispatched / done / dead） |
 
@@ -224,7 +224,7 @@ export interface ImAdapter {
 
 **Worktree.state**：`active → retained → reclaimable → reclaimed`；`unknown` 用于路径错配/未保存改动时停止自动处理。
 
-**Release.state**：`pending`（合并已观察，解析版本/等待重试）→ `tagged`（tag 已建，等待 Release）→ `released`；`blocked` 为终态（强校验失败，不改 tag/Release，并在 PR 上说明一次）。版本号只来自被管理仓库顶层的 `VERSION` 文件（允许首尾空白与可选 `v` 前缀，规范化为 `X.Y.Z`），缺失或非法即 `blocked`，不回退 `package.json`（ADR 0013）。合并前 readiness 同样读取 PR head 的 `VERSION`。
+**Release.state**：`open`（收集已合并的内部 PR，直到 `dueAt`）→ `pending`（窗口已关闭，解析各 PR 的合并提交与版本/等待重试）→ `tagged`（tag 已建，等待 Release）→ `released`；旧版按 PR 的 `blocked` 记录作为历史保留。合并后的内部 PR 先进入窗口（`workspace.releaseWindowMs`，默认 5 分钟；0 立即发布；后续合并不延长窗口）。窗口关闭时按每个 PR 在合并提交处顶层 `VERSION` 相对最新 `vX.Y.Z` tag 声明的升级级别取最高（`major > minor > patch`），在该窗口最后一个合并提交上打一个 `vX.Y.Z` tag 并创建一个 Release，notes 列出窗口内全部 PR 及其关联 Issue。缺失或非法 `VERSION` 在对应 PR 评论一次（点名 `VERSION`）并按 patch 计，不阻塞窗口，不回退 `package.json`（ADR 0013/0015）。合并前 readiness 仍读取 PR head 的 `VERSION`，作为提前提醒而不是合并门禁。
 
 ### 4.3 并发与锁
 
@@ -279,7 +279,7 @@ RunRunner：
 - 来源判定：PR 的 `headRef` 匹配插件工具已确认的 `CallIntent`，**或**匹配本工作区某个 work Run 的 `branch`（例如 `agent/issue-N`），即判定内部 PR。**不能**仅凭作者或正文引用判定；分支匹配只认本插件创建的 Run 分支。
 - 事件与回执谁先到都合并到同一张 PR Ticket：以 `(forge, repository, prNumber)` 定位；回执丢失时先查平台。已存在的 external PR Ticket 会在后续事件到达时按上述规则升级为内部；分支匹配的 PR 补写 `branch`/`worktreeId` 并与对应 Issue Ticket 建立 `implements`/`implemented-by` 双向链接。
 - 三类 PR：
-  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败、readiness 轮询发现 PR 与基线分支冲突（`pr_conflict_detected`）或版本未递增（`pr_version_missing`）时触发新 Worker 在原分支修复。
+  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败、readiness 轮询发现 PR 与基线分支冲突（`pr_conflict_detected`）或版本未递增（`pr_version_missing`）时触发新 Worker 在原分支修复。合并后进入发布窗口，窗口结束时统一打 tag 并创建 Release（ADR 0015）。
   - 外部（无匹配，确认由插件外提交者创建）→ 独立建票，可启动审查 Worker（detached 目录，权限与工具与 work Run 相同，行为由 `prompts.review` 说明）。
   - 外部引用 Issue → 关联两票据，提示已有实现并核对是否重复开发。
 - Review / CI 事件触发新 Run 前先读最新讨论与提交，避免重复处理已解决意见或过期 CI 结果（需求 §4.3）。

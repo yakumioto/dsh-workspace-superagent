@@ -121,7 +121,8 @@ window.__ModuleLoader__.load({
       'field.reviewExternalPr': '只读审查外部 PR',
       'field.reclaimWorktrees': '自动回收 worktree',
       'field.release': '合并后打 tag 并发布 Release',
-      'field.releaseHint': '人工合并内部 PR 到基础分支后，按顶层 VERSION 文件的版本号（v0.0.0 规则）创建 tag 和 Release；版本未递增时阻止发布并在 PR 上说明。默认开启。',
+      'field.releaseWindowMs': '发布窗口（毫秒）',
+      'field.releaseHint': '人工合并内部 PR 到基础分支后，在发布窗口（默认 5 分钟）内收集所有合并，窗口结束时统一创建一个 tag 和 Release。版本按窗口内各 PR 在顶层 VERSION 文件中声明的升级级别取最高（major > minor > patch）后递增。默认开启。',
       'field.model': '模型',
       'field.modelHint': '留空则跟随主机默认模型。',
       'field.modelFollow': '跟随主机默认',
@@ -296,7 +297,8 @@ window.__ModuleLoader__.load({
       'field.reviewExternalPr': 'Read-only review of external PRs',
       'field.reclaimWorktrees': 'Reclaim worktrees automatically',
       'field.release': 'Tag and release after merge',
-      'field.releaseHint': 'After a human merges an internal PR into the base branch, create the tag and Release for the top-level VERSION file version (v0.0.0 rule); a merge that does not raise the version is blocked and reported on the PR. On by default.',
+      'field.releaseWindowMs': 'Release window (ms)',
+      'field.releaseHint': 'After a human merges internal PRs into the base branch, collect every merge in the release window (5 minutes by default) and create one tag and Release when the window closes. The version is the latest tag raised by the highest bump level declared in the top-level VERSION file among the window’s PRs (major > minor > patch). On by default.',
       'field.model': 'Model',
       'field.modelHint': 'Empty follows the host default model.',
       'field.modelFollow': 'Follow the host default',
@@ -537,6 +539,7 @@ window.__ModuleLoader__.load({
         reviewExternalPr: row.reviewExternalPr !== false,
         reclaimWorktrees: row.reclaimWorktrees !== false,
         release: row.release !== false,
+        releaseWindowMs: String(row.releaseWindowMs ?? 300000),
         modelKey: modelKeyOf(row.model?.provider, row.model?.model),
         modelEffort: typeof row.model?.reasoningEffort === 'string' ? row.model.reasoningEffort : '',
         bot: bot !== null,
@@ -581,6 +584,7 @@ window.__ModuleLoader__.load({
             reviewExternalPr: row.reviewExternalPr,
             reclaimWorktrees: row.reclaimWorktrees,
             release: row.release,
+            releaseWindowMs: (row.releaseWindowMs ?? '').trim() === '' ? undefined : row.releaseWindowMs.trim(),
           }
           if (row.proxyUrl.trim() !== '') {
             next.proxy = {
@@ -1492,6 +1496,7 @@ window.__ModuleLoader__.load({
                   field('baseBranch', t('field.baseBranch'), {}),
                   field('worktreeDir', t('field.worktreeDir'), {}),
                   field('workerTimeoutMs', t('field.workerTimeoutMs'), {}),
+                  field('releaseWindowMs', t('field.releaseWindowMs'), {}),
                 ),
                 h('div', { className: 'wsa-grid' },
                   h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reviewExternalPr'), row.reviewExternalPr, v => updateRow(index, 'reviewExternalPr', v), t('field.reviewExternalPr'))),
