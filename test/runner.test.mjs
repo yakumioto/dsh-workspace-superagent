@@ -4,6 +4,7 @@ import { createRunner } from '../lib/core/runner.js'
 import { createSessionRegistry } from '../lib/core/session-registry.js'
 import { createSessionLauncher } from '../lib/core/session-lifecycle.js'
 import { createRepo } from '../lib/store/repo.js'
+import { shortHash } from '../lib/util/ids.js'
 
 function memoryDomain() {
   const tables = new Map()
@@ -214,7 +215,7 @@ test('runner: a release version sync Run uses a synthetic release Ticket and the
   assert.match(prompt, /target version 0\.15\.0 \(tag v0\.15\.0\)/)
   assert.match(prompt, /package\.json/)
   assert.match(prompt, /release\/v0\.15\.0/)
-  assert.match(h.workerTitles[0].title, /Release v0\.15\.0 version sync/)
+  assert.equal(h.workerTitles[0].title, `版本 · v0.15.0 · 版本同步 · ${shortHash('run-1', 4)}`)
 })
 
 test('runner: a Work Run pins danger-full-access, sets the preset, and registers the shared Git dir before releasing it', async () => {
@@ -299,14 +300,27 @@ test('runner: the Worker prompt carries the triggering event body stored in the 
 test('runner: a Worker is titled by its ticket and joins its workspace', async () => {
   const h = await harness({ purpose: 'work' })
   await h.runner.execute(h.run.runId)
-  assert.equal(h.workerTitles[0].title, 'WSA#1 - Fix')
+  assert.equal(h.workerTitles[0].title, `问题 · #1 · Fix · ${shortHash('run-1', 4)}`)
   assert.deepEqual(h.memberCalls, [{ workspaceId: 'w1', sessionId: h.workerTitles[0].sessionId }])
 })
 
 test('runner: a review Worker is titled by its PR', async () => {
   const h = await harness({ purpose: 'review' })
   await h.runner.execute(h.run.runId)
-  assert.equal(h.workerTitles[0].title, 'WSA!5 - PR')
+  assert.equal(h.workerTitles[0].title, `评审 · #5 · PR · ${shortHash('run-1', 4)}`)
+})
+
+test('runner: a PR Worker on the same PR is titled differently from its review', async () => {
+  const work = await harness({ purpose: 'work' })
+  const ticket = { ...work.ticket, ticketId: 'w1|o/r|pr|5', objectType: 'pr', number: 5, repository: 'o/r', title: 'PR' }
+  await work.repo.tickets.put(ticket.ticketId, ticket)
+  const run = { ...work.run, ticketId: ticket.ticketId, branch: 'agent/pr-5' }
+  await work.repo.runs.put(run.runId, run)
+  await work.runner.execute(run.runId)
+  const review = await harness({ purpose: 'review' })
+  await review.runner.execute(review.run.runId)
+  assert.equal(work.workerTitles[0].title, `合并 · #5 · PR · ${shortHash('run-1', 4)}`)
+  assert.notEqual(work.workerTitles[0].title, review.workerTitles[0].title)
 })
 
 test('runner: ending a Run drains the Worker\'s derived subagent Sessions before disposing', async () => {

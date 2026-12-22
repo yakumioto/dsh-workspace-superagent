@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSessionHost, truncateSessionTitle } from '../lib/core/session-host.js'
+import { createSessionHost, formatSessionTitle, truncateSessionTitle } from '../lib/core/session-host.js'
 
 function makeHost() {
   const workspace = {
@@ -76,10 +76,10 @@ function makeHost() {
 test('a titled Session keeps the plugin title and a user rename is not overwritten', async () => {
   const { host, titles, makeAgent } = makeHost()
   const agent = makeAgent('session-t', { openTurnStartSeq: null, lastTurn: 0 })
-  await host.ensureTitle(agent, 'SuperAgent IM · o/r')
-  assert.equal(titles.get('session-t').title, 'SuperAgent IM · o/r')
+  await host.ensureTitle(agent, '问答 · o/r · abcd')
+  assert.equal(titles.get('session-t').title, '问答 · o/r · abcd')
   titles.set('session-t', { title: 'Human title', source: { kind: 'user' } })
-  await host.ensureTitle(agent, 'SuperAgent IM · o/r')
+  await host.ensureTitle(agent, '问答 · o/r · abcd')
   assert.equal(titles.get('session-t').title, 'Human title')
 })
 
@@ -87,17 +87,17 @@ test('a Session without a title yet gets the plugin title even after an automati
   const { host, titles, makeAgent } = makeHost()
   const agent = makeAgent('session-a', { openTurnStartSeq: null, lastTurn: 1 })
   titles.set('session-a', { title: 'Automatic title', source: { kind: 'fallback' } })
-  await host.ensureTitle(agent, 'WSA#1 - Fix')
-  assert.equal(titles.get('session-a').title, 'WSA#1 - Fix')
+  await host.ensureTitle(agent, '问题 · #1 · Fix · abcd')
+  assert.equal(titles.get('session-a').title, '问题 · #1 · Fix · abcd')
 })
 
 test('a Worker is titled and joins its workspace on its first turn', async () => {
   const { host, workspace, titles, emit } = makeHost()
   const handle = await host.createOwnedSession({
-    sessionId: 'session-w', workspacePath: '/tmp/w1', title: 'WSA#3 - Fix',
+    sessionId: 'session-w', workspacePath: '/tmp/w1', title: '问题 · #3 · Fix · abcd',
   })
   await host.ensureMember('w1', handle.agent)
-  assert.equal(titles.get('session-w').title, 'WSA#3 - Fix')
+  assert.equal(titles.get('session-w').title, '问题 · #3 · Fix · abcd')
   assert.deepEqual(workspace.sessionIds, [])
   emit('session/event', handle.agent.session, { type: 'turn/start' })
   await new Promise(resolve => setTimeout(resolve, 0))
@@ -145,8 +145,31 @@ test('disposing a Session before its first turn drops the pending attach', async
 })
 
 test('titles are capped to the host UTF-8 byte budget without splitting characters', () => {
-  const long = 'WSA#3 - ' + '修复'.repeat(40)
+  const long = '问题 · #3 · ' + '修复'.repeat(40)
   const title = truncateSessionTitle(long, 80)
   assert.ok(Buffer.byteLength(title, 'utf8') <= 80)
   assert.ok(!title.includes('\uFFFD'))
+})
+
+test('formatSessionTitle joins type, object, summary and short id with the fixed separator', () => {
+  assert.equal(formatSessionTitle({ type: '问答', summary: '如何部署', id: '2c70' }), '问答 · 如何部署 · 2c70')
+  assert.equal(formatSessionTitle({ type: '问题', object: '#91', summary: '修复登录', id: 'abcd' }), '问题 · #91 · 修复登录 · abcd')
+  assert.equal(formatSessionTitle({ type: '合并', object: '#93', summary: '统一标题', id: 'abcd' }), '合并 · #93 · 统一标题 · abcd')
+  assert.equal(formatSessionTitle({ type: '评审', object: '#93', summary: '统一标题', id: 'abcd' }), '评审 · #93 · 统一标题 · abcd')
+  assert.equal(formatSessionTitle({ type: '版本', object: 'v0.16.3', summary: '版本同步', id: 'abcd' }), '版本 · v0.16.3 · 版本同步 · abcd')
+})
+
+test('formatSessionTitle truncates only the summary, keeps the short id and stays within 80 bytes', () => {
+  for (const prefix of ['问答', '问题 · #91', '评审 · #100', '版本 · v0.16.3']) {
+    const title = formatSessionTitle({
+      type: prefix.split(' · ')[0],
+      object: prefix.includes(' · ') ? prefix.split(' · ')[1] : undefined,
+      summary: '修复'.repeat(60),
+      id: 'abcd',
+    })
+    assert.ok(Buffer.byteLength(title, 'utf8') <= 80, title)
+    assert.ok(title.endsWith('… · abcd'), title)
+    assert.ok(!title.includes('\uFFFD'))
+    assert.ok(title.startsWith(prefix + ' · '), title)
+  }
 })
