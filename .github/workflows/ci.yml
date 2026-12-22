@@ -10,12 +10,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Full history and tags: the PR version check compares VERSION against
+          # the base branch and the latest vX.Y.Z tag (ADR 0019).
+          fetch-depth: 0
+          # On a PR, check out the PR head itself (not the synthetic merge
+          # commit) so VERSION is the PR's declaration, not a merged result.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Fetch base branch for the version check
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
+          git fetch --tags --force origin
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
       - run: npm run version:check
+        env:
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_BASE_REPO: ${{ github.repository }}
       - run: npm test
       - name: Lint
         run: npm run lint

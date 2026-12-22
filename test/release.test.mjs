@@ -6,6 +6,7 @@ import {
   parseVersion, parseVersionFile, formatTag, compareVersions, isValidVersion, releaseNotes,
   checkPreMergeVersion, classifyBump, highestBump, bumpVersion, releaseWindowMsOf,
   DEFAULT_RELEASE_WINDOW_MS, createReleaseManager, checkCommitVersion, nextAvailableVersion, releaseBranchFor,
+  checkVersionBump, isReleaseVersionBranch, preMergeVersionComment,
 } from '../lib/core/release.js'
 import { versionFixEvent, VERSION_EVENT_KIND } from '../lib/core/readiness.js'
 
@@ -215,6 +216,64 @@ test('pre-merge version check: the version must be higher than the latest vX.Y.Z
     { ok: true, version: '0.6.0', latestTag: 'v0.5.0' },
     'the VERSION file content is normalized before comparison and release',
   )
+})
+
+test('pre-merge version check: the PR version must also be strictly higher than the base branch VERSION', () => {
+  // main is at 0.17.1 (not yet tagged): a PR still declaring 0.17.1 would not
+  // raise the version when merged, even though it is above the latest tag.
+  assert.deepEqual(
+    checkPreMergeVersion({ version: '0.17.1', tags: [{ name: 'v0.17.0' }], baseVersion: '0.17.1' }),
+    { ok: false, reason: 'version-not-above-base', version: '0.17.1', latestTag: 'v0.17.0', baseVersion: '0.17.1' },
+  )
+  assert.equal(
+    checkPreMergeVersion({ version: '0.17.0', tags: [{ name: 'v0.17.0' }], baseVersion: '0.17.1' }).reason,
+    'version-not-above-base',
+    'below the base wins over below the tag',
+  )
+  assert.deepEqual(
+    checkPreMergeVersion({ version: '0.18.0', tags: [{ name: 'v0.17.0' }], baseVersion: '0.17.1' }),
+    { ok: true, version: '0.18.0', latestTag: 'v0.17.0', baseVersion: '0.17.1' },
+  )
+  // The tag is compared independently: above the base but at/below the tag fails.
+  assert.equal(
+    checkPreMergeVersion({ version: '0.16.0', tags: [{ name: 'v0.17.0' }], baseVersion: '0.15.0' }).reason,
+    'version-not-bumped',
+  )
+  // Missing/unreadable base VERSION falls back to the tag-only rule.
+  assert.equal(checkPreMergeVersion({ version: '0.6.0', tags: [{ name: 'v0.5.0' }], baseVersion: null }).ok, true)
+  // The comment names both baselines and the base branch.
+  const comment = preMergeVersionComment({
+    version: '0.17.1', latestTag: 'v0.17.0', reason: 'version-not-above-base', baseVersion: '0.17.1', baseRef: 'main',
+  })
+  assert.match(comment, /base branch main is at 0\.17\.1/)
+  assert.match(comment, /latest tag v0\.17\.0/)
+  assert.match(comment, /Bump `VERSION`/)
+})
+
+test('CI version bump check: PR VERSION must be above both the base branch VERSION and the latest tag', () => {
+  assert.deepEqual(
+    checkVersionBump({ version: '0.18.0', baseVersion: '0.17.1', tags: [{ name: 'v0.17.0' }] }),
+    { ok: true, version: '0.18.0', baseVersion: '0.17.1', latestTag: 'v0.17.0', problems: [] },
+  )
+  const atBase = checkVersionBump({ version: '0.17.1', baseVersion: '0.17.1', tags: [{ name: 'v0.17.0' }] })
+  assert.equal(atBase.ok, false)
+  assert.match(atBase.problems.join('\n'), /not higher than the base branch VERSION 0\.17\.1/)
+  const atTag = checkVersionBump({ version: '0.17.0', baseVersion: '0.16.0', tags: [{ name: 'v0.17.0' }] })
+  assert.equal(atTag.ok, false)
+  assert.match(atTag.problems.join('\n'), /not higher than the latest tag v0\.17\.0/)
+  // No tag yet: the v0.0.0 rule, any valid version above 0.0.0 passes.
+  assert.equal(checkVersionBump({ version: '0.1.0', baseVersion: '0.0.0', tags: [] }).ok, true)
+  assert.equal(checkVersionBump({ version: '0.0.0', baseVersion: null, tags: [] }).ok, false)
+  const invalid = checkVersionBump({ version: '1.2', baseVersion: '1.0.0', tags: [] })
+  assert.equal(invalid.ok, false)
+  assert.match(invalid.problems.join('\n'), /no valid X\.Y\.Z version/)
+  const missingBase = checkVersionBump({ version: '1.2.3', baseVersion: null, tags: [] })
+  assert.equal(missingBase.ok, false)
+  assert.match(missingBase.problems.join('\n'), /base branch VERSION is missing or invalid/)
+  assert.equal(isReleaseVersionBranch('release/v0.18.0'), true)
+  assert.equal(isReleaseVersionBranch('release/v0.18.0-rc'), false)
+  assert.equal(isReleaseVersionBranch('agent/issue-98'), false)
+  assert.equal(isReleaseVersionBranch(undefined), false)
 })
 
 test('pre-merge version event: bound to the head and the failed version check, asks for a bump', () => {

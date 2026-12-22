@@ -7,6 +7,8 @@ Amended: 2026-12-22 (issue #73 — the check is an early warning for the release
 ADR 0015)
 Amended: 2026-12-22 (issue #88 — an unbumped `VERSION` contributes no bump; a window with no
 bump closes without a release; see ADR 0015)
+Amended: 2026-12-23 (issue #98 — the PR's `VERSION` must also be strictly above the base
+branch's current `VERSION`; see ADR 0019)
 
 ## Context
 
