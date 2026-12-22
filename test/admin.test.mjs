@@ -326,6 +326,26 @@ test('release toggle: omitted means on, explicit false is kept, default true is 
   )
 })
 
+test('release window: default 5 minutes is dropped, a custom duration is kept, invalid values are rejected', () => {
+  const omitted = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+  }, baseConfig)
+  assert.equal('releaseWindowMs' in omitted.workspaces[0], false, 'default release window (5 min) is not persisted')
+  const custom = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', releaseWindowMs: 600000 }],
+  }, baseConfig)
+  assert.equal(custom.workspaces[0].releaseWindowMs, 600000)
+  const immediate = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', releaseWindowMs: 0 }],
+  }, baseConfig)
+  assert.equal(immediate.workspaces[0].releaseWindowMs, 0)
+  assert.throws(
+    () => normalizeDraft({ workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', releaseWindowMs: -1 }] }, baseConfig),
+    (error) => error.code === 'superagent/invalid-config'
+      && error.details.issues.some(issue => issue.path === 'workspaces.0.releaseWindowMs'),
+  )
+})
+
 test('admin rpc refuses a non-owner peer', async () => {
   const { admin } = makeAdmin()
   const rpc = createAdminRpc(admin)

@@ -102,6 +102,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
         reviewExternalPr: true                 # 评审外部 PR（prompts.review）
         reclaimWorktrees: true                 # 回收已交付且干净的 worktree
         release: true                          # 合并后打 tag 并创建 GitHub Release（默认开启）
+        releaseWindowMs: 300000                # 发布窗口：收集合并后统一发布的时长（默认 5 分钟）
         model: { provider: ..., model: ... }   # 可选的 Worker/Main 模型覆盖
         bot:
           botId: my-dingtalk-bot
@@ -183,7 +184,7 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 ### 合并后发布
 
-`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，插件读取合并提交处顶层 `VERSION` 文件（严格 `X.Y.Z`；可选的 `v` 前缀和前后空白会被归一化；tag 为 `vX.Y.Z`，遵循 v0.0.0 规则），创建 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release），说明由 PR 标题、关联 Issue 和 PR 描述生成。`VERSION` 是唯一版本来源，因此没有 `package.json` 的仓库（Go、Python 等）也以同样方式发布。校验严格：版本必须高于所有已有的 `vX.Y.Z` tag；没有提升版本的合并会被阻止——不打 tag、不发布——并在 PR 上评论说明原因。就绪检查在合并前也会运行同样的检查（见「已处理标记」），因此缺失或无效的版本会在 PR 上被发现而不是合并后；被阻止的合并通过一个提升版本的后续 PR 修复。不做任何猜测：缺失或无效的 `VERSION` 文件同样会被阻止，评论会点名 `VERSION`，便于直接修复。每次写入都经过持久化的发布记录（`pending → tagged → released` 或 `blocked`），因此重启或下一次轮询可以继续未完成的发布，而不会重复打 tag 或重复创建 Release。不同 commit 上的 tag 永远不会被移动。仅保留 `package.json` `version` 的仓库不会被自动迁移：需要在一个 PR 中添加顶层 `VERSION` 文件（其 PR 上的评论会说明）并合并。在工作区卡片中关闭 `release: false` 即可禁用。
+`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，合并先进入一个**发布窗口**（`releaseWindowMs`，默认 5 分钟，可按工作区设置；`0` 表示立即发布）。窗口从第一个合并开始计时，后续合并不延长窗口；窗口结束时插件为窗口内所有合并统一创建一个 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release），说明列出每个 PR 及其关联 Issue。每个 PR 在合并提交处顶层 `VERSION` 文件（严格 `X.Y.Z`；可选的 `v` 前缀和前后空白会被归一化；tag 为 `vX.Y.Z`，遵循 v0.0.0 规则）中声明自己的升级级别，相对最新 `vX.Y.Z` tag 判定为 `major` / `minor` / `patch`；窗口取其中最高级别（`major > minor > patch`），只应用一次到发布时的最新 tag。例如 10:00 合并声明 patch 的 PR、10:01 合并声明 minor 的 PR、10:03 合并声明 patch 的 PR，10:05 统一发布为 `vX.Y.Z`（minor 递增），Release Notes 包含三个 PR。缺失或无效的 `VERSION` 会在对应 PR 上评论一次（点名 `VERSION`），并按 patch 级别计入窗口，不再阻止整个窗口；绝不会回退读取 `package.json`。就绪检查仍在合并前读取 PR head 的 `VERSION` 并作为提前提醒（见「已处理标记」），但它不是合并门禁。每次写入都经过持久化的窗口记录（`open → pending → tagged → released`），因此重启或重试可以继续未完成的发布，而不会重复打 tag 或重复创建 Release；不同 commit 上的 tag 永远不会被移动（版本被抢占时窗口顺延到下一个 patch）。在工作区卡片中关闭 `release: false` 即可禁用。
 
 ### 恢复
 
@@ -236,7 +237,7 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框�
 - 先阅读 [AGENTS.md](AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
 - 在提交前运行 `npm run check`（语法检查 + 单元测试 + lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm test` 与 `npm run lint`。
 - 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
-- 如果改动涉及发布，记得在顶层 `VERSION` 文件中提升版本（见「合并后发布」）；PR 合并后由插件打 tag 并创建 Release，CI 的 `publish` 任务把同一版本发布到 npm。
+- 如果改动涉及发布，记得在顶层 `VERSION` 文件中提升版本（见「合并后发布」）；PR 合并后由插件在发布窗口结束时打 tag 并创建 Release，CI 的 `publish` 任务把同一版本发布到 npm。
 
 ### 项目结构
 

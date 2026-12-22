@@ -2,6 +2,8 @@
 
 Date: 2026-12-22 · Status: accepted · Stage: release flow follow-up (issue #54)
 Amends: ADR 0010 §2 (version source), ADR 0011 (pre-merge check reads `VERSION`)
+Amended: 2026-12-22 (issue #73 — the release window reads each PR's `VERSION` at its merge
+commit to derive its bump level; see ADR 0015)
 
 ## Context
 
@@ -37,8 +39,8 @@ all pointed at `package.json`, so the fix has to reach code, prompt, comments an
 ## Consequences
 
 - Language-agnostic repositories release normally after a merge.
-- A forgotten `VERSION` blocks the release and the pre-merge check catches it before the merge,
-  the same strong validation as before (ADR 0010, ADR 0011).
+- A forgotten `VERSION` is caught by the pre-merge check before the merge; if merged anyway its
+  release window counts the PR as a patch bump (ADR 0015).
 - Existing managed repositories have one more file to keep in sync until they migrate; their
   blocked release comment now names `VERSION` (not `package.json`).
 - The plugin's own `package.json` `version` remains for npm/DSH tooling and must equal `VERSION`;
