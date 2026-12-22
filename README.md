@@ -17,19 +17,27 @@
 
 ## 安装
 
-插件以公共包名 `@yakumioto/dsh-workspace-superagent` 从本 GitHub 仓库分发。使用 DSH CLI 将其安装到 DSH profile：
+插件发布在 npm，包名 `@yakumioto/dsh-workspace-superagent`；发布版本与仓库顶层 `VERSION` 文件一致，对应 `vX.Y.Z` tag 和 GitHub Release。使用 DSH CLI 将其安装到 DSH profile：
 
 ```
-dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
+dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
 ```
 
 或者通过 DSH 插件管理器（不要手工编辑 profile）：
 
 ```
-plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })
+plugin_manager install_bundle({ target: "@yakumioto/dsh-workspace-superagent" })
 ```
 
-profile 会以包名 `@yakumioto/dsh-workspace-superagent` 和浮动的 `github:` 依赖记录该 bundle。
+profile 会以包名 `@yakumioto/dsh-workspace-superagent` 记录一个 npm 依赖；DSH 插件页和插件市场用语义化版本（如 `0.10.0 → 0.11.0`）显示更新。
+
+也可以从 GitHub 源码安装（始终取默认分支最新提交；版本与 `VERSION` 一致，但更新列表显示 commit hash 而不是版本号）：
+
+```
+dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
+```
+
+或者 `plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })`。profile 会以包名 `@yakumioto/dsh-workspace-superagent` 和浮动的 `github:` 依赖记录该 bundle；这种安装支持下文「更新」中的插件内置更新。
 
 本地开发时改为安装检出目录：
 
@@ -41,22 +49,23 @@ plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
 
 ### 更新
 
-重新安装不等于更新：插件已安装时，DSH 会把同一个 spec 当作 `already-installed` 拒绝；同一 GitHub 来源的另一种写法（完整 URL 与已保存的 `github:owner/repo`）会让 pnpm 把写法归一化回已保存的形式，DSH 无法判断安装了哪个包，会报 `ambiguous-install`（“无法从依赖变更中确定安装了哪一个包”）。此时没有删除任何东西，插件继续可用。证据见 [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md)。任选一种方式更新：
+重新安装不等于更新：插件已安装时，DSH 会把同一个 spec 当作 `already-installed` 拒绝。任选一种方式更新：
 
-- **DSH 插件管理器**：先 `remove_bundle` 包 `@yakumioto/dsh-workspace-superagent`，再用同一 spec `install_bundle`。
-- **CLI（GitHub 安装）**：`dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent`（或 `add github:yakumioto/dsh-workspace-superagent`）重新解析到默认分支最新提交，然后重启 DSH 或触发 profile 重组。
+- **DSH 插件管理器**：npm 安装可以直接使用插件页的更新动作（registry 包）；也可以先 `remove_bundle` 包 `@yakumioto/dsh-workspace-superagent`，再用同一 spec `install_bundle`。
+- **CLI（npm 安装）**：`dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 更新到 npm 上的最新版本，然后重启 DSH 或触发 profile 重组。
+- **CLI（GitHub 安装）**：`dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent`（或 `add github:yakumioto/dsh-workspace-superagent`）重新解析到默认分支最新提交，然后重启 DSH 或触发 profile 重组。同一 GitHub 来源的另一种写法（完整 URL 与已保存的 `github:owner/repo`）会让 pnpm 把写法归一化回已保存的形式，DSH 无法判断安装了哪个包，会报 `ambiguous-install`（“无法从依赖变更中确定安装了哪一个包”）；此时没有删除任何东西，插件继续可用。证据见 [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md)。
 - **本地 `link:` 安装**：更新源码检出即可；文件改动会在下一次 profile 重组时生效（例如对该 bundle 行执行 `plugin_manager set_plugin` 并设 `enabled: true`），或重启 DSH。若安装路径变化，删除 bundle 后从新路径重新安装。
 
 DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副本；像本插件这样的浮动 `github:` 依赖没有更新按钮。
 
-插件自身也提供更新：配置页的 **插件更新** 区块每 30 分钟检查远程仓库（`git ls-remote` HEAD 与 profile 的 `pnpm-lock.yaml` 记录的 commit 比较），发现新提交时 **立即更新** 会运行 `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 并通过 HMR 重新加载插件。只有浮动的 Git 安装能这样更新；本地 `link:` 或 commit 固定的安装显示“不支持”。页面显示已安装与最新 commit、最近检查时间、失败信息，有可用更新时还显示远程版本与更新说明（取已安装到最新提交之间的 GitHub Release notes，没有 Release 时退回 commit 摘要）；配置表单有未保存改动时更新按钮不可用。
+插件自身也提供更新：配置页的 **插件更新** 区块每 30 分钟检查远程仓库（`git ls-remote` HEAD 与 profile 的 `pnpm-lock.yaml` 记录的 commit 比较），发现新提交时 **立即更新** 会运行 `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 并通过 HMR 重新加载插件。只有浮动的 Git 安装能这样更新；npm、本地 `link:` 或 commit 固定的安装显示“不支持”。页面显示已安装与最新 commit、最近检查时间、失败信息，有可用更新时还显示远程版本与更新说明（取已安装到最新提交之间的 GitHub Release notes，没有 Release 时退回 commit 摘要）；配置表单有未保存改动时更新按钮不可用。
 
 #### 从 `@local/dsh-workspace-superagent` 迁移
 
 旧的安装以本地包名 `@local/dsh-workspace-superagent` 记录 bundle。profile 用包名作为 `dependencies` 的 key 和 `dsh.profile.bundles` 的条目，因此直接 `install_bundle` 新包名会留下旧依赖。请先删除旧 bundle，再安装新 bundle：
 
-- **DSH 插件管理器**：`remove_bundle` `@local/dsh-workspace-superagent`，然后 `install_bundle` `github:yakumioto/dsh-workspace-superagent`。
-- **CLI**：`dsh plugin --profile <profile> remove @local/dsh-workspace-superagent`，然后 `dsh plugin --profile <profile> add github:yakumioto/dsh-workspace-superagent`。
+- **DSH 插件管理器**：`remove_bundle` `@local/dsh-workspace-superagent`，然后 `install_bundle` `@yakumioto/dsh-workspace-superagent`（继续使用 GitHub 源码安装时把 target 换成 `github:yakumioto/dsh-workspace-superagent`）。
+- **CLI**：`dsh plugin --profile <profile> remove @local/dsh-workspace-superagent`，然后 `dsh plugin --profile <profile> add @yakumioto/dsh-workspace-superagent`（GitHub 源码安装用 `github:yakumioto/dsh-workspace-superagent`）。
 
 之后检查 profile 的 `package.json`：`@local/dsh-workspace-superagent` 不应再出现在 `dependencies` 和 `dsh.profile.bundles` 中，只应保留 `@yakumioto/dsh-workspace-superagent`。如果 profile 级 `cordis.patch.yml` 中有锁定旧模块名的行（`name: "@local/dsh-workspace-superagent"`），必须改成 `name: "@yakumioto/dsh-workspace-superagent"`（或删掉 `name` 只保留 `id`），否则加载器会把该覆盖当作名称不匹配而跳过。修改后重启 DSH 或触发 profile 重组。
 
@@ -220,7 +229,7 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框�
 - 先阅读 [AGENTS.md](AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
 - 在提交前运行 `npm run check`（语法检查 + 单元测试 + lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm test` 与 `npm run lint`。
 - 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
-- 如果改动涉及发布，记得在顶层 `VERSION` 文件中提升版本（见「合并后发布」）；PR 合并后由插件打 tag 并创建 Release。
+- 如果改动涉及发布，记得在顶层 `VERSION` 文件中提升版本（见「合并后发布」）；PR 合并后由插件打 tag 并创建 Release，CI 的 `publish` 任务把同一版本发布到 npm。
 
 ### 项目结构
 
@@ -255,6 +264,8 @@ npm run check   # 语法检查、单元测试与 lint
 CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm test`，再运行 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。
 
 同一个工作流还有一个 `dsh-compat` 矩阵任务，在 Docker 中验证插件对 DSH `0.2.2-rc.5` 与 `0.3.0-rc.4` 的兼容性。`smanx/deepseek-harness` 没有 0.2.2 / 0.3.0 的稳定 tag，因此使用对应的 `devtools-min-<version>` 变体（同一 DSH 版本，另带 `dsh plugin add` 所需的 pnpm）。每个版本在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
+
+推送到 `main` 时，同一个工作流的 `publish` 任务在 `test` 与 `dsh-compat` 都成功后运行（Pull Request 不发布）。它先校验顶层 `VERSION` 与 `package.json` 的 `version` 一致（`npm run version:check`），再查询 npm 上是否已有同一版本：已存在则跳过，否则通过 npm Trusted Publishing（OIDC，`id-token: write`）执行 `npm publish --access public --provenance`。首次发布需要维护者完成：包在 npm 上尚不存在时无法配置 Trusted Publisher，先在本地对发布版本执行 `npm publish --access public`，再在 npmjs.com 该包的设置里登记 Trusted Publisher（仓库 `yakumioto/dsh-workspace-superagent`，工作流文件名 `ci.yml`）。之后每次合并到 `main` 且提升 `VERSION` 都会自动发布新版本；同一版本不会重复发布。插件自身的合并后发布流程照常创建 `vX.Y.Z` tag 与 GitHub Release。
 
 单元测试覆盖 GitHub 事件归一化、准入规则与 Ticket 状态、DingTalk 适配器契约（先 ACK、按帧 messageId 去重）、微信 iLink 适配器契约（长轮询游标、uint64 message id、context_token 回复）、提示词组装和 router。stage-1 集成 harness 见 [experiments/stage1/README.md](experiments/stage1/README.md)。
 
