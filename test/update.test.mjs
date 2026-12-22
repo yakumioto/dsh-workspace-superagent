@@ -1,13 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { headFromLsRemote, commitFromLock, parseSource, createPluginUpdater } from '../lib/update.js'
+import { headFromLsRemote, commitFromLock, parseSource, createPluginUpdater, versionFromVersionFile, versionTagsFromList } from '../lib/update.js'
 
 const LOCK = `
 lockfileVersion: '9.0'
 importers:
   .:
     dependencies:
-      '@local/dsh-workspace-superagent':
+      '@yakumioto/dsh-workspace-superagent':
         specifier: github:yakumioto/dsh-workspace-superagent
         version: https://codeload.github.com/yakumioto/dsh-workspace-superagent/tar.gz/c60b24b75554cafb0c64d1f2c80e51af4455025e
       other-pkg:
@@ -30,7 +30,7 @@ test('parseSource accepts a floating GitHub source and refuses link/pinned insta
 })
 
 test('commitFromLock reads the commit for the named dependency only', () => {
-  assert.equal(commitFromLock(LOCK, '@local/dsh-workspace-superagent'), OLD)
+  assert.equal(commitFromLock(LOCK, '@yakumioto/dsh-workspace-superagent'), OLD)
   assert.equal(commitFromLock(LOCK, 'other-pkg'), null)
   assert.equal(commitFromLock(LOCK, 'absent'), null)
 })
@@ -46,7 +46,7 @@ function makeUpdater(overrides = {}) {
   let lock = LOCK
   let reloads = 0
   const updater = createPluginUpdater({
-    name: '@local/dsh-workspace-superagent',
+    name: '@yakumioto/dsh-workspace-superagent',
     source: 'github:yakumioto/dsh-workspace-superagent',
     profileDir: '/home/mioto/.dsh/profiles/web',
     profileName: 'web',
@@ -103,7 +103,7 @@ test('update re-resolves the dependency through dsh plugin and reloads', async (
   assert.equal(reloads(), 1)
   assert.equal(lock(), LOCK.replace(OLD, NEW))
   const command = calls.find(call => call.argv[0] === 'node')
-  assert.deepEqual(command.argv, ['node', '/opt/dsh/lib/bin.js', 'plugin', '--profile', 'web', 'update', '@local/dsh-workspace-superagent'])
+  assert.deepEqual(command.argv, ['node', '/opt/dsh/lib/bin.js', 'plugin', '--profile', 'web', 'update', '@yakumioto/dsh-workspace-superagent'])
   assert.equal(command.options.env.CI, 'true')
   const status = updater.status()
   assert.equal(status.available, false)
@@ -188,4 +188,174 @@ test('update reports unchanged when the command exits 0 but the lock commit stay
   assert.equal(result.updated, false)
   assert.equal(result.reason, 'unchanged')
   assert.equal(reloads(), 0)
+})
+
+const NEW_TAG = { name: 'v0.3.0', commit: { sha: NEW } }
+const OLD_TAG = { name: 'v0.2.0', commit: { sha: OLD } }
+
+function ghRoute(options = {}) {
+  const {
+    version = '0.3.0',
+    tags = [NEW_TAG],
+    releases = [],
+    commits = [{ sha: NEW, commit: { message: 'feat: add update notes\n\ndetail' } }],
+    fail = false,
+    calls = [],
+  } = options
+  return async (argv) => {
+    calls.push(argv)
+    if (fail) return { code: 1, stdout: '', stderr: 'HTTP 403: API rate limit exceeded' }
+    const path = argv[2] ?? ''
+    if (path.includes('/contents/VERSION')) return { code: 0, stdout: `${version}\n`, stderr: '' }
+    if (path.includes('/tags?')) return { code: 0, stdout: JSON.stringify(tags), stderr: '' }
+    if (path.includes('/releases?')) return { code: 0, stdout: JSON.stringify(releases), stderr: '' }
+    if (path.includes('/compare/')) return { code: 0, stdout: JSON.stringify({ commits }), stderr: '' }
+    if (path.includes('/commits/')) return { code: 0, stdout: JSON.stringify(commits[0] ?? {}), stderr: '' }
+    return { code: 1, stdout: '', stderr: `unexpected gh call ${path}` }
+  }
+}
+
+test('versionFromVersionFile reads the VERSION file and tolerates empty input', () => {
+  assert.equal(versionFromVersionFile('0.3.0\n'), '0.3.0')
+  assert.equal(versionFromVersionFile('v0.3.0'), '0.3.0')
+  assert.equal(versionFromVersionFile(' {"version":"0.3.0"}'), null)
+  assert.equal(versionFromVersionFile(''), null)
+  assert.equal(versionFromVersionFile(null), null)
+  assert.equal(versionFromVersionFile('   \n'), null)
+})
+
+test('versionTagsFromList keeps strict version tags only', () => {
+  const map = versionTagsFromList([
+    NEW_TAG,
+    { name: 'v0.2.0-beta', commit: { sha: OLD } },
+    { name: 'v0.2', commit: { sha: OLD } },
+    { name: 'nightly', commit: { sha: OLD } },
+  ])
+  assert.deepEqual([...map.entries()], [['v0.3.0', NEW]])
+})
+
+test('check reports the new version and official Release notes between the commits', async () => {
+  const ghCalls = []
+  const route = ghRoute({
+    calls: ghCalls,
+    tags: [NEW_TAG, OLD_TAG],
+    releases: [
+      { tag_name: 'v0.3.0', name: 'Release v0.3.0', body: '## v0.3.0\n\n- Issue #7: Add update notes\n- PR #8: feat(update)' },
+      { tag_name: 'v0.2.0', name: 'Release v0.2.0', body: '## v0.2.0\n\n- old release' },
+    ],
+  })
+  const { updater } = makeUpdater({
+    ghCommand: '/opt/gh',
+    run: async (argv) => (argv[0] === 'git' ? { code: 0, stdout: LSR, stderr: '' } : route(argv)),
+  })
+  const status = await updater.check()
+  assert.equal(status.available, true)
+  assert.equal(status.version, '0.3.0')
+  assert.equal(status.tag, 'v0.3.0')
+  assert.equal(status.notesSource, 'release')
+  assert.match(status.notes, /Issue #7: Add update notes/)
+  assert.doesNotMatch(status.notes, /old release/, 'older releases outside the range are excluded')
+  assert.ok(ghCalls.length > 0)
+  assert.ok(ghCalls.every(argv => argv[0] === '/opt/gh'), 'uses the configured gh command')
+  assert.ok(ghCalls.some(argv => argv.includes('repos/yakumioto/dsh-workspace-superagent/releases?per_page=100')))
+  assert.ok(ghCalls.some(argv => argv.some(arg => arg.includes('compare/' + OLD + '...' + NEW))))
+})
+
+test('check appends commit summaries for commits newer than the latest Release', async () => {
+  const newer = '2222222222222222222222222222222222222222'
+  const route = ghRoute({
+    version: '0.4.0',
+    tags: [NEW_TAG],
+    releases: [{ tag_name: 'v0.3.0', name: 'Release v0.3.0', body: '## v0.3.0\n\n- PR #8: released change' }],
+    commits: [
+      { sha: NEW, commit: { message: 'feat: released change' } },
+      { sha: newer, commit: { message: 'fix: unreleased change\n\nbody' } },
+    ],
+  })
+  const { updater } = makeUpdater({
+    run: async (argv) => (argv[0] === 'git' ? { code: 0, stdout: `${newer}\tHEAD\n`, stderr: '' } : route(argv)),
+  })
+  const status = await updater.check()
+  assert.equal(status.version, '0.4.0')
+  assert.equal(status.tag, null, 'no tag exists for the untagged remote version')
+  assert.equal(status.notesSource, 'release')
+  assert.match(status.notes, /PR #8: released change/)
+  assert.match(status.notes, /- fix: unreleased change/)
+})
+
+test('check falls back to commit summaries when the new version has no Release', async () => {
+  const route = ghRoute({
+    releases: [],
+    tags: [NEW_TAG],
+    commits: [
+      { sha: NEW, commit: { message: 'feat(update): show notes\n\nbody' } },
+      { sha: '1111111111111111111111111111111111111111', commit: { message: 'fix(update): correct version' } },
+    ],
+  })
+  const { updater } = makeUpdater({
+    run: async (argv) => (argv[0] === 'git' ? { code: 0, stdout: LSR, stderr: '' } : route(argv)),
+  })
+  const status = await updater.check()
+  assert.equal(status.version, '0.3.0')
+  assert.equal(status.tag, 'v0.3.0')
+  assert.equal(status.notesSource, 'commits')
+  assert.equal(status.notes, '- feat(update): show notes\n- fix(update): correct version')
+})
+
+test('check falls back to the tag version when VERSION cannot be read', async () => {
+  const route = async (argv) => {
+    if ((argv[2] ?? '').includes('/contents/VERSION')) return { code: 1, stdout: '', stderr: 'not found' }
+    return ghRoute({ tags: [NEW_TAG], releases: [] })(argv)
+  }
+  const { updater } = makeUpdater({
+    run: async (argv) => (argv[0] === 'git' ? { code: 0, stdout: LSR, stderr: '' } : route(argv)),
+  })
+  const status = await updater.check()
+  assert.equal(status.version, '0.3.0')
+  assert.equal(status.tag, 'v0.3.0')
+  assert.equal(status.notesSource, 'commits')
+})
+
+test('check keeps the update available when GitHub metadata lookups fail', async () => {
+  const route = ghRoute({ fail: true })
+  const { updater } = makeUpdater({
+    run: async (argv) => (argv[0] === 'git' ? { code: 0, stdout: LSR, stderr: '' } : route(argv)),
+  })
+  const status = await updater.check()
+  assert.equal(status.available, true)
+  assert.equal(status.error, null)
+  assert.equal(status.version, null)
+  assert.equal(status.tag, null)
+  assert.equal(status.notes, null)
+  assert.equal(status.notesSource, null)
+})
+
+test('check clears the update details when the installed commit is up to date', async () => {
+  let lockText = LOCK
+  const ghCalls = []
+  const route = ghRoute({ calls: ghCalls, releases: [{ tag_name: 'v0.3.0', name: 'Release v0.3.0', body: '## v0.3.0' }] })
+  const { updater } = makeUpdater({
+    readLock: () => lockText,
+    run: async (argv) => {
+      if (argv[0] === 'git') return { code: 0, stdout: LSR, stderr: '' }
+      if (argv[0] === 'gh') return route(argv)
+      if (argv.includes('update')) {
+        lockText = LOCK.replace(OLD, NEW)
+        return { code: 0, stdout: 'done', stderr: '' }
+      }
+      return { code: 0, stdout: '', stderr: '' }
+    },
+  })
+  const before = await updater.check()
+  assert.equal(before.version, '0.3.0')
+  assert.ok(ghCalls.length > 0)
+
+  const result = await updater.update()
+  assert.equal(result.updated, true)
+  const status = updater.status()
+  assert.equal(status.available, false)
+  assert.equal(status.version, null)
+  assert.equal(status.tag, null)
+  assert.equal(status.notes, null)
+  assert.equal(status.notesSource, null)
 })

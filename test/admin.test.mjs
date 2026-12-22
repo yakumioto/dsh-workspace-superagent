@@ -462,3 +462,16 @@ test('admin updatePlugin reports up-to-date, refused and failed updates', async 
   assert.equal(failed.error.code, 'superagent/update-failed')
   assert.match(failed.error.message, /ERR_PNPM_FETCH_404/)
 })
+
+test('admin describe flattens workspace registry entities into plain values the RPC can serialize', async () => {
+  const entity = { id: 'w1', host: { private: true }, record: { path: '/tmp/w1', title: 'Alpha' } }
+  Object.defineProperties(entity, {
+    path: { get() { return this.record.path } },
+    title: { get() { return this.record.title } },
+  })
+  const { admin } = makeAdmin({ workspaces: () => [entity] })
+  const result = await admin.handle('describe', {})
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value.options.workspaces, [{ id: 'w1', path: '/tmp/w1', title: 'Alpha' }])
+  assert.deepEqual(JSON.parse(JSON.stringify(result.value.options.workspaces)), [{ id: 'w1', path: '/tmp/w1', title: 'Alpha' }])
+})
