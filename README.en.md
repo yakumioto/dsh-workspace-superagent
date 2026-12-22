@@ -17,19 +17,27 @@ See [docs/design/workspace-superagent-design.md](docs/design/workspace-superagen
 
 ## Install
 
-The plugin is distributed from this GitHub repository under the public package name `@yakumioto/dsh-workspace-superagent`. Install it into a DSH profile with the DSH CLI:
+The plugin is published to the npm registry under the public package name `@yakumioto/dsh-workspace-superagent`. Install it into a DSH profile from npm with the DSH CLI:
 
 ```
-dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
+dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
 ```
 
 Or through the DSH plugin manager (do not edit the profile by hand):
 
 ```
-plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })
+plugin_manager install_bundle({ target: "@yakumioto/dsh-workspace-superagent" })
 ```
 
-The profile records the bundle under its package name `@yakumioto/dsh-workspace-superagent` with a floating `github:` dependency.
+The profile records the bundle under its package name `@yakumioto/dsh-workspace-superagent` with an npm version dependency, so the DSH plugin manager's update list shows a version such as `0.8.0 → 0.10.0`.
+
+Installing from the GitHub source still works:
+
+```
+dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
+```
+
+or `plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })`. The profile then records a floating `github:` dependency, and the DSH plugin manager shows a commit hash (such as `0.8.0 → e173aba…`) rather than a version as the update target for that source; use the npm install when you want version-number updates.
 
 For local development, install the checkout instead:
 
@@ -43,11 +51,12 @@ plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
 
 Installing the plugin again is not an update: with the plugin already installed, DSH refuses the same spec as `already-installed`, and a different spelling of the same GitHub source (the full URL versus the saved `github:owner/repo`) makes pnpm write the saved form back, so DSH cannot tell which package was installed and reports `ambiguous-install` ("无法从依赖变更中确定安装了哪一个包"). Nothing was removed, so the plugin keeps working. See [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md) for the evidence. Update with one of:
 
-- **DSH plugin manager:** `remove_bundle` the package `@yakumioto/dsh-workspace-superagent`, then `install_bundle` the same spec again.
+- **DSH plugin manager:** `remove_bundle` the package `@yakumioto/dsh-workspace-superagent`, then `install_bundle` the same spec again (`@yakumioto/dsh-workspace-superagent` for the npm install, `github:yakumioto/dsh-workspace-superagent` for the GitHub install).
+- **CLI, for the npm install:** `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` updates to the latest npm version, then restart DSH or trigger a profile recomposition.
 - **CLI, for the GitHub install:** `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` (or `add github:yakumioto/dsh-workspace-superagent`) to re-resolve to the latest default-branch commit, then restart DSH or trigger a profile recomposition.
 - **Local `link:` install:** update the source checkout; the changed files are picked up at the next profile recomposition (for example `plugin_manager set_plugin` on the bundle row with `enabled: true`), or restart DSH. If the install path moves, remove the bundle and install it again from the new path.
 
-DSH's plugin-page update action covers registry packages and commit-pinned Git copies only; a floating `github:` dependency such as this one has no update button.
+DSH's plugin-page update action covers registry packages (including this plugin installed from npm) and commit-pinned Git copies; a floating `github:` dependency has no update button.
 
 The plugin itself also offers an update: on the configuration page, a **Plugin update** section checks the remote repository every 30 minutes (`git ls-remote` HEAD against the commit recorded in the profile's `pnpm-lock.yaml`) and, when a newer commit exists, **Update now** runs `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` and reloads the plugin through HMR. Only a floating Git install can update this way; a local `link:` or commit-pinned install shows "unsupported". The page shows the installed and latest commits, the last check time, any failure, and for an available update the remote version and update notes (the GitHub Release notes between the installed and latest commits, falling back to commit summaries when no Release exists); the update is disabled while the configuration form has unsaved changes.
 
@@ -169,6 +178,8 @@ A poll sees the merge/close and updates the PR ticket (`closed`/`merged`); a del
 
 `release: true` (default on, per workspace): when a human merges an internal PR into the base branch, the plugin reads the top-level `VERSION` file at the merge commit (strict `X.Y.Z`; an optional leading `v` and surrounding whitespace are normalized; tags are `vX.Y.Z`, the v0.0.0 rule) and creates the tag plus the platform Release (GitHub Release / GitLab Release / Gitea Release) with notes built from the PR title, its linked Issue and the PR description. `VERSION` is the only version source, so a repository without `package.json` (Go, Python, ...) releases the same way. Strong validation: the version must be higher than every existing `vX.Y.Z` tag; a merge that does not raise the version is blocked — no tag, no release — and a comment is posted on the PR explaining why. The same check runs before the merge in readiness (see Processed marker), so a missing or invalid version is caught on the PR instead of after the merge; a blocked merge is fixed by a follow-up PR that raises the version and merges. Nothing is guessed: an invalid or missing `VERSION` file blocks the same way, and the comment names `VERSION` so the fix is direct. Every write goes through a durable release record (`pending → tagged → released` or `blocked`), so a restart or the next poll resumes a half-done release instead of duplicating a tag or a Release. A tag at another commit is never moved. A repository still keeping only `package.json` `version` is not migrated automatically: add a top-level `VERSION` file in a PR (the comment on its PR says so) and merge it. Turn `release: false` off in the workspace card to disable it.
 
+Once this repository's Release is published, `.github/workflows/publish.yml` publishes `@yakumioto/dsh-workspace-superagent` to npm on the `release: published` event: it first verifies that the `vX.Y.Z` tag, the top-level `VERSION` file and `package.json` `version` agree (a mismatch fails without publishing), then runs `npm run check` and `npm publish`. You can also publish a version that is not yet on npm manually through `workflow_dispatch`, specifying the tag. Publish authentication is configured by the repository maintainer: add `NPM_TOKEN` to the repository Actions secrets — an npm token that can publish the package (an Automation token, or a granular access token with read/write access to the package that bypasses 2FA).
+
 ### Recovery
 
 On start, a Run left `running` becomes `interrupted` (ticket `needs_human`) after unconfirmed PR/comment intents are reconciled against the platform; pending inbound IM messages are re-delivered; queued Runs resume.
@@ -220,7 +231,7 @@ Issues and pull requests are welcome.
 - Read [AGENTS.md](AGENTS.md) first: it contains this project's autonomous-development conventions and domain documentation layout (`GLOSSARY.md`, `docs/adr/`, `docs/design/`). Terminology follows [GLOSSARY.md](GLOSSARY.md); significant decisions are recorded in `docs/adr/`.
 - Run `npm run check` (syntax checks + unit tests + lint) before submitting. CI runs `npm test` and `npm run lint` on pushes to `main` and on every pull request.
 - Keep changes focused: prefer the smallest correct change, follow existing patterns, and update related docs alongside code.
-- If the change is a release, raise the version in the top-level `VERSION` file (see Post-merge release); after the PR merges, the plugin tags and releases it.
+- If the change is a release, raise the version in the top-level `VERSION` file and in `package.json` `version` together (see Post-merge release); after the PR merges, the plugin tags and releases it, and publishing the Release triggers the npm publish.
 
 ### Layout
 

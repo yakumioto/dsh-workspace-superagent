@@ -17,19 +17,27 @@
 
 ## 安装
 
-插件以公共包名 `@yakumioto/dsh-workspace-superagent` 从本 GitHub 仓库分发。使用 DSH CLI 将其安装到 DSH profile：
+插件以公共包名 `@yakumioto/dsh-workspace-superagent` 发布在 npm registry。使用 DSH CLI 从 npm 安装到 DSH profile：
 
 ```
-dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
+dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
 ```
 
 或者通过 DSH 插件管理器（不要手工编辑 profile）：
 
 ```
-plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })
+plugin_manager install_bundle({ target: "@yakumioto/dsh-workspace-superagent" })
 ```
 
-profile 会以包名 `@yakumioto/dsh-workspace-superagent` 和浮动的 `github:` 依赖记录该 bundle。
+profile 会以包名 `@yakumioto/dsh-workspace-superagent` 和 npm 版本依赖记录该 bundle，DSH 插件管理器的更新列表会显示 `0.8.0 → 0.10.0` 这样的版本号。
+
+也可以继续从 GitHub 源码安装：
+
+```
+dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
+```
+
+或 `plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })`。此时 profile 记录的是浮动的 `github:` 依赖，DSH 插件管理器对该来源显示的更新目标是 commit hash（如 `0.8.0 → e173aba…`）而不是版本号；需要版本号形式的更新时请改用 npm 安装。
 
 本地开发时改为安装检出目录：
 
@@ -43,11 +51,12 @@ plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
 
 重新安装不等于更新：插件已安装时，DSH 会把同一个 spec 当作 `already-installed` 拒绝；同一 GitHub 来源的另一种写法（完整 URL 与已保存的 `github:owner/repo`）会让 pnpm 把写法归一化回已保存的形式，DSH 无法判断安装了哪个包，会报 `ambiguous-install`（“无法从依赖变更中确定安装了哪一个包”）。此时没有删除任何东西，插件继续可用。证据见 [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md)。任选一种方式更新：
 
-- **DSH 插件管理器**：先 `remove_bundle` 包 `@yakumioto/dsh-workspace-superagent`，再用同一 spec `install_bundle`。
+- **DSH 插件管理器**：先 `remove_bundle` 包 `@yakumioto/dsh-workspace-superagent`，再用同一 spec `install_bundle`（npm 安装用 `@yakumioto/dsh-workspace-superagent`，GitHub 安装用 `github:yakumioto/dsh-workspace-superagent`）。
+- **CLI（npm 安装）**：`dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 更新到 npm 最新版本，然后重启 DSH 或触发 profile 重组。
 - **CLI（GitHub 安装）**：`dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent`（或 `add github:yakumioto/dsh-workspace-superagent`）重新解析到默认分支最新提交，然后重启 DSH 或触发 profile 重组。
 - **本地 `link:` 安装**：更新源码检出即可；文件改动会在下一次 profile 重组时生效（例如对该 bundle 行执行 `plugin_manager set_plugin` 并设 `enabled: true`），或重启 DSH。若安装路径变化，删除 bundle 后从新路径重新安装。
 
-DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副本；像本插件这样的浮动 `github:` 依赖没有更新按钮。
+DSH 插件页的更新动作覆盖 registry 包（包括从 npm 安装的本插件）和 commit 固定的 Git 副本；浮动的 `github:` 依赖没有更新按钮。
 
 插件自身也提供更新：配置页的 **插件更新** 区块每 30 分钟检查远程仓库（`git ls-remote` HEAD 与 profile 的 `pnpm-lock.yaml` 记录的 commit 比较），发现新提交时 **立即更新** 会运行 `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 并通过 HMR 重新加载插件。只有浮动的 Git 安装能这样更新；本地 `link:` 或 commit 固定的安装显示“不支持”。页面显示已安装与最新 commit、最近检查时间、失败信息，有可用更新时还显示远程版本与更新说明（取已安装到最新提交之间的 GitHub Release notes，没有 Release 时退回 commit 摘要）；配置表单有未保存改动时更新按钮不可用。
 
@@ -169,6 +178,8 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 `release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，插件读取合并提交处顶层 `VERSION` 文件（严格 `X.Y.Z`；可选的 `v` 前缀和前后空白会被归一化；tag 为 `vX.Y.Z`，遵循 v0.0.0 规则），创建 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release），说明由 PR 标题、关联 Issue 和 PR 描述生成。`VERSION` 是唯一版本来源，因此没有 `package.json` 的仓库（Go、Python 等）也以同样方式发布。校验严格：版本必须高于所有已有的 `vX.Y.Z` tag；没有提升版本的合并会被阻止——不打 tag、不发布——并在 PR 上评论说明原因。就绪检查在合并前也会运行同样的检查（见「已处理标记」），因此缺失或无效的版本会在 PR 上被发现而不是合并后；被阻止的合并通过一个提升版本的后续 PR 修复。不做任何猜测：缺失或无效的 `VERSION` 文件同样会被阻止，评论会点名 `VERSION`，便于直接修复。每次写入都经过持久化的发布记录（`pending → tagged → released` 或 `blocked`），因此重启或下一次轮询可以继续未完成的发布，而不会重复打 tag 或重复创建 Release。不同 commit 上的 tag 永远不会被移动。仅保留 `package.json` `version` 的仓库不会被自动迁移：需要在一个 PR 中添加顶层 `VERSION` 文件（其 PR 上的评论会说明）并合并。在工作区卡片中关闭 `release: false` 即可禁用。
 
+本仓库的 Release 发布后，`.github/workflows/publish.yml` 会在 `release: published` 事件中把 `@yakumioto/dsh-workspace-superagent` 发布到 npm：先校验 tag `vX.Y.Z`、顶层 `VERSION` 与 `package.json` 的 `version` 三者一致（不一致则失败且不发布），再运行 `npm run check` 和 `npm publish`。也可以在 Actions 中手动 `workflow_dispatch` 并指定 tag，发布一个尚未发布到 npm 的版本。发布认证由仓库维护者配置：在仓库 Actions secrets 中添加 `NPM_TOKEN`（可发布该包的 npm token：Automation token 或具有该包读写权限、绕过 2FA 的 granular access token）。
+
 ### 恢复
 
 启动时，停留在 `running` 的 Run 在核对未确认的 PR/评论意图后会变为 `interrupted`（ticket 变为 `needs_human`）；待处理的入站 IM 消息会被重新投递；排队的 Run 会恢复。
@@ -220,7 +231,7 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框�
 - 先阅读 [AGENTS.md](AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
 - 在提交前运行 `npm run check`（语法检查 + 单元测试 + lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm test` 与 `npm run lint`。
 - 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
-- 如果改动涉及发布，记得在顶层 `VERSION` 文件中提升版本（见「合并后发布」）；PR 合并后由插件打 tag 并创建 Release。
+- 如果改动涉及发布，记得在顶层 `VERSION` 文件和 `package.json` 的 `version` 中同步提升版本（见「合并后发布」）；PR 合并后由插件打 tag 并创建 Release，Release 发布会触发 npm 发布。
 
 ### 项目结构
 
