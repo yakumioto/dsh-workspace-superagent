@@ -481,6 +481,121 @@ test('afterRunEnd: a processed Issue stays processed even when an in-flight Run 
   }
 })
 
+test('afterRunEnd: a closed or merged PR ticket is not put back to waiting_external', async () => {
+  const { afterRunEnd } = await import('../lib/core/ticket-logic.js')
+  const tickets = [
+    { ticketId: 't', objectType: 'pr', state: 'closed', externalState: 'merged' },
+    { ticketId: 't', objectType: 'pr', state: 'waiting_external', externalState: 'merged' },
+    { ticketId: 't', objectType: 'pr', state: 'closed', externalState: 'closed' },
+  ]
+  for (const ticket of tickets) {
+    for (const run of [{ status: 'succeeded' }, { status: 'unverified' }, { status: 'failed' }, { status: 'interrupted' }]) {
+      assert.equal(afterRunEnd(ticket, run, { retryLimit: 3 }).state, 'closed')
+    }
+  }
+})
+
+test('router: a late pr_synchronized at the merged version does not reopen the merged ticket', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const prTicket = {
+    ticketId: 'w1|o/r|pr|9', workspaceId: 'w1', objectType: 'pr', number: 9, repository: 'o/r',
+    state: 'closed', externalState: 'merged', source: { kind: 'run', runId: 'r1' },
+    branch: 'agent/issue-7', headSha: 'head-1', lastObservedVersion: '2026-01-01T00:00:00Z',
+    labels: [], createdAt: 't', updatedAt: 't',
+  }
+  await repo.tickets.put(prTicket.ticketId, prTicket)
+  let created = 0
+  const router = createRouter({ repo, createRun: async (args) => { created += 1; return { runId: 'run-1', ...args } } })
+  await router.handleEvent(binding, {
+    providerEventId: 'sync-1', repository: 'o/r', objectType: 'pr', number: 9, kind: 'pr_synchronized',
+    actor: 'bot', version: '2026-01-01T00:00:00Z', headSha: 'head-1', state: 'closed', merged: true,
+  })
+  const ticket = repo.ticketOf('w1', 'o/r', 'pr', 9)
+  assert.equal(ticket.externalState, 'merged')
+  assert.equal(ticket.state, 'closed')
+  assert.equal(created, 0)
+})
+
+test('router: a pr_version_missing event on a merged PR is not scheduled', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const prTicket = {
+    ticketId: 'w1|o/r|pr|9', workspaceId: 'w1', objectType: 'pr', number: 9, repository: 'o/r',
+    state: 'closed', externalState: 'merged', source: { kind: 'run', runId: 'r1' },
+    branch: 'agent/issue-7', headSha: 'head-1', lastObservedVersion: '2026-01-01T00:00:00Z',
+    labels: [], createdAt: 't', updatedAt: 't',
+  }
+  await repo.tickets.put(prTicket.ticketId, prTicket)
+  let created = 0
+  const router = createRouter({ repo, createRun: async (args) => { created += 1; return { runId: 'run-1', ...args } } })
+  const event = versionFixEvent({
+    repository: 'o/r', prTicket,
+    facts: { headRefOid: 'head-1', headRefName: 'agent/issue-7', baseRefName: 'main' },
+    check: { ok: false, reason: 'version-not-bumped', version: '0.5.0', latestTag: 'v0.5.0' },
+  })
+  const res = await router.handleEvent(binding, event)
+  assert.equal(res.admit, false)
+  assert.equal(res.reason, 'pr-not-open')
+  assert.equal(created, 0)
+  const ticket = repo.ticketOf('w1', 'o/r', 'pr', 9)
+  assert.equal(ticket.externalState, 'merged')
+  assert.equal(ticket.state, 'closed')
+})
+
+test('readiness watcher: a merged PR repairs a stale ticket and never requests a version bump', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.headSha = 'head-1'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  let reads = 0
+  const forge = {
+    ...fakeForge({ state: 'closed', merged: true, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
+    async getFile() { reads += 1; return '0.5.0' },
+    async listTags() { reads += 1; return [{ name: 'v0.5.0', sha: 'old' }] },
+  }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const ingested = []
+  const watcher = createReadinessWatcher({
+    repo, forgeFor: () => forge, marker, log: () => {},
+    ingest: async (b, e) => ingested.push(e),
+  })
+  await watcher.poll()
+  assert.equal(reads, 0, 'a merged PR is never version-checked')
+  assert.equal(ingested.length, 0)
+  assert.equal(forge.calls.comments.length, 0)
+  assert.equal(forge.calls.labels.length, 0)
+  const ticket = repo.tickets.get(pr.ticketId)
+  assert.equal(ticket.state, 'closed')
+  assert.equal(ticket.externalState, 'merged')
+  assert.equal(ticket.waitReason, undefined)
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external')
+})
+
+test('readiness watcher: a ticket already marked merged but still waiting is repaired without polling', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.externalState = 'merged'
+  pr.waitReason = 'waiting for review or merge'
+  pr.recoveryCondition = 'review, comment, failed check or merge'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  let views = 0
+  const forge = { async viewPr() { views += 1; return {} } }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, log: () => {} })
+  await watcher.poll()
+  assert.equal(views, 0)
+  const ticket = repo.tickets.get(pr.ticketId)
+  assert.equal(ticket.state, 'closed')
+  assert.equal(ticket.externalState, 'merged')
+  assert.equal(ticket.waitReason, undefined)
+  assert.equal(ticket.recoveryCondition, undefined)
+})
+
 test('router: a detected conflict starts one work Run on the PR branch; identical repeated polls are deduped', async () => {
   const { conflictFixEvent } = await import('../lib/core/readiness.js')
   const repo = createRepo(memoryDomain())
