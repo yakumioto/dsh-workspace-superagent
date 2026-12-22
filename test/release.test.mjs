@@ -240,17 +240,20 @@ test('bump helpers: classify a declared version, take the highest level and appl
   assert.equal(classifyBump('0.14.1', '0.14.0'), 'patch')
   assert.equal(classifyBump('0.15.0', '0.14.0'), 'minor')
   assert.equal(classifyBump('1.0.0', '0.14.0'), 'major')
-  assert.equal(classifyBump('0.14.0', '0.14.0'), 'patch', 'unbumped falls back to patch')
-  assert.equal(classifyBump('0.13.0', '0.14.0'), 'patch', 'stale falls back to patch')
+  assert.equal(classifyBump('0.14.0', '0.14.0'), 'none', 'not above the latest tag is not a bump')
+  assert.equal(classifyBump('0.13.0', '0.14.0'), 'none', 'a stale version is not a bump')
   assert.equal(classifyBump('1.2', '0.14.0'), 'patch', 'invalid falls back to patch')
   assert.equal(classifyBump('0.1.0', null), 'minor')
   assert.equal(classifyBump('1.0.0', null), 'major')
   assert.equal(classifyBump('0.0.1', null), 'patch')
+  assert.equal(classifyBump('0.0.0', null), 'none')
 
   assert.equal(highestBump(['patch', 'minor', 'patch']), 'minor')
   assert.equal(highestBump(['minor', 'major', 'patch']), 'major')
   assert.equal(highestBump(['patch', 'patch']), 'patch')
-  assert.equal(highestBump([]), 'patch')
+  assert.equal(highestBump(['patch', 'none']), 'patch')
+  assert.equal(highestBump(['none', 'none']), 'none')
+  assert.equal(highestBump([]), 'none')
 
   assert.equal(bumpVersion('0.14.0', 'patch'), '0.14.1')
   assert.equal(bumpVersion('0.14.0', 'minor'), '0.15.0')
@@ -451,6 +454,128 @@ test('release window: several patch PRs apply one patch bump, and a later window
   assert.equal(forge.calls.releases[1].tag, 'v0.15.0')
   assert.doesNotMatch(forge.calls.releases[1].notes, /PR #1\b/, 'the second Release notes cover only its own window')
   assert.match(forge.calls.releases[1].notes, /PR #3/)
+})
+
+test('release window: PRs declaring the latest tagged version close without a version PR, tag or Release', async () => {
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z')
+  let nowMs = t0
+  const { repo, forge, manager, runs } = setup({
+    tags: [{ name: 'v0.16.0', sha: 'base' }],
+    mergeShas: { 1: 'merge-1', 2: 'merge-2', 3: 'merge-3' },
+    versions: { 'merge-1': '0.16.0', 'merge-2': '0.16.0', 'merge-3': '0.16.0' },
+    now: () => nowMs,
+  })
+  for (const sha of ['merge-1', 'merge-2', 'merge-3']) {
+    forge.state.packageJsons[sha] = JSON.stringify({ name: 'x', version: '0.16.0' })
+  }
+  await addPr(repo, 1)
+  await addPr(repo, 2)
+  await addPr(repo, 3)
+  const first = await manager.onPrMerged(binding, merged(1))
+  await manager.onPrMerged(binding, merged(2))
+  nowMs = t0 + 5 * 60_000
+  const results = await manager.tick(binding)
+  assert.equal(results[0].state, 'no_release')
+  assert.equal(repo.releases.get(first.releaseId).state, 'no_release')
+  assert.equal(forge.calls.tags.length, 0, 'an unbumped window is never tagged')
+  assert.equal(forge.calls.releases.length, 0)
+  assert.equal(runs.length, 0, 'no version sync PR is opened')
+  assert.equal(repo.releases.get(first.releaseId).versionPrNumber, undefined)
+
+  // A later unbumped PR opens another window; it does not inherit a pending
+  // patch version from the closed window or create a version PR either.
+  nowMs = t0 + 6 * 60_000
+  await manager.onPrMerged(binding, merged(3))
+  nowMs = t0 + 11 * 60_000
+  const later = await manager.tick(binding)
+  assert.equal(later[0].state, 'no_release')
+  assert.equal(forge.calls.tags.length, 0)
+  assert.equal(forge.calls.releases.length, 0)
+  assert.equal(runs.length, 0)
+})
+
+test('release window: a pending window resolved under the old bump rule closes when its declarations are not above the tag', async () => {
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z')
+  const { repo, forge, manager, runs } = setup({
+    tags: [{ name: 'v0.16.0', sha: 'base' }],
+    mergeShas: { 1: 'merge-1' },
+    versions: { 'merge-1': '0.16.0' },
+    now: () => t0 + 5 * 60_000,
+  })
+  const release = {
+    releaseId: 'release:w1:o/r:pr:1', workspaceId: 'w1', repository: 'o/r', state: 'pending',
+    openedAt: '2026-12-22T10:00:00.000Z', dueAt: '2026-12-22T10:05:00.000Z',
+    items: [{ prNumber: 1, sha: 'merge-1', declaredVersion: '0.16.0', bump: 'patch' }],
+    version: '0.16.1', tag: 'v0.16.1', sha: 'merge-1', title: 'Release v0.16.1', notes: 'release notes',
+    createdAt: 't', updatedAt: 't',
+  }
+  await repo.releases.put(release.releaseId, release)
+  const results = await manager.tick(binding)
+  assert.equal(results[0].state, 'no_release')
+  assert.equal(repo.releases.get(release.releaseId).state, 'no_release')
+  assert.equal(forge.calls.tags.length, 0)
+  assert.equal(forge.calls.releases.length, 0)
+  assert.equal(runs.length, 0)
+})
+
+test('release window: differing declarations take the highest declared version and open at most one version PR', async () => {
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z')
+  let nowMs = t0
+  const { repo, forge, manager, runs } = setup({
+    tags: [{ name: 'v0.14.0', sha: 'base' }],
+    mergeShas: { 1: 'merge-1', 2: 'merge-2', 3: 'merge-3' },
+    versions: { 'merge-1': '0.14.2', 'merge-2': '0.14.1', 'merge-3': '0.14.0' },
+    now: () => nowMs,
+  })
+  await addPr(repo, 1)
+  await addPr(repo, 2)
+  await addPr(repo, 3)
+  const queued = await manager.onPrMerged(binding, merged(1))
+  await manager.onPrMerged(binding, merged(2))
+  await manager.onPrMerged(binding, merged(3))
+  nowMs = t0 + 5 * 60_000
+  const results = await manager.tick(binding)
+  assert.equal(results[0].state, 'version_pr')
+  assert.equal(results[0].tag, 'v0.14.2', 'the highest declared version wins over the last merged declaration')
+  assert.equal(runs.length, 1, 'one version sync PR is prepared')
+  assert.equal(runs[0].branch, 'release/v0.14.2')
+  assert.equal(forge.calls.tags.length, 0)
+
+  const record = repo.releases.get(queued.releaseId)
+  assert.equal(record.version, '0.14.2')
+  assert.deepEqual(record.items.map(item => item.bump), ['patch', 'patch', 'none'])
+  assert.equal(record.versionPrNumber, undefined)
+  const final = await mergeVersionPr({ repo, forge, manager, record, version: '0.14.2', mergeSha: 'release-merge-904', number: 904 })
+  assert.equal(final[0].state, 'released')
+  assert.equal(final[0].tag, 'v0.14.2')
+  assert.equal(forge.calls.tags.length, 1)
+  assert.equal(forge.calls.tags[0].name, 'v0.14.2')
+  assert.equal(forge.calls.releases.length, 1)
+  assert.equal(repo.releases.get(queued.releaseId).items.some(item => item.prNumber === 904), false)
+  assert.equal(repo.releasesOfWorkspace('w1').length, 1, 'the merged version PR does not open a new window')
+  assert.equal(runs.length, 1, 'the merged version PR does not start another version PR Run')
+})
+
+test('release window: when the last merged commit declares the highest version the window tags it directly', async () => {
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z')
+  let nowMs = t0
+  const { repo, forge, manager, runs } = setup({
+    tags: [{ name: 'v0.14.0', sha: 'base' }],
+    mergeShas: { 1: 'merge-1', 2: 'merge-2' },
+    versions: { 'merge-1': '0.14.1', 'merge-2': '0.14.2' },
+    now: () => nowMs,
+  })
+  await addPr(repo, 1)
+  await addPr(repo, 2)
+  await manager.onPrMerged(binding, merged(1))
+  const queued = await manager.onPrMerged(binding, merged(2))
+  nowMs = t0 + 5 * 60_000
+  const results = await manager.tick(binding)
+  assert.equal(results[0].state, 'released')
+  assert.equal(results[0].tag, 'v0.14.2')
+  assert.equal(runs.length, 0, 'no version sync PR when the last commit already declares the highest version')
+  assert.deepEqual(forge.calls.tags[0], { name: 'v0.14.2', sha: 'merge-2' })
+  assert.equal(repo.releases.get(queued.releaseId).versionPrNumber, undefined)
 })
 
 test('release window: a re-delivered merge never adds the PR twice or creates a second release', async () => {
@@ -710,9 +835,10 @@ test('release window: an open version PR is reused across ticks and a restart wi
   const { repo, forge, manager, runs } = setup({
     tags: [{ name: 'v0.14.0', sha: 'base' }],
     mergeShas: { 1: 'merge-1' },
-    versions: { 'merge-1': '0.13.0' },
+    versions: { 'merge-1': '0.14.1' },
     now: () => nowMs,
   })
+  forge.state.packageJsons['merge-1'] = JSON.stringify({ name: 'x', version: '0.14.0' })
   await addPr(repo, 1)
   await manager.onPrMerged(binding, merged(1))
   nowMs = t0 + 5 * 60_000
@@ -752,9 +878,10 @@ test('release window: a version PR closed without merging retries with a fresh W
   const { repo, forge, manager, runs } = setup({
     tags: [{ name: 'v0.14.0', sha: 'base' }],
     mergeShas: { 1: 'merge-1' },
-    versions: { 'merge-1': '0.13.0' },
+    versions: { 'merge-1': '0.14.1' },
     now: () => nowMs,
   })
+  forge.state.packageJsons['merge-1'] = JSON.stringify({ name: 'x', version: '0.14.0' })
   await addPr(repo, 1)
   await manager.onPrMerged(binding, merged(1))
   nowMs = t0 + 5 * 60_000
@@ -803,7 +930,7 @@ test('release window: a business PR merged while a version PR is open opens a la
   const { repo, forge, manager, runs } = setup({
     tags: [{ name: 'v0.14.0', sha: 'base' }],
     mergeShas: { 1: 'merge-1', 2: 'merge-2', 3: 'merge-3' },
-    versions: { 'merge-1': '0.15.0', 'merge-2': '0.14.1', 'merge-3': '0.14.1' },
+    versions: { 'merge-1': '0.15.0', 'merge-2': '0.14.1', 'merge-3': '0.15.1' },
     now: () => nowMs,
   })
   await addPr(repo, 1)
@@ -840,14 +967,11 @@ test('release window: a business PR merged while a version PR is open opens a la
   assert.equal(firstFinal[0].state, 'released')
   assert.equal(firstFinal[0].tag, 'v0.15.0')
   const later = repo.releases.get(second.releaseId)
-  assert.equal(later.state, 'version_pr', 'the later window computes its version from the new tag v0.15.0')
+  assert.equal(later.state, 'released', 'the later window releases after the earlier one from the new tag v0.15.0')
   assert.equal(later.tag, 'v0.15.1')
   assert.equal(later.version, '0.15.1')
-  assert.equal(later.versionPrBranch, 'release/v0.15.1')
-
-  const secondFinal = await mergeVersionPr({ repo, forge, manager, record: later, version: '0.15.1', mergeSha: 'release-merge-931', number: 931 })
-  assert.equal(secondFinal[0].state, 'released')
-  assert.equal(secondFinal[0].tag, 'v0.15.1')
+  assert.equal(later.versionPrBranch, undefined)
+  assert.equal(runs.length, 1, 'the later window tags its already-declared version without another version PR')
   assert.equal(forge.calls.tags.length, 2)
 })
 
@@ -857,9 +981,10 @@ test('release window: a release PR whose package.json disagrees with VERSION nev
   const { repo, forge, manager } = setup({
     tags: [{ name: 'v0.14.0', sha: 'base' }],
     mergeShas: { 1: 'merge-1' },
-    versions: { 'merge-1': '0.13.0' },
+    versions: { 'merge-1': '0.14.1' },
     now: () => nowMs,
   })
+  forge.state.packageJsons['merge-1'] = JSON.stringify({ name: 'x', version: '0.14.0' })
   await addPr(repo, 1)
   await manager.onPrMerged(binding, merged(1))
   nowMs = t0 + 5 * 60_000
@@ -899,9 +1024,10 @@ test('release window: a version taken before the release PR merges restarts via 
   const { repo, forge, manager, runs } = setup({
     tags: [{ name: 'v0.14.0', sha: 'base' }],
     mergeShas: { 1: 'merge-1' },
-    versions: { 'merge-1': '0.13.0' },
+    versions: { 'merge-1': '0.14.1' },
     now: () => nowMs,
   })
+  forge.state.packageJsons['merge-1'] = JSON.stringify({ name: 'x', version: '0.14.0' })
   await addPr(repo, 1)
   await manager.onPrMerged(binding, merged(1))
   nowMs = t0 + 5 * 60_000
@@ -942,7 +1068,7 @@ test('release window: a version taken before the release PR merges restarts via 
 
 // ---- service integration: a polled pr_merged event queues into the release window ----
 
-function fakeSubprocess(calls, { version = '0.15.0\n' } = {}) {
+function fakeSubprocess(calls, { version = '0.15.0\n', packageVersion = version } = {}) {
   return {
     spawn({ argv }) {
       calls.push(argv)
@@ -955,7 +1081,7 @@ function fakeSubprocess(calls, { version = '0.15.0\n' } = {}) {
       else if (command.includes('/pulls/comments')) out = '[]'
       else if (command.includes('/pulls/9/reviews')) out = '[]'
       else if (command.includes('/contents/VERSION')) out = version
-      else if (command.includes('/contents/package.json')) out = JSON.stringify({ name: 'x', version: version.trim() })
+      else if (command.includes('/contents/package.json')) out = JSON.stringify({ name: 'x', version: packageVersion.trim() })
       else if (command.includes('/tags?')) out = JSON.stringify([{ name: 'v0.14.0', commit: { sha: 'old' } }])
       else if (command.includes('git/refs')) out = '{}'
       else if (command.includes('release create')) out = 'https://x.test/o/r/releases/v0.15.0\n'
@@ -1030,7 +1156,7 @@ test('service integration: a mismatched window schedules a release Worker Run in
   const domain = memoryDomain()
   const ctx = {
     get(name) {
-      if (name === 'subprocess') return fakeSubprocess(calls, { version: '0.14.0\n' })
+      if (name === 'subprocess') return fakeSubprocess(calls, { version: '0.14.1\n', packageVersion: '0.14.0\n' })
       return undefined
     },
     on: () => () => {},
