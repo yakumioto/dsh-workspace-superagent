@@ -5,6 +5,7 @@ import { createRouter } from '../lib/core/router.js'
 import { createProcessedMarker, createReadinessWatcher } from '../lib/core/processed.js'
 import { versionFixEvent } from '../lib/core/readiness.js'
 import { evaluateAdmission } from '../lib/core/ticket-logic.js'
+import { createService } from '../lib/core/service.js'
 
 function memoryDomain() {
   const tables = new Map()
@@ -140,6 +141,54 @@ test('readiness watcher: polls open internal PRs and marks the linked Issue only
   assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
   assert.equal(forge.calls.labels.length, 1)
   assert.equal(replies.length, 1)
+})
+
+test('readiness watcher: an Issue revived by a comment is marked processed again without a duplicate comment', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' })
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, log: () => {} })
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
+  assert.equal(forge.calls.comments.length, 1)
+
+  // A new comment admitted a Run and cleared the processed marker.
+  const current = repo.tickets.get(issue.ticketId)
+  const cleared = { ...current }
+  delete cleared.processed
+  await repo.tickets.put(issue.ticketId, { ...cleared, state: 'tracking' })
+  await watcher.poll()
+  const again = repo.tickets.get(issue.ticketId)
+  assert.equal(again.state, 'processed')
+  assert.equal(again.processed.complete, true)
+  assert.equal(forge.calls.comments.length, 1, 'the same processed comment is not posted twice')
+  assert.equal(forge.calls.labels.length, 1)
+})
+
+test('readiness watcher: does not mark processed while an active Run owns the Issue', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  await repo.runs.put('active-run', {
+    runId: 'active-run', workspaceId: 'w1', ticketId: issue.ticketId, triggerEventIds: [],
+    sessionId: '', branch: 'agent/issue-7', status: 'queued', startedAt: 't',
+  })
+  const forge = fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' })
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, log: () => {} })
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external')
+  assert.equal(forge.calls.comments.length, 0)
+
+  await repo.runs.put('active-run', { ...repo.runs.get('active-run'), status: 'succeeded' })
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
 })
 
 test('readiness watcher: a conflicting PR dispatches one conflict-repair event bound to head and base', async () => {
@@ -341,7 +390,10 @@ test('admission: with no trigger labels an opened Issue starts once; its own ech
   assert.equal(evaluateAdmission({ ticket: base, event: comment, policy, externalIds: new Set(['comment:3']) }).reason, 'self-event')
   // the bot label/comment that follow the `processed` marker arrive at a processed ticket
   assert.equal(evaluateAdmission({ ticket: { ...base, state: 'processed' }, event: { ...opened, kind: 'issue_labeled' }, policy }).reason, 'ticket-not-pending')
-  assert.equal(evaluateAdmission({ ticket: { ...base, state: 'processed' }, event: { ...opened, kind: 'issue_commented' }, policy }).reason, 'ticket-not-pending')
+  // a human comment on the still-open Issue does start work again
+  assert.equal(evaluateAdmission({ ticket: { ...base, state: 'processed', externalState: 'open' }, event: { ...opened, kind: 'issue_commented', commentId: 4 }, policy }).admit, true)
+  // the bot's own comment echo on a processed ticket is still suppressed
+  assert.equal(evaluateAdmission({ ticket: { ...base, state: 'processed' }, event: { ...opened, kind: 'issue_commented', commentId: 5 }, policy, externalIds: new Set(['comment:5']) }).reason, 'self-event')
   // a configured trigger label still gates human labelling/opening
   assert.equal(evaluateAdmission({ ticket: base, event: opened, policy: { ...policy, triggerLabels: ['ready-for-agent'] } }).reason, 'no-trigger-label')
 })
@@ -677,4 +729,83 @@ test('readiness watcher: a merged PR repairs its ticket even when the linked Iss
   assert.equal(ticket.waitReason, undefined)
   assert.equal(ticket.recoveryCondition, undefined)
   assert.equal(repo.tickets.get(issue.ticketId).state, 'closed')
+})
+
+test('service: a pending comment survives a newer label event when pending events are merged into one Run', async () => {
+  const domain = memoryDomain()
+  const ctx = {
+    get: (name) => name === 'subprocess'
+      ? {
+        spawn({ argv }) {
+          const out = argv.join(' ').includes('api user') ? JSON.stringify({ login: 'alice' }) : ''
+          return {
+            done: Promise.resolve({ exitCode: 0 }),
+            collected: { stdout: { readFrom: () => ({ text: out }) }, stderr: { readFrom: () => ({ text: '' }) } },
+          }
+        },
+      }
+      : undefined,
+    on: () => () => {},
+    logger: { info() {} },
+    storageDomain: { open: async () => domain },
+    workspaceRegistry: { create: async () => ({ id: 'w1' }) },
+    agents: { get: () => undefined, list: () => [] },
+    workingDirectory: { get: () => undefined, set: async () => {} },
+    sessionController: { create: async () => ({ sessionId: 'main-1' }), resolveAgent: async () => ({ agent: {} }) },
+    agentPresets: { list: async () => [], mount: async () => {} },
+  }
+  const config = {
+    pollIntervalMs: 0, readinessPollMs: 0,
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }],
+  }
+  const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
+  await service.syncBindings()
+  const target = {
+    ticketId: 'w1|o/r|issue|7', workspaceId: 'w1', objectType: 'issue', number: 7, repository: 'o/r',
+    state: 'waiting_external', externalState: 'open', waitReason: 'waiting for PR review',
+    labels: [], links: [], createdAt: 't', updatedAt: 't',
+  }
+  const other = {
+    ticketId: 'w1|o/r|issue|8', workspaceId: 'w1', objectType: 'issue', number: 8, repository: 'o/r',
+    state: 'tracking', externalState: 'open', labels: [], links: [], createdAt: 't', updatedAt: 't',
+  }
+  await service.repo.tickets.put(target.ticketId, target)
+  await service.repo.tickets.put(other.ticketId, other)
+  const eventRecord = (delivery, kind, receivedAt, payload) => ({
+    eventId: `w1|${delivery}`, workspaceId: 'w1', providerEventId: delivery, kind,
+    objectType: 'issue', number: 7, actor: 'alice', version: receivedAt,
+    payloadHash: delivery, receivedAt, status: 'pending',
+    payload: {
+      providerEventId: delivery, repository: 'o/r', objectType: 'issue', number: 7, kind,
+      actor: 'alice', labels: [], version: receivedAt, state: 'open', ...payload,
+    },
+  })
+  await service.repo.events.put('w1|poll-c', eventRecord('poll-c', 'issue_commented', '2026-01-01T00:01:00Z', {
+    body: 'please change the behaviour', commentId: 'c1',
+  }))
+  await service.repo.events.put('w1|poll-l', eventRecord('poll-l', 'issue_labeled', '2026-01-01T00:02:00Z', {
+    body: '',
+  }))
+  // The Run on the other ticket ends and triggers re-evaluation of the
+  // pending events; stub the Executor so the test stays at the service seam.
+  await service.repo.runs.put('trigger-run', {
+    runId: 'trigger-run', workspaceId: 'w1', ticketId: other.ticketId, triggerEventIds: [],
+    sessionId: '', branch: 'agent/issue-8', status: 'queued', startedAt: 't',
+  })
+  service.runner.execute = async (runId) => {
+    const run = service.repo.runOf(runId)
+    if (run) await service.repo.runs.put(runId, { ...run, status: 'succeeded', endedAt: new Date().toISOString() })
+    return 'succeeded'
+  }
+  service.pump('w1')
+  for (let i = 0; i < 50 && service.repo.runsOfTicket(target.ticketId).length === 0; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  const runs = service.repo.runsOfTicket(target.ticketId)
+  assert.equal(runs.length, 1)
+  assert.equal(runs[0].branch, 'agent/issue-7')
+  const ticket = service.repo.tickets.get(target.ticketId)
+  assert.equal(ticket.state, 'tracking')
+  assert.deepEqual(ticket.comments.map(comment => comment.body), ['please change the behaviour'])
+  assert.equal(service.repo.eventOf('w1', 'poll-c').status, 'handled')
 })

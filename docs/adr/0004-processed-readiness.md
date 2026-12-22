@@ -40,16 +40,20 @@ This forced two decisions that are costly to reverse and surprising without cont
 6. **`triggerLabels` defaults to `[]` (no gate).** The requested flow needs Issue creation alone
    to start a Worker; an empty list means no label requirement. To keep that safe, the Issue
    branch of admission now suppresses the bot's own comment echoes by CallIntent comment id
-   (previously only the PR branch did), and a `processed` Issue never admits a Run. The bot actor
-   itself is not blanket-blocked on Issues, because on GitHub the bot may be the maintainer's own
-   account and a human comment on an Issue is a legitimate trigger.
+   (previously only the PR branch did). The bot actor itself is not blanket-blocked on Issues,
+   because on GitHub the bot may be the maintainer's own account and a human comment on an Issue
+   is a legitimate trigger. A `processed` (or `waiting_external`) Issue admits a new Run from a
+   human comment while the Issue remains open; labels and other events still do not revive it.
+   Admission clears the wait and processed markers so readiness can mark it again once the new
+   work is ready.
 
 ## Consequences
 
 - A workspace relying on the old default must set `triggerLabels: ['ready-for-agent']` again to
   keep label-gated admission. Existing bindings keep their stored policy.
-- A `processed` Issue reopened on the platform returns to `pending` and can be processed again
-  after its PR is updated.
+- A `processed` Issue reopened on the platform returns to `pending`, and a still-open `processed`
+  Issue given a new comment starts work again; both can be processed again after the PR is
+  updated.
 - The marker needs platform write access to labels. GitHub needs `gh label create`/`--force` for
   a missing label; Gitea needs a label-create retry; GitLab creates missing labels implicitly.
   Research and platform limits: docs/research/processed-readiness.md.

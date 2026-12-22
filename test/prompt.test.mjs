@@ -42,6 +42,22 @@ test('worker prompt uses the configured template and renders placeholders', () =
   assert.doesNotMatch(prompt, /superagent_report/)
 })
 
+test('worker prompt includes the latest Issue comments, not only the triggering comment', () => {
+  const prompt = workerPrompt({
+    ticket: {
+      ticketId: 'w1|o/r|issue|7', objectType: 'issue', number: 7, state: 'tracking', title: 'Change it',
+      comments: [
+        { key: '1', actor: 'alice', body: 'first suggestion', version: '2026-01-01T00:00:00Z' },
+        { key: '2', actor: 'bob', body: 'second suggestion', version: '2026-01-02T00:00:00Z' },
+      ],
+    },
+    event: { kind: 'issue_commented', actor: 'bob', body: 'second suggestion' },
+  })
+  assert.match(prompt, /## Recent Issue comments/)
+  assert.match(prompt, /alice.*first suggestion/)
+  assert.match(prompt, /bob.*second suggestion/)
+})
+
 test('default worker prompt carries the release version rule (editable configuration)', () => {
   assert.match(DEFAULT_PROMPTS.worker, /VERSION/)
   assert.doesNotMatch(DEFAULT_PROMPTS.worker, /package\.json/)

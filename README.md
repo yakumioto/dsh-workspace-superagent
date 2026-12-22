@@ -158,9 +158,11 @@ IM 触发的临时 Session 回答问题、搜索/读取 Issue、创建 Issue（`
 
 准入规则是 `lib/core/ticket-logic.js` 中的纯函数：触发标签（留空 = 不设门槛，打开的 Issue 即启动 Run）、允许的操作者身份、Ticket 状态/锁、分支锁、工作区并发与重试上限。
 
+未关闭 Issue 上的新评论可以在 `waiting_external` 或 `processed` 状态下准入新一轮 Run（`needs_human` 与已关闭 Issue 不自动触发），准入时清除等待状态与 `processed` 标记；Worker 的提示词包含该 Issue 最近的评论（最多 20 条），因此即使多个待处理事件合并成一个 Run，也不会丢掉中间评论的内容。
+
 ### 已处理标记（Processed）
 
-关联 PR 通过 CI 且没有合并冲突的 Issue 会被标记为 `processed`：在 Issue 上评论、添加 `已处理` 标签，并向创建该 Issue 的 IM 会话回复（仅限 IM 创建的 Issue；开发者创建的 Issue 只评论和加标签）。插件永不关闭 Issue：PR 正文带有 `Closes #<n>`，由平台在人工合并时关闭。就绪状态在 PR 事件和轮询（`readinessPollMs`）中检查。开启 release 时，就绪检查还要求 PR head 处顶层 `VERSION` 文件的版本高于最新的 `vX.Y.Z` tag；不满足的 PR 不会被标记为就绪，会在 PR 上评论一次，并在其分支上启动提升版本的 Run（`pr_version_missing`）。
+关联 PR 通过 CI 且没有合并冲突的 Issue 会被标记为 `processed`：在 Issue 上评论、添加 `已处理` 标签，并向创建该 Issue 的 IM 会话回复（仅限 IM 创建的 Issue；开发者创建的 Issue 只评论和加标签）。插件永不关闭 Issue：PR 正文带有 `Closes #<n>`，由平台在人工合并时关闭。就绪状态在 PR 事件和轮询（`readinessPollMs`）中检查。开启 release 时，就绪检查还要求 PR head 处顶层 `VERSION` 文件的版本高于最新的 `vX.Y.Z` tag；不满足的 PR 不会被标记为就绪，会在 PR 上评论一次，并在其分支上启动提升版本的 Run（`pr_version_missing`）。Issue 在有活跃 Run 时不重新标记为 `processed`；评论准入会清除该标记，待新改动就绪后再次标记（评论与标签写入按 CallIntent 去重，不会重复发同一条评论）。
 
 ### 冲突修复
 
