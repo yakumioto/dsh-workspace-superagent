@@ -59,6 +59,7 @@ async function harness({ purpose = 'work' } = {}) {
   const released = []
   const presetCalls = []
   const appended = []
+  const drains = []
   let restricted = null
   const sandboxPolicy = {
     registerWritableRoot(session, directory) {
@@ -77,6 +78,16 @@ async function harness({ purpose = 'work' } = {}) {
       if (name === 'sandboxPolicy') return sandboxPolicy
       if (name === 'permissionPresets') {
         return { set: (session, preset) => { presetCalls.push({ session, preset }) } }
+      }
+      if (name === 'subagents') {
+        return {
+          async drainDescendants(agents) {
+            for (const agent of agents) {
+              drains.push(String(agent.id))
+              events.push('drain')
+            }
+          },
+        }
       }
       return undefined
     },
@@ -137,7 +148,7 @@ async function harness({ purpose = 'work' } = {}) {
   })
   return {
     runner, repo, run, ticket, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
-    workerTitles, memberCalls,
+    workerTitles, memberCalls, drains,
     restricted: () => restricted,
     setRunCommand(next) { runCommand = next },
     setLog(next) { log = next },
@@ -158,7 +169,7 @@ test('runner: a Work Run pins danger-full-access, sets the preset, and registers
   assert.deepEqual(h.registered.map(r => r.directory), ['/repo/.git'])
   assert.equal(h.registered[0].session, h.released[0]?.session)
   assert.equal(h.released.length, 1)
-  assert.deepEqual(h.events, ['release', 'dispose', 'finish:succeeded'])
+  assert.deepEqual(h.events, ['release', 'drain', 'dispose', 'finish:succeeded'])
   // The git lookup ran in the worktree, not the main checkout.
   const probe = h.runCalls.find(c => c.argv.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir')
   assert.equal(probe.cwd, '/repo/.worktrees/issue-1')
@@ -214,12 +225,20 @@ test('runner: the Worker prompt carries the triggering event body stored in the 
 test('runner: a Worker is titled by its ticket and joins its workspace', async () => {
   const h = await harness({ purpose: 'work' })
   await h.runner.execute(h.run.runId)
-  assert.equal(h.workerTitles[0].title, 'SuperAgent Worker Issue #1 · Fix')
+  assert.equal(h.workerTitles[0].title, 'WSA#1 - Fix')
   assert.deepEqual(h.memberCalls, [{ workspaceId: 'w1', sessionId: h.workerTitles[0].sessionId }])
 })
 
 test('runner: a review Worker is titled by its PR', async () => {
   const h = await harness({ purpose: 'review' })
   await h.runner.execute(h.run.runId)
-  assert.equal(h.workerTitles[0].title, 'SuperAgent Review PR #5 · PR')
+  assert.equal(h.workerTitles[0].title, 'WSA!5 - PR')
+})
+
+test('runner: ending a Run drains the Worker\'s derived subagent Sessions before disposing', async () => {
+  const h = await harness({ purpose: 'work' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.deepEqual(h.drains, [h.workerTitles[0].sessionId])
+  assert.ok(h.events.indexOf('drain') < h.events.indexOf('dispose'), 'drain precedes the Worker dispose')
 })

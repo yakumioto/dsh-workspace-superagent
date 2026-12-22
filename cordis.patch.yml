@@ -2,6 +2,6 @@
 # `config` with the real workspace / bot bindings.
 - insert:
     - id: workspace-superagent
-      name: '@local/dsh-workspace-superagent'
+      name: '@yakumioto/dsh-workspace-superagent'
       config:
         workspaces: []
