@@ -30,6 +30,7 @@ async function waitFor(predicate, timeoutMs = 1000) {
 
 async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false, prompts } = {}) {
   const domain = memoryDomain()
+  const titles = new Map()
   const workspace = {
     id: 'w1',
     path: '/tmp/w1',
@@ -84,6 +85,10 @@ async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false
     sessionController: { create: async () => ({ sessionId: 'unused' }), resolveAgent: async () => ({ agent: {} }) },
     workingDirectory: { get: () => undefined, set: async () => {} },
     agentPresets: { list: async () => [], mount: async () => {} },
+    sessionTitle: {
+      get: session => titles.get(session.id),
+      rename: (session, title) => { titles.set(session.id, { title, source: { kind: 'user' } }) },
+    },
     workspaceRegistry: {
       create: async () => workspace,
       get: id => (id === workspace.id ? workspace : undefined),
@@ -129,20 +134,23 @@ async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false
     text, replyTarget: { kind: 'dingtalk' }, receivedAt: new Date().toISOString(),
   })
   const send = async (id, text, conversation) => await service.handleInbound(inbound(id, text, conversation))
+  const turnStart = (record) => emit('session/event', record.agent.session, { type: 'turn/start' })
   const turnEnd = (record, kind = 'completed') => emit('session/event', record.agent.session, { type: 'turn/end', data: { reason: { kind } } })
-  return { service, workspace, created, live, emit, send, turnEnd, setFailCreate: value => { failCreate = value } }
+  return { service, workspace, created, live, titles, emit, send, turnStart, turnEnd, setFailCreate: value => { failCreate = value } }
 }
 
 test('an IM message runs in a fresh temporary Session and is disposed after its turn', async () => {
-  const { service, workspace, created, send, turnEnd } = await makeService()
+  const { service, workspace, created, send, turnStart, turnEnd } = await makeService()
   await send('m1', '你好')
   assert.equal(created.length, 1)
   const session = created[0]
   assert.match(session.prompt, /你好/)
-  // The temporary Session is not a Workspace member and is not persisted.
+  // A blank temporary Session stays out of Workspace membership until its first turn.
   assert.deepEqual(workspace.sessionIds, [])
-  assert.equal(Object.hasOwn(service.repo.bindingOf('w1'), 'mainSessionId'), false)
   assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'dispatched')
+  turnStart(session)
+  assert.ok(await waitFor(() => workspace.sessionIds.includes(session.id)))
+  assert.equal(Object.hasOwn(service.repo.bindingOf('w1'), 'mainSessionId'), false)
   assert.equal(service.workspaceOfSession(session.id)?.trigger, 'im')
   assert.equal(service.workspaceOfSession(session.id)?.inboundKey, 'dingtalk|b1|m1')
 
@@ -154,6 +162,30 @@ test('an IM message runs in a fresh temporary Session and is disposed after its 
   assert.ok(await waitFor(() => session.disposed))
   assert.equal(service.workspaceOfSession(session.id), null)
   assert.equal(service.status().activeSessions, 0)
+})
+
+test('IM Session titles distinguish messages and stay within the host byte budget', async () => {
+  const { created, titles, send, turnEnd } = await makeService()
+  await send('m1', '修复登录缓存', { id: 'dm-a', type: 'dm' })
+  await send('m2', '导出报表', { id: 'dm-b', type: 'dm' })
+  const first = titles.get(created[0].id).title
+  const second = titles.get(created[1].id).title
+  assert.notEqual(first, second)
+  assert.match(first, /修复登录缓存/)
+  assert.match(second, /导出报表/)
+
+  const longText = '很长的消息'.repeat(30)
+  await send('m3', longText, { id: 'dm-c', type: 'dm' })
+  await send('m4', longText, { id: 'dm-d', type: 'dm' })
+  const longTitle = titles.get(created[2].id).title
+  assert.ok(Buffer.byteLength(longTitle, 'utf8') <= 80)
+  assert.ok(!longTitle.includes('\uFFFD'))
+  assert.notEqual(longTitle, titles.get(created[3].id).title)
+  turnEnd(created[0])
+  turnEnd(created[1])
+  turnEnd(created[2])
+  turnEnd(created[3])
+  assert.ok(await waitFor(() => created.every(session => session.disposed)))
 })
 
 test('IM trigger selects prompts.im and has no Run-owned tools', async () => {
