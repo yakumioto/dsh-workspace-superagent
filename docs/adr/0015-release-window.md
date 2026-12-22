@@ -1,6 +1,7 @@
 # ADR 0015 — A release window batches merged PRs into one tag and Release
 
-Date: 2026-12-22 · Status: accepted · Stage: release flow redesign (issue #73)
+Date: 2026-12-22 · Status: accepted · Stage: release flow redesign (issue #73);
+amended by issue #82 (version sync PR)
 Amends: ADR 0010 §1, §3, §4, §5; ADR 0011 §3; ADR 0013 (the version stays the source of each
 PR's declared bump)
 Supersedes: the per-merge release model of ADR 0010
@@ -21,6 +22,12 @@ them together:
 Each PR still declares its intended release bump in the top-level `VERSION` file (ADR 0013);
 the window combines those declarations instead of treating the version as one exclusive tag.
 
+Tagging the last merged PR directly left the tag version and the repository files out of sync:
+a patch PR merged after a minor PR has `VERSION=0.14.1` at its merge commit while the window
+tags `v0.15.0`. The repository's manifest / npm publish flow verifies that `VERSION` and
+`package.json` agree with the released version, and the next PR's pre-merge check compares
+`VERSION` with the latest tag, so the tagged commit must actually declare the released version.
+
 ## Decision
 
 1. **A configurable release window collects merged internal PRs.** `workspace.releaseWindowMs`
@@ -34,32 +41,59 @@ the window combines those declarations instead of treating the version as one ex
    unbumped version also falls back to `patch`). A missing or invalid `VERSION` at that commit
    is reported on the PR once (naming `VERSION`, guarded by the CallIntent ledger) and counts as
    `patch`; it no longer blocks the whole window.
-3. **One release per window, with the highest bump level.** When the window closes the plugin
-   takes the highest level among its PRs (`major` > `minor` > `patch`) and applies it once to
-   the latest `vX.Y.Z` tag at release time. It creates one lightweight tag `vX.Y.Z` at the last
-   merged PR's merge commit and one platform Release titled `Release vX.Y.Z`. Release notes
-   list every PR of the window, its title and linked Issue.
-4. **Durable window records and idempotent writes.** A `releases` row per
-   `(workspace, repository, first PR)` holds `state: open → pending → tagged → released`, the
-   window's `openedAt`/`dueAt` and its `items` (PR number, title, linked Issue, merge commit,
-   declared version, bump level). A re-delivered merge never adds the PR twice; a retry or
-   restart resumes resolving, tagging and releasing without duplicating a tag or a Release. If
-   another release took the computed version while the window was resolving, the tag moves to
-   the next patch version; an existing tag at another commit is never moved.
-5. **The pre-merge version check remains an early warning (ADR 0011).** Readiness still reports
+3. **One release per window, with the highest bump level, written into the repository before
+   tagging.** When the window closes the plugin takes the highest level among its PRs
+   (`major` > `minor` > `patch`), applies it once to the latest `vX.Y.Z` tag and skips versions
+   already taken by a tag or reserved by another unfinished window. If the last merged PR's
+   merge commit already declares exactly that version in `VERSION` (and in `package.json` when
+   the repository has one), the plugin tags that merge commit directly. Otherwise the window
+   enters `version_pr`: a Worker Run on the fixed branch `release/vX.Y.Z` updates the top-level
+   `VERSION` file (and `package.json` / lockfile / other version files per repository
+   convention), commits, pushes and opens a version sync PR. A human merges that PR; the plugin
+   then creates one lightweight tag `vX.Y.Z` at **the version PR's merge commit**, using the
+   version declared by `VERSION` at that commit (the version is never recomputed after the
+   merge), and one platform Release titled `Release vX.Y.Z`. Release notes list every original
+   PR of the window, its title and linked Issue. A version sync PR is marked as a release PR
+   and never joins a new release window.
+4. **A release never creates a tag that disagrees with the tagged commit.** Before creating a
+   tag the plugin verifies `VERSION` and (when present) `package.json` at the target commit; any
+   mismatch, invalid version or unparsable manifest stops the window in its `version_pr` state without a tag, with
+   the reason recorded and commented on the PR once. If the computed version was taken by
+   another commit in the meantime, the existing tag is never moved: the window prepares the
+   next available patch version through a new version sync PR. Windows are released in order:
+   a later window that opened while an earlier window's version PR was still open waits for the
+   earlier window to finish, then computes from the tag it produced.
+5. **Durable window records and idempotent writes.** A `releases` row per
+   `(workspace, repository, first PR)` holds `state: open → pending → version_pr → tagged →
+   released`, the window's `openedAt`/`dueAt`, its `items` (PR number, title, linked Issue,
+   merge commit, declared version, bump level), the version PR's fixed branch / number / Run /
+   merge commit and its attempt count. A re-delivered merge never adds the PR twice; a retry or
+   restart resumes resolving, reuses an already-open version PR (by branch or recorded number)
+   instead of creating another, and resumes tagging and releasing without duplicating a tag or
+   a Release. A retry limit bounds repeated Worker Runs that fail to open the version PR.
+6. **The pre-merge version check remains an early warning (ADR 0011).** Readiness still reports
    a PR whose `VERSION` is not above the latest tag, starts the version-bump Run, and keeps the
    Issue out of `processed`; this is not a merge gate. With the window, a PR merged anyway is
-   counted as a patch bump rather than blocked.
+   counted as a patch bump rather than blocked; the version sync PR is what fixes the files
+   before release.
 
 ## Consequences
 
 - Merging several PRs within the window produces one tag and one Release that lists all of
   them; parallel PRs that declare the same version no longer collide or auto-increment one by
   one.
-- The window length is configurable per workspace (`releaseWindowMs`, default 5 minutes).
-- A release can be up to one window duration after the first merge; the service timer wakes at
-  the window's due time rather than waiting for a full readiness poll.
-- The declared `VERSION` at the tag may differ from the released version when the window
-  combines bumps (for example a patch PR merged together with a minor PR releases under the
-  minor version); the Release notes and durable record keep every PR and its bump level.
-- A window with only patch PRs releases one patch bump, not one per PR.
+- The tag version equals `VERSION` (and `package.json`, when present) at the tagged commit, so
+  the repository's manifest check and npm publish flow succeed for the released version.
+- Mixed-bump windows add one human merge: a Worker opens the version sync PR on a fixed
+  `release/vX.Y.Z` branch and a human merges it before the plugin tags. When the last merged
+  commit already declares the window version, that extra PR is skipped.
+- The window's `version_pr` state and record keep the fixed branch, PR number and Worker Run
+  durable, so a restart or failure resumes instead of opening a duplicate PR.
+- A release can be up to one window duration after the first merge plus the time a human takes
+  to merge the version sync PR; the service timer wakes at the window's due time rather than
+  waiting for a full readiness poll.
+- The declared `VERSION` at the tagged commit may differ from some original PR's declaration
+  when the window combines bumps (the version sync PR writes the combined version); the
+  Release notes and durable record keep every PR and its bump level.
+- A window with only patch PRs releases one patch bump, not one per PR; if the last commit
+  already declares it, no version sync PR is needed.

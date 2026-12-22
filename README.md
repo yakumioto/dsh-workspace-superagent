@@ -197,7 +197,7 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 ### 合并后发布
 
-`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，合并先进入一个**发布窗口**（`releaseWindowMs`，默认 5 分钟，可按工作区设置；`0` 表示立即发布）。窗口从第一个合并开始计时，后续合并不延长窗口；窗口结束时插件为窗口内所有合并统一创建一个 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release），说明列出每个 PR 及其关联 Issue。每个 PR 在合并提交处顶层 `VERSION` 文件（严格 `X.Y.Z`；可选的 `v` 前缀和前后空白会被归一化；tag 为 `vX.Y.Z`，遵循 v0.0.0 规则）中声明自己的升级级别，相对最新 `vX.Y.Z` tag 判定为 `major` / `minor` / `patch`；窗口取其中最高级别（`major > minor > patch`），只应用一次到发布时的最新 tag。例如 10:00 合并声明 patch 的 PR、10:01 合并声明 minor 的 PR、10:03 合并声明 patch 的 PR，10:05 统一发布为 `vX.Y.Z`（minor 递增），Release Notes 包含三个 PR。缺失或无效的 `VERSION` 会在对应 PR 上评论一次（点名 `VERSION`），并按 patch 级别计入窗口，不再阻止整个窗口；绝不会回退读取 `package.json`。就绪检查仍在合并前读取 PR head 的 `VERSION` 并作为提前提醒（见「已处理标记」），但它不是合并门禁。每次写入都经过持久化的窗口记录（`open → pending → tagged → released`），因此重启或重试可以继续未完成的发布，而不会重复打 tag 或重复创建 Release；不同 commit 上的 tag 永远不会被移动（版本被抢占时窗口顺延到下一个 patch）。在工作区卡片中关闭 `release: false` 即可禁用。
+`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，合并先进入一个**发布窗口**（`releaseWindowMs`，默认 5 分钟，可按工作区设置；`0` 表示立即发布）。窗口从第一个合并开始计时，后续合并不延长窗口；窗口结束时插件为窗口内所有合并统一创建一个 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release），说明列出每个 PR 及其关联 Issue。每个 PR 在合并提交处顶层 `VERSION` 文件（严格 `X.Y.Z`；可选的 `v` 前缀和前后空白会被归一化；tag 为 `vX.Y.Z`，遵循 v0.0.0 规则）中声明自己的升级级别，相对最新 `vX.Y.Z` tag 判定为 `major` / `minor` / `patch`；窗口取其中最高级别（`major > minor > patch`），只应用一次到发布时的最新 tag（已存在的 tag 或其他未完成窗口保留的版本会被跳过）。例如 10:00 合并声明 patch 的 PR、10:01 合并声明 minor 的 PR、10:03 合并声明 patch 的 PR，10:05 计算出的目标是 `v0.15.0`。合并提交的 `VERSION`（以及仓库存在时的 `package.json`）若已经等于目标版本，插件直接在该合并提交打 tag；否则窗口进入 `version_pr`，由一个 Worker Run 在固定分支 `release/vX.Y.Z` 上把 `VERSION`（以及 `package.json`、lockfile 等按仓库约定同步的文件）改成目标版本、提交并打开版本同步 PR。人工合并该 PR 后，插件在这个**版本 PR 的合并提交**上创建 `vX.Y.Z` tag（版本取自该提交的 `VERSION`，合并后不再重算）和对应的平台 Release；版本同步 PR 本身作为发布 PR 不会进入新的发布窗口。缺失或无效的 `VERSION` 会在对应 PR 上评论一次（点名 `VERSION`），并按 patch 级别计入窗口，不再阻止整个窗口；绝不回退读取 `package.json` 作为 bump 来源。就绪检查仍在合并前读取 PR head 的 `VERSION` 并作为提前提醒（见「已处理标记」），但它不是合并门禁。每次写入都经过持久化的窗口记录（`open → pending → version_pr → tagged → released`），因此重启或重试可以继续未完成的发布：复用已打开的版本同步 PR 而不是重复创建，不重复打 tag 或重复创建 Release；任何情况下都不会创建 tag 版本与 tag 指向提交的 `VERSION`/`package.json` 不一致的发布（发现不一致时停留在 `version_pr` 状态、不创建 tag，并评论/记录原因）；不同 commit 上的 tag 永远不会被移动（版本被抢占时窗口顺延到下一个可用 patch 版本，并通过新的版本同步 PR 落盘）。多个窗口按顺序发布：版本同步 PR 打开期间合并的新业务 PR 会开启后续窗口，后者等前一个窗口发布完成后再基于新 tag 计算版本。在工作区卡片中关闭 `release: false` 即可禁用。
 
 ### 恢复
 
@@ -250,7 +250,7 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框�
 - 先阅读 [AGENTS.md](AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
 - 在提交前运行 `npm run check`（语法检查 + 单元测试 + lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm test` 与 `npm run lint`。
 - 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
-- 如果改动涉及发布，记得在顶层 `VERSION` 文件中提升版本（见「合并后发布」）；PR 合并后由插件在发布窗口结束时打 tag 并创建 Release，CI 的 `publish` 任务把同一版本发布到 npm。
+- 如果改动涉及发布，记得在顶层 `VERSION` 文件中提升版本（见「合并后发布」）；PR 合并后由插件在发布窗口结束时统一打 tag 并创建 Release（窗口计算出的版本与最后合并提交不一致时，会先由 Worker 打开版本同步 PR，同步 `VERSION`/`package.json`/lockfile 后再由人合并并打 tag），CI 的 `publish` 任务把同一版本发布到 npm。
 
 ### 项目结构
 
