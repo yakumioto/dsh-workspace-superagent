@@ -123,6 +123,27 @@ test('a failed attach is retried on the next turn start', async () => {
   assert.deepEqual(workspace.sessionIds, [agent.id])
 })
 
+test('ensureMember detaches a blank Session and attaches it on the first turn start', async () => {
+  const { host, workspace, emit } = makeHost()
+  const handle = await host.createOwnedSession({ sessionId: 'session-b', workspacePath: '/tmp/w1' })
+  workspace.sessionIds.push('session-b')
+  await host.ensureMember('w1', handle.agent)
+  assert.deepEqual(workspace.sessionIds, [])
+  emit('session/event', handle.agent.session, { type: 'turn/start' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(workspace.sessionIds, ['session-b'])
+})
+
+test('disposing a Session before its first turn drops the pending attach', async () => {
+  const { host, workspace, emit } = makeHost()
+  const handle = await host.createOwnedSession({ sessionId: 'session-d', workspacePath: '/tmp/w1' })
+  await host.ensureMember('w1', handle.agent)
+  emit('session/disposed', handle.agent.session)
+  emit('session/event', handle.agent.session, { type: 'turn/start' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(workspace.sessionIds, [])
+})
+
 test('titles are capped to the host UTF-8 byte budget without splitting characters', () => {
   const long = 'WSA#3 - ' + '修复'.repeat(40)
   const title = truncateSessionTitle(long, 80)
