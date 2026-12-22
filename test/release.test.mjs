@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createRepo } from '../lib/store/repo.js'
 import { createService } from '../lib/core/service.js'
 import {
-  parseVersion, formatTag, compareVersions, isValidVersion, releaseNotes,
+  parseVersion, parseVersionFile, formatTag, compareVersions, isValidVersion, releaseNotes,
   checkPreMergeVersion, createReleaseManager,
 } from '../lib/core/release.js'
 import { versionFixEvent, VERSION_EVENT_KIND } from '../lib/core/readiness.js'
@@ -39,7 +39,7 @@ function fakeForge({ tags = [], version = '0.2.0', release = null, mergeSha = 'm
     async getFile(repo, path, ref) {
       calls.file = { repo, path, ref }
       if (missingFile) return null
-      return JSON.stringify({ name: 'x', version })
+      return version
     },
     async getMergeCommit(repo, number) { return mergeSha },
     async listTags(repo) { return [...state.tags] },
@@ -71,6 +71,20 @@ test('version helpers: v0.0.0 semver parsing, ordering and tag formatting', () =
   assert.equal(compareVersions('0.2.0', '0.2.0'), 0)
 })
 
+test('VERSION file parsing: whitespace and an optional leading v are normalized to X.Y.Z', () => {
+  assert.equal(parseVersionFile('0.7.1'), '0.7.1')
+  assert.equal(parseVersionFile('v0.7.1'), '0.7.1')
+  assert.equal(parseVersionFile('  0.7.1\n'), '0.7.1')
+  assert.equal(parseVersionFile('\nv0.7.1 \n'), '0.7.1')
+  assert.equal(parseVersionFile('1.2'), null)
+  assert.equal(parseVersionFile('v1.2.3-beta'), null)
+  assert.equal(parseVersionFile('01.2.3'), null)
+  assert.equal(parseVersionFile('{"version":"0.7.1"}'), null)
+  assert.equal(parseVersionFile('0.7.1\n0.8.0'), null)
+  assert.equal(parseVersionFile(''), null)
+  assert.equal(parseVersionFile(null), null)
+})
+
 test('pre-merge version check: the version must be higher than the latest vX.Y.Z tag', () => {
   assert.deepEqual(
     checkPreMergeVersion({ version: '0.6.0', tags: [{ name: 'v0.4.0' }, { name: 'v0.5.0' }] }),
@@ -90,6 +104,15 @@ test('pre-merge version check: the version must be higher than the latest vX.Y.Z
     checkPreMergeVersion({ version: '1.2', tags: [] }),
     { ok: false, reason: 'version-invalid', version: '1.2' },
   )
+  assert.deepEqual(
+    checkPreMergeVersion({ version: ' v0.6.0\n', tags: [{ name: 'v0.5.0' }] }),
+    { ok: true, version: '0.6.0', latestTag: 'v0.5.0' },
+    'the VERSION file content is normalized before comparison and release',
+  )
+  assert.deepEqual(
+    checkPreMergeVersion({ version: 'v0.5.0', tags: [{ name: 'v0.5.0' }] }),
+    { ok: false, reason: 'version-not-bumped', version: '0.5.0', latestTag: 'v0.5.0' },
+  )
 })
 
 test('pre-merge version event: bound to the head and the failed version check, asks for a bump', () => {
@@ -104,7 +127,8 @@ test('pre-merge version event: bound to the head and the failed version check, a
   assert.equal(event.baseRef, 'main')
   assert.match(event.body, /0\.5\.0/)
   assert.match(event.body, /v0\.5\.0/)
-  assert.match(event.body, /package\.json/)
+  assert.match(event.body, /VERSION/)
+  assert.doesNotMatch(event.body, /package\.json/)
   const same = versionFixEvent({ repository: 'o/r', prTicket, facts, check })
   assert.equal(event.providerEventId, same.providerEventId)
   const moved = versionFixEvent({ repository: 'o/r', prTicket, facts: { ...facts, headRefOid: 'head-2' }, check })
@@ -145,6 +169,7 @@ test('release: a merged PR with a bumped version gets a tag and a release once',
   const event = { kind: 'pr_merged', objectType: 'pr', number: 9, repository: 'o/r', baseRef: 'main', mergedBy: 'owner' }
   const first = await manager.onPrMerged(binding, event)
   assert.equal(first.state, 'released')
+  assert.equal(forge.calls.file.path, 'VERSION')
   assert.equal(forge.calls.tags.length, 1)
   assert.equal(forge.calls.tags[0].name, 'v0.2.0')
   assert.equal(forge.calls.tags[0].sha, 'merge-sha')
@@ -179,6 +204,8 @@ test('release: a merge that does not raise the version is refused and reported o
   assert.equal(forge.calls.comments.length, 1)
   assert.match(forge.calls.comments[0].body, /0\.2\.0/)
   assert.match(forge.calls.comments[0].body, /v0\.3\.0/)
+  assert.match(forge.calls.comments[0].body, /VERSION/)
+  assert.doesNotMatch(forge.calls.comments[0].body, /package\.json/)
   assert.equal(repo.releases.get('release:w1:pr:9').state, 'blocked')
   assert.equal(repo.releases.get('release:w1:pr:9').tag, 'v0.2.0')
 
@@ -227,7 +254,7 @@ test('release: a platform read failure before the tag is persisted and retried l
   assert.equal(forge.calls.releases.length, 1)
 })
 
-test('release: invalid or missing package.json version is refused', async () => {
+test('release: invalid or missing VERSION file is refused and points to VERSION', async () => {
   for (const options of [{ version: '1.2' }, { missingFile: true }]) {
     const repo = createRepo(memoryDomain())
     const { issue, pr } = seed(repo)
@@ -240,7 +267,36 @@ test('release: invalid or missing package.json version is refused', async () => 
     assert.equal(result.reason, 'version-invalid')
     assert.equal(forge.calls.tags.length, 0)
     assert.equal(forge.calls.releases.length, 0)
+    assert.equal(forge.calls.file.path, 'VERSION')
+    assert.equal(forge.calls.comments.length, 1)
+    assert.match(forge.calls.comments[0].body, /VERSION/)
+    assert.doesNotMatch(forge.calls.comments[0].body, /package\.json/)
   }
+})
+
+test('release: a VERSION file with an optional v prefix and whitespace releases the normalized tag', async () => {
+  const repo = createRepo(memoryDomain())
+  const { issue, pr } = seed(repo)
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = fakeForge({ version: '  v0.2.0\n', tags: [{ name: 'v0.1.0', sha: 'old' }] })
+  const manager = createReleaseManager({ repo, forgeFor: () => forge, log: () => {} })
+  const result = await manager.onPrMerged(binding, { kind: 'pr_merged', objectType: 'pr', number: 9, repository: 'o/r', baseRef: 'main' })
+  assert.equal(result.state, 'released')
+  assert.equal(forge.calls.tags[0].name, 'v0.2.0')
+  assert.equal(repo.releases.get('release:w1:pr:9').version, '0.2.0')
+})
+
+test('release: works for a repository without package.json', async () => {
+  const repo = createRepo(memoryDomain())
+  const { issue, pr } = seed(repo)
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = fakeForge({ version: '0.2.0' })
+  const manager = createReleaseManager({ repo, forgeFor: () => forge, log: () => {} })
+  const result = await manager.onPrMerged(binding, { kind: 'pr_merged', objectType: 'pr', number: 9, repository: 'o/r', baseRef: 'main' })
+  assert.equal(result.state, 'released')
+  assert.equal(forge.calls.file.path, 'VERSION', 'package.json is never read')
 })
 
 test('release: it applies only to merged internal PRs into the base branch and can be disabled', async () => {
@@ -346,7 +402,7 @@ function fakeSubprocess(calls) {
       else if (command.includes('/issues/comments')) out = '[]'
       else if (command.includes('/pulls/comments')) out = '[]'
       else if (command.includes('/pulls/9/reviews')) out = '[]'
-      else if (command.includes('/contents/package.json')) out = JSON.stringify({ version: '0.2.0' })
+      else if (command.includes('/contents/VERSION')) out = '0.2.0\n'
       else if (command.includes('/tags?')) out = JSON.stringify([{ name: 'v0.1.0', commit: { sha: 'old' } }])
       else if (command.includes('git/refs')) out = '{}'
       else if (command.includes('release create')) out = 'https://x.test/o/r/releases/v0.2.0\n'

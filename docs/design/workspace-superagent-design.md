@@ -224,7 +224,7 @@ export interface ImAdapter {
 
 **Worktree.state**：`active → retained → reclaimable → reclaimed`；`unknown` 用于路径错配/未保存改动时停止自动处理。
 
-**Release.state**：`pending`（合并已观察，解析版本/等待重试）→ `tagged`（tag 已建，等待 Release）→ `released`；`blocked` 为终态（强校验失败，不改 tag/Release，并在 PR 上说明一次）。
+**Release.state**：`pending`（合并已观察，解析版本/等待重试）→ `tagged`（tag 已建，等待 Release）→ `released`；`blocked` 为终态（强校验失败，不改 tag/Release，并在 PR 上说明一次）。版本号只来自被管理仓库顶层的 `VERSION` 文件（允许首尾空白与可选 `v` 前缀，规范化为 `X.Y.Z`），缺失或非法即 `blocked`，不回退 `package.json`（ADR 0013）。合并前 readiness 同样读取 PR head 的 `VERSION`。
 
 ### 4.3 并发与锁
 
@@ -349,6 +349,7 @@ RunRunner：
 ```
 ~/.local/share/dsh-bundles/dsh-workspace-superagent/
 ├── package.json            # dsh.bundle.patch → ./cordis.patch.yml；name @yakumioto/dsh-workspace-superagent
+├── VERSION                 # 发布版本来源（v0.0.0 规则）；package.json version 与之同步
 ├── cordis.patch.yml        # 插入 Host 行 { id, name, config }
 ├── locale/en.json          # meta.title/description/detail
 ├── icon.svg

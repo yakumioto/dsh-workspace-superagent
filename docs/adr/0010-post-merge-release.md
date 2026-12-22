@@ -1,6 +1,8 @@
 # ADR 0010 — Post-merge version tag and Release creation
 
 Date: 2026-12-21 · Status: accepted · Stage: release flow (issue #25)
+Amended: 2026-12-22 (issue #54 — the version source is the top-level `VERSION` file, not
+`package.json`; see ADR 0013)
 
 ## Context
 
@@ -11,8 +13,10 @@ strong-validation toggle on the configuration page that is on by default and can
 The trigger is **after the code is merged**, never before.
 
 The plugin only observes merges through its poll (`pr_merged`); there is no webhook. Version
-information lives in `package.json`, whose content at the merge commit is the only trustworthy
-source (a branch can change before the merge, and the merged tree is what shipped).
+information lives in a project file, whose content at the merge commit is the only trustworthy
+source (a branch can change before the merge, and the merged tree is what shipped). The file
+was originally `package.json`; ADR 0013 moves it to a top-level `VERSION` file so repositories
+without `package.json` can release.
 
 ## Decisions
 
@@ -21,8 +25,9 @@ source (a branch can change before the merge, and the merged tree is what shippe
    (`source.kind === 'run'`) whose `baseRef` equals `policy.baseBranch` release; external PRs and
    merges into other branches are skipped. The toggle is `workspace.release` (default `true`,
    stored only when `false`, same pattern as `reclaimWorktrees`).
-2. **Version rule: strict `X.Y.Z` in `package.json` at the merge commit, tag `vX.Y.Z`.** No
-   leading `v`, no prerelease, no build metadata; anything else blocks the release. The Worker
+2. **Version rule: strict `X.Y.Z` in `VERSION` at the merge commit, tag `vX.Y.Z`.** An optional
+   leading `v` and surrounding whitespace are normalized away; no prerelease, no build metadata;
+   anything else blocks the release. The Worker
    prompt states the rule (a feature bumps the minor, a fix the patch) when release is enabled,
    so the agent that wrote the PR bumps the version before the merge.
 3. **Strong validation, never a guess.** The merged version must be greater than every existing
@@ -47,7 +52,7 @@ source (a branch can change before the merge, and the merged tree is what shippe
 
 ## Consequences
 
-- A project whose `package.json` version is not bumped before a merge gets a blocked release and
+- A project whose `VERSION` version is not bumped before a merge gets a blocked release and
   a PR comment; this is intentional ("strong validation") and is fixed by a follow-up PR that
   bumps the version and merges.
 - Releases are created with the operator's existing platform credentials (gh login / tokenRef);
