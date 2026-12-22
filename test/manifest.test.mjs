@@ -25,6 +25,11 @@ test('official @deepseek-ai packages are peers, never runtime dependencies', () 
 
 test('package is a versioned MIT package linked back to its repository', () => {
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/)
+  // The top-level VERSION file is the release version source; package.json
+  // mirrors it for npm tooling and must stay in sync.
+  assert.ok(existsSync(join(root, 'VERSION')))
+  assert.equal(read('VERSION').trim(), manifest.version)
+  assert.equal(JSON.parse(read('package-lock.json')).version, manifest.version)
   assert.equal(manifest.license, 'MIT')
   assert.ok(existsSync(join(root, 'LICENSE')))
   assert.equal(manifest.repository?.url, 'git+https://github.com/yakumioto/dsh-workspace-superagent.git')

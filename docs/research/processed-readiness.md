@@ -90,9 +90,10 @@ GitHub「Creating a label」与 `issues.addLabels` 的 422 行为。
 
 ## 8. 合并前版本检查（2026-12-21 补充）
 
-合并后发布要求合并提交的 `package.json` version 严格高于最新 `vX.Y.Z` tag，否则发布被阻断。
+合并后发布要求合并提交的顶层 `VERSION` 文件严格高于最新 `vX.Y.Z` tag，否则发布被阻断（2026-12-22
+起版本来源为 `VERSION` 文件，不再读 `package.json`；见 ADR 0013）。
 现在同一检查在合并前的 readiness 阶段执行：对已满足 CI/无冲突的内部 PR，读取 PR head 的
-`package.json` 与平台 tag；版本非法或不高于最新 tag 时，不把 Issue 标为 `processed`，在 PR 上
+`VERSION` 与平台 tag；版本非法或不高于最新 tag 时，不把 Issue 标为 `processed`，在 PR 上
 评论一次（CallIntent 按 PR、head、版本、最新 tag、原因去重），并派发合成事件
 `pr_version_missing`（`lib/core/readiness.js` 的 `versionFixEvent`，事件 id 绑定 head 与失败
 检查），在原 PR 分支启动 work Run 递增版本。`release` 关闭、平台读取失败或无 head 时跳过该检查。

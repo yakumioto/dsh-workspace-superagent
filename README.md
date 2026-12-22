@@ -211,9 +211,10 @@ same conversation with a one-time code:
   created the Issue (IM-created only; a developer-created Issue just gets comment + label). The
   Issue is never closed by the plugin: the PR body carries `Closes #<n>`, so the platform closes
   it when a human merges. Readiness is checked on PR events and by a poll (`readinessPollMs`).
-  When release is on, readiness also checks that `package.json` `version` at the PR head is
-  higher than the latest `vX.Y.Z` tag; a PR that does not raise it is not marked ready, gets one
-  comment on the PR, and starts a version-bump Run on its branch (`pr_version_missing`).
+  When release is on, readiness also checks that the version in the top-level `VERSION` file at
+  the PR head is higher than the latest `vX.Y.Z` tag; a PR that does not raise it is not marked
+  ready, gets one comment on the PR, and starts a version-bump Run on its branch
+  (`pr_version_missing`).
 - **Conflict repair**: when that poll finds an internal PR with a real merge conflict, it ingests a
   synthetic `pr_conflict_detected` event (id bound to the PR head and base commits) which starts a
   work Run on the PR branch asking the Worker to merge the base branch and resolve the conflict.
@@ -246,18 +247,23 @@ same conversation with a one-time code:
   never hold a worktree; a blocked worktree is re-evaluated when a Session is disposed and on the
   periodic reclaim sweep.
 - **Post-merge release** (`release: true` by default, per workspace): when a human merges an
-  internal PR into the base branch, the plugin reads `package.json` `version` at the merge commit
-  (strict `X.Y.Z`; tags are `vX.Y.Z`, the v0.0.0 rule) and creates the tag plus the platform
-  Release (GitHub Release / GitLab Release / Gitea Release) with notes built from the PR title,
-  its linked Issue and the PR description. Strong validation: the version must be higher than
-  every existing `vX.Y.Z` tag; a merge that does not raise the version is blocked — no tag, no
-  release — and a comment is posted on the PR explaining why. The same check runs before the
-  merge in readiness (see Processed marker), so a missing or invalid version is caught on the PR
-  instead of after the merge; a blocked merge is fixed by a follow-up PR that raises the version
-  and merges. Nothing is guessed: an invalid or missing version blocks the same way. Every write
-  goes through a durable release record
+  internal PR into the base branch, the plugin reads the top-level `VERSION` file at the merge
+  commit (strict `X.Y.Z`; an optional leading `v` and surrounding whitespace are normalized;
+  tags are `vX.Y.Z`, the v0.0.0 rule) and creates the tag plus the platform Release (GitHub
+  Release / GitLab Release / Gitea Release) with notes built from the PR title, its linked Issue
+  and the PR description. `VERSION` is the only version source, so a repository without
+  `package.json` (Go, Python, ...) releases the same way. Strong validation: the version must be
+  higher than every existing `vX.Y.Z` tag; a merge that does not raise the version is blocked —
+  no tag, no release — and a comment is posted on the PR explaining why. The same check runs
+  before the merge in readiness (see Processed marker), so a missing or invalid version is caught
+  on the PR instead of after the merge; a blocked merge is fixed by a follow-up PR that raises the
+  version and merges. Nothing is guessed: an invalid or missing `VERSION` file blocks the same
+  way, and the comment names `VERSION` so the fix is direct. Every write goes through a durable
+  release record
   (`pending → tagged → released` or `blocked`), so a restart or the next poll resumes a half-done
   release instead of duplicating a tag or a Release. A tag at another commit is never moved.
+  A repository still keeping only `package.json` `version` is not migrated automatically: add a
+  top-level `VERSION` file in a PR (the comment on its PR says so) and merge it.
   Turn `release: false` off in the workspace card to disable it.
 - **Recovery**: on start, a Run left `running` becomes `interrupted` (ticket `needs_human`) after
   unconfirmed PR/comment intents are reconciled against the platform; pending inbound IM
@@ -266,6 +272,7 @@ same conversation with a one-time code:
 ## Layout
 
 ```
+VERSION               release version (the v0.0.0 rule source; package.json mirrors it)
 lib/index.js          plugin entry (apply/inject/Config), surface
 lib/config.js         Config schema
 lib/admin.js          operator RPC (config, grants, requeue)
@@ -387,7 +394,7 @@ authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`,
 `requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`, `ilinkQrStart`, `ilinkQrStatus`, `ilinkQrVerify`, `ilinkQrCancel`. The four `ilinkQr*` endpoints run the WeChat iLink QR-code login; an unknown session is refused with `superagent/ilink-qr-unknown`. `describe`
 includes the plugin update snapshot (`update`: supported, current, latest, available, checkedAt, error,
 plus version, tag, notes and notesSource for the remote update — the version from the remote
-`package.json` and GitHub Release notes between the installed and latest commits, falling back to
+`VERSION` and GitHub Release notes between the installed and latest commits, falling back to
 commit summaries when no Release exists)
 and `checkUpdate` / `updatePlugin` return the same snapshot; `updatePlugin` rejects with
 `superagent/update-unsupported` for a non-Git install and `superagent/update-failed` when the

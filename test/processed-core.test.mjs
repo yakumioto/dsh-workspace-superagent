@@ -171,7 +171,7 @@ test('readiness watcher: a conflicting PR dispatches one conflict-repair event b
   assert.match(ingested[0].body, /conflict/i)
 })
 
-test('readiness watcher: a PR whose package.json version is not bumped is reported before merge and not marked processed', async () => {
+test('readiness watcher: a PR whose VERSION file is not bumped is reported before merge and not marked processed', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)
@@ -184,9 +184,9 @@ test('readiness watcher: a PR whose package.json version is not bumped is report
   const forge = {
     ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
     async getFile(repoArg, path, ref) {
-      assert.equal(path, 'package.json')
+      assert.equal(path, 'VERSION')
       assert.equal(ref, 'head-1')
-      return JSON.stringify({ version: versions[Math.min(reads++, versions.length - 1)] })
+      return versions[Math.min(reads++, versions.length - 1)]
     },
     async listTags() { return [{ name: 'v0.5.0', sha: 'old' }] },
   }
@@ -206,14 +206,17 @@ test('readiness watcher: a PR whose package.json version is not bumped is report
   assert.equal(ingested.length, 1, 'a version-fix Repair Run is requested')
   assert.equal(ingested[0].kind, 'pr_version_missing')
   assert.equal(ingested[0].headSha, 'head-1')
-  assert.match(ingested[0].body, /package\.json/)
+  assert.match(ingested[0].body, /VERSION/)
+  assert.doesNotMatch(ingested[0].body, /package\.json/)
+  assert.match(forge.calls.comments[0].body, /VERSION/)
+  assert.doesNotMatch(forge.calls.comments[0].body, /package\.json/)
   await watcher.poll()
   assert.equal(forge.calls.comments.length, 1, 'the same head/version is reported only once')
   await watcher.poll()
   assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
 })
 
-test('readiness watcher: an invalid package.json version is reported and the version check respects release: false', async () => {
+test('readiness watcher: an invalid VERSION file is reported and the version check respects release: false', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)
@@ -222,7 +225,10 @@ test('readiness watcher: an invalid package.json version is reported and the ver
   await repo.tickets.put(pr.ticketId, pr)
   const forge = {
     ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
-    async getFile() { return JSON.stringify({ version: '1.2' }) },
+    async getFile(repoArg, path) {
+      assert.equal(path, 'VERSION')
+      return '1.2'
+    },
     async listTags() { return [] },
   }
   const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
@@ -241,7 +247,7 @@ test('readiness watcher: an invalid package.json version is reported and the ver
   await repo2.tickets.put(seed2.pr.ticketId, seed2.pr)
   const forge2 = {
     ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
-    async getFile() { throw new Error('should not read package.json when release is off') },
+    async getFile() { throw new Error('should not read VERSION when release is off') },
     async listTags() { return [] },
   }
   const marker2 = createProcessedMarker({ repo: repo2, forgeFor: () => forge2, sendReply: async () => ({ ok: true }) })
@@ -261,7 +267,7 @@ test('readiness watcher: a processed PR gets a new version-bump request when a l
   const tags = [{ name: 'v0.4.0', sha: 'old' }]
   const forge = {
     ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
-    async getFile() { return JSON.stringify({ version: '0.5.0' }) },
+    async getFile() { return '0.5.0' },
     async listTags() { return tags },
   }
   const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
@@ -278,6 +284,37 @@ test('readiness watcher: a processed PR gets a new version-bump request when a l
   assert.match(forge.calls.comments[0].body, /v0\.5\.0/)
   assert.equal(ingested.length, 1)
   assert.equal(ingested[0].kind, 'pr_version_missing')
+})
+
+test('readiness watcher: a PR with no VERSION file is reported and a bump Run asks to add it', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.headSha = 'head-1'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = {
+    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
+    async getFile(repoArg, path) {
+      assert.equal(path, 'VERSION')
+      return null
+    },
+    async listTags() { return [{ name: 'v0.5.0', sha: 'old' }] },
+  }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const ingested = []
+  const watcher = createReadinessWatcher({
+    repo, forgeFor: () => forge, marker, log: () => {},
+    ingest: async (b, e) => ingested.push(e),
+  })
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external', 'no VERSION file is not ready')
+  assert.equal(forge.calls.comments.length, 1)
+  assert.match(forge.calls.comments[0].body, /VERSION/)
+  assert.match(forge.calls.comments[0].body, /no valid version/)
+  assert.equal(ingested.length, 1)
+  assert.match(ingested[0].body, /VERSION/)
+  assert.match(ingested[0].body, /Add or bump/)
 })
 
 test('readiness watcher: ignores external PRs and closed Issues', async () => {
