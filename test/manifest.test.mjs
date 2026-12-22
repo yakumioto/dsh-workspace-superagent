@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import semver from 'semver'
 import { PACKAGE_NAME } from '../lib/update.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -45,4 +46,32 @@ test('package uses a public npm name shared by the update code, client module an
   const lock = JSON.parse(read('package-lock.json'))
   assert.equal(lock.name, manifest.name)
   assert.equal(lock.packages[''].name, manifest.name)
+})
+
+test('engines.dsh declares the host range and covers every CI compatibility matrix version', () => {
+  const range = manifest.engines?.dsh
+  assert.equal(typeof range, 'string')
+  assert.ok(range.trim().length > 0)
+
+  const ci = read('.github/workflows/ci.yml')
+  const compatJob = ci.slice(ci.indexOf('dsh-compat:'), ci.indexOf('publish:'))
+  const matrixVersions = [...compatJob.matchAll(/^\s+- (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/gm)]
+    .map((match) => match[1])
+  assert.ok(matrixVersions.length > 0, 'ci.yml declares the dsh-compat matrix versions')
+  // DSH evaluates engines.dsh with includePrerelease: true
+  // (plugin-compatibility.ts), so rc hosts participate in the range.
+  for (const version of matrixVersions) {
+    assert.ok(
+      semver.satisfies(version, range, { includePrerelease: true }),
+      `compat matrix DSH ${version} must satisfy engines.dsh ${range}`,
+    )
+  }
+  for (const version of ['0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.4']) {
+    assert.ok(
+      semver.satisfies(version, range, { includePrerelease: true }),
+      `verified DSH ${version} must satisfy engines.dsh ${range}`,
+    )
+  }
+  assert.equal(semver.satisfies('0.2.2-rc.4', range, { includePrerelease: true }), false)
+  assert.equal(semver.satisfies('0.4.0-rc.1', range, { includePrerelease: true }), false)
 })

@@ -1,13 +1,14 @@
 {
   "name": "@yakumioto/dsh-workspace-superagent",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "publishConfig": {
     "access": "public"
   },
   "description": "Binds DSH workspaces to Git repositories and IM bots; turns messages into Issues, Runs, and pull requests for human review.",
   "license": "MIT",
   "engines": {
-    "node": ">=24.22.3"
+    "node": ">=24.22.3",
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
   },
   "repository": {
     "type": "git",
@@ -60,7 +61,8 @@
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": ">=3.20.0-0 <4.0.0",
-    "oxlint": "^1.98.0"
+    "oxlint": "^1.98.0",
+    "semver": "^7.8.6"
   },
   "dependencies": {
     "dingtalk-stream": "2.1.6-beta.1",
