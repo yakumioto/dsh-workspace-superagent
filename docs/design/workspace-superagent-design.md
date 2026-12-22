@@ -16,7 +16,7 @@
 
 1. **形态**：一个本地 DSH plugin bundle（`@yakumioto/dsh-workspace-superagent`，源码在 `~/.local/share/dsh-bundles/dsh-workspace-superagent/`），以 Host 插件形式 `apply(ctx, config)`；不新增常驻进程（IM 长连接在插件内建立，长连接组件跑在 Host 进程里）。
 2. **状态按 Workspace 分片**：`WorkspaceSupervisor` 以 `workspaceId` 为键保存绑定、Ticket、Run、目录登记、事件游标。一 Workspace 一 Project，互不共享。
-3. **所有临时 Session 共用一条生命周期**：每条 IM 消息、每个 Worker Run 和 Review Run 都经 `ctx.agents.create` 创建自己的 Session（持有 `AgentHandle`），注册到唯一的 Session 注册表，投递 prompt，等待 `turn/end`（超时可取消）后 `dispose`（ADR 0016）。触发条件（IM 消息 / Worker / Review）只决定提示词（`prompts.im` / `prompts.worker` / `prompts.review`）、是否绑定 Run、是否加入 Workspace 成员与超时。IM 触发的 Session 不加入 Workspace 成员列表，绑定上也不再保存会话 id（ADR 0014）；同一会话的消息串行处理，对话连续性由插件记录（inbound / outbox / calls）拼进 prompt 提供。所有临时 Session 使用完整工具集（2026-12-20 起不再限制工具），IM 不修改代码、只建 Issue 的职责由 `prompts.im` 约束。
+3. **所有临时 Session 共用一条生命周期**：每条 IM 消息、每个 Worker Run 和 Review Run 都经 `ctx.agents.create` 创建自己的 Session（持有 `AgentHandle`），注册到唯一的 Session 注册表，投递 prompt，等待 `turn/end`（超时可取消）后 `dispose`（ADR 0016）。触发条件（IM 消息 / Worker / Review）只决定提示词（`prompts.im` / `prompts.worker` / `prompts.review`）、是否绑定 Run 与超时。所有临时 Session 在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）；IM 触发的 Session 标题带消息摘要和入站 key 的短哈希（`SuperAgent IM · <消息摘要> · <短 id>`，按 80 字节截断且始终保留短 id），绑定上不再保存会话 id（ADR 0014）；同一会话的消息串行处理，对话连续性由插件记录（inbound / outbox / calls）拼进 prompt 提供。所有临时 Session 使用完整工具集（2026-12-20 起不再限制工具），IM 不修改代码、只建 Issue 的职责由 `prompts.im` 约束。
 4. **Worker 用 `ctx.agents.create` 自建并持有 `AgentHandle`**：这是唯一能拿到 `dispose()` 的路径（宿主调研 §1.4、§9-1）。Runner 用新的 `sessionId` 创建会话，再 `ctx.workingDirectory.set(agent, worktreePath)` 迁移到 worktree——沿用 `sessionController.create({ workspaceId })` 会复用空白会话，不能保证「每 Run 全新 Session」（宿主调研 §1.4）。
 5. **「完成」不由空闲推断**：以 `turn/end.reason` + Worker 主动调用的 `superagent_report` 工具返回的结构化摘要为准；未收到报告即进入「待核对」（需求 §3.2、AT-12）。`agent/status idle` 与 `whenIdle()` 不作为业务成功依据（宿主调研 §3.1-3.2）。
 6. **IM 抽象**：`ImAdapter` 接口只暴露「入站归一化消息 → 出队回调」「按 replyTarget 发送」「停止」。平台差异（Stream/Webhook、ACK 语义、幂等键、回复上下文、身份字段）全部封装在适配器里；上层只认 `InboundMessage` 的稳定字段（钉钉调研 §8）。
@@ -173,7 +173,7 @@ export interface ImAdapter {
 
 | 需求能力 | 宿主的落点 | 我们的做法 | 依据 |
 |---|---|---|---|
-| 每条 IM 消息使用临时 Session（IM 触发） | `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })` → `AgentHandle`；`agent.followup`；`session/event` 的 `turn/end`；`handle.dispose()` | 每条消息经共享启动器新建临时 Session，结束（或超时取消）后 dispose；不 attach 到 Workspace 成员列表，不写会话 id；同一会话串行，历史由插件记录注入 | 宿主调研 §1.4、ADR 0014、ADR 0016 |
+| 每条 IM 消息使用临时 Session（IM 触发） | `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })` → `AgentHandle`；`agent.followup`；`session/event` 的 `turn/end`；`handle.dispose()` | 每条消息经共享启动器新建临时 Session，结束（或超时取消）后 dispose；首个 `turn/start` 后 attach 到 Workspace 成员列表，不写会话 id；标题带消息摘要；同一会话串行，历史由插件记录注入 | 宿主调研 §1.4、ADR 0010、ADR 0014、ADR 0016 |
 | 每 Run 全新 Worker Session | `ctx.agents.create({ sessionId: 新id, meta: { cwd: workspace.path, agentPreset }, setup })` → `AgentHandle` | 由 Runner 持有 handle，结束时 `handle.dispose()` | §1.4、§9-1 |
 | 独立工作目录 | `ctx.workingDirectory.set(agent, worktreePath)`；`tool-fs/tool-bash/agent-instructions/sandbox-policy` 随当前目录 | 创建后立即 set；4 件套跟随（AGENTS.md、沙箱、路径、skill） | §2.1-2.4 |
 | 完成/失败/取消信号 | `session/event` 的 `turn/start`、`turn/end.reason`、`agent/error`；`sessionController.wait`（`pendingInput`） | 订阅该 Worker sessionId 的事件；`turn/end` 记录终态；业务结果靠工具回执 | §3.1-3.2 |
