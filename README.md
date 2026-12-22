@@ -254,6 +254,8 @@ npm run check   # 语法检查、单元测试与 lint
 
 CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm test`，再运行 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。
 
+同一个工作流还有一个 `dsh-compat` 矩阵任务，在 Docker 中验证插件对 DSH `0.2.2-rc.5` 与 `0.3.0-rc.4` 的兼容性。`smanx/deepseek-harness` 没有 0.2.2 / 0.3.0 的稳定 tag，因此使用对应的 `devtools-min-<version>` 变体（同一 DSH 版本，另带 `dsh plugin add` 所需的 pnpm）。每个版本在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
+
 单元测试覆盖 GitHub 事件归一化、准入规则与 Ticket 状态、DingTalk 适配器契约（先 ACK、按帧 messageId 去重）、微信 iLink 适配器契约（长轮询游标、uint64 message id、context_token 回复）、提示词组装和 router。stage-1 集成 harness 见 [experiments/stage1/README.md](experiments/stage1/README.md)。
 
 ## 许可

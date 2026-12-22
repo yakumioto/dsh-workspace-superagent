@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createAdmin, createAdminRpc, normalizeDraft, revisionOf } from '../lib/admin.js'
+import { createAdmin, createAdminRpc, normalizeDraft, registerAdminChannel, revisionOf } from '../lib/admin.js'
 import { DEFAULT_PROMPTS } from '../lib/core/worker-prompt.js'
 
 const baseConfig = {
@@ -499,4 +499,37 @@ test('workspace proxy: string and object forms normalize, validate protocol and 
     (error) => error.code === 'superagent/invalid-config'
       && error.details.issues.some(issue => issue.path === 'workspaces.0.proxy'),
   )
+})
+
+test('admin channel registration uses rpc.handle when the Connection provides it', () => {
+  const calls = []
+  const disposer = () => {}
+  const scope = {
+    connection: {
+      rpc: { handle: (channel, handler) => { calls.push(['handle', channel, handler]); return disposer } },
+      register: () => { throw new Error('register must not be used when rpc.handle works') },
+    },
+  }
+  const handler = () => {}
+  assert.equal(registerAdminChannel(scope, '/workspace-superagent-admin', handler), disposer)
+  assert.deepEqual(calls, [['handle', '/workspace-superagent-admin', handler]])
+})
+
+test('admin channel registration falls back to connection.register on DSH 0.2.2', () => {
+  const calls = []
+  const disposer = () => {}
+  const scope = {
+    connection: {
+      rpc: { handle: () => { throw new Error('cannot get property "webServer" without inject') } },
+      register: (owner, channel, handler) => { calls.push([owner, channel, handler]); return disposer },
+    },
+  }
+  const handler = () => {}
+  assert.equal(registerAdminChannel(scope, '/workspace-superagent-admin', handler), disposer)
+  assert.deepEqual(calls, [[scope, '/workspace-superagent-admin', handler]])
+})
+
+test('admin channel registration rethrows when neither registration path is available', () => {
+  const scope = { connection: { rpc: { handle: () => { throw new Error('boom') } } } }
+  assert.throws(() => registerAdminChannel(scope, '/workspace-superagent-admin', () => {}), /boom/)
 })

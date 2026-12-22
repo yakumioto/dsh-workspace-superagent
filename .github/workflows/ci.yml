@@ -18,3 +18,39 @@ jobs:
       - run: npm test
       - name: Lint
         run: npm run lint
+
+  dsh-compat:
+    name: DSH ${{ matrix.dsh }} compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # smanx/deepseek-harness publishes no stable 0.2.2/0.3.0 tags; the
+        # devtools-min variants carry the same DSH version plus pnpm, which
+        # `dsh plugin add` requires.
+        dsh:
+          - 0.2.2-rc.5
+          - 0.3.0-rc.4
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify plugin in smanx/deepseek-harness:devtools-min-${{ matrix.dsh }}
+        env:
+          DSH_VERSION: ${{ matrix.dsh }}
+          DSH_COMPAT_LOGS: ${{ runner.temp }}/dsh-compat-${{ matrix.dsh }}
+        run: |
+          mkdir -p "$DSH_COMPAT_LOGS"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src:ro" \
+            -v "$DSH_COMPAT_LOGS:/logs" \
+            -e DSH_VERSION \
+            --entrypoint bash \
+            "smanx/deepseek-harness:devtools-min-${DSH_VERSION}" \
+            /src/.github/scripts/dsh-compat.sh
+      - name: Upload compatibility logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dsh-compat-${{ matrix.dsh }}-logs
+          path: ${{ runner.temp }}/dsh-compat-${{ matrix.dsh }}
+          if-no-files-found: ignore
