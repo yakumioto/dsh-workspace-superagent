@@ -2,6 +2,7 @@
 
 Date: 2026-12-22 · Status: accepted · Stage: post-merge cleanup follow-up (issue #51)
 Amends: ADR 0002 §8 (worktree reclamation)
+Amended by: ADR 0018 (every worktree has a lifecycle end; base snapshots are reclaimed)
 
 ## Context
 
@@ -26,7 +27,9 @@ points at this directory`. Two causes:
    protect their directory.
 3. **Reclaim is re-evaluated when a Session is disposed**, and a periodic
    reclaim sweep exists as a fallback so a worktree blocked once is
-   reconsidered without a new Run end or event.
+   reconsidered without a new Run end or event. The sweep also runs
+   `git worktree prune`, adopts plugin directories that have no durable record
+   and reclaims them under the rules of ADR 0018.
 
 ## Consequences
 

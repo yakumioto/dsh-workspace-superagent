@@ -1,0 +1,426 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createCommandRunner } from '../lib/util/command.js'
+import { createWorktreeManager, WORKTREE_RETENTION_MS } from '../lib/core/worktrees.js'
+import { createRepo } from '../lib/store/repo.js'
+import { createService } from '../lib/core/service.js'
+
+const baseRun = createCommandRunner({ get: () => undefined }, process.cwd())
+
+async function git(cwd, ...args) {
+  const result = await baseRun(['git', ...args], { cwd })
+  if (result.code !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`)
+  return result.stdout.trim()
+}
+
+function memoryDomain() {
+  const tables = new Map()
+  const table = name => {
+    if (!tables.has(name)) tables.set(name, new Map())
+    const m = tables.get(name)
+    return {
+      get: k => m.get(k), entries: () => m.entries(), keys: () => m.keys(), get size() { return m.size },
+      async put(k, v) { m.set(k, v) }, async delete(k) { return m.delete(k) },
+    }
+  }
+  return { name: 'test', table, async close() {} }
+}
+
+function bindingFor(workspace, workspaceId = 'w1') {
+  return {
+    workspaceId, workspacePath: workspace, enabled: true, createdAt: 't',
+    project: { forge: 'github', host: 'github.com', repository: 'o/r' },
+    policy: {
+      triggerLabels: [], allowedIdentities: [], maxConcurrency: 2, retryLimit: 3,
+      agentPreset: 'standard', worktreeDir: '.worktrees', baseBranch: 'main',
+    },
+  }
+}
+
+async function makeFixture() {
+  const root = await mkdtemp(join(tmpdir(), 'wsa-worktree-lifecycle-'))
+  const remote = join(root, 'remote.git')
+  const workspace = join(root, 'workspace')
+  await git(root, 'init', '--bare', '-q', remote)
+  await git(root, 'clone', '-q', remote, workspace)
+  await git(workspace, 'config', 'user.email', 'test@example.com')
+  await git(workspace, 'config', 'user.name', 'Test')
+  await writeFile(join(workspace, 'file.txt'), 'v1\n')
+  await git(workspace, 'add', 'file.txt')
+  await git(workspace, 'commit', '-m', 'v1')
+  await git(workspace, 'branch', '-M', 'main')
+  await git(workspace, 'push', '-q', '-u', 'origin', 'main')
+  await git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+  const other = join(root, 'other')
+  await git(root, 'clone', '-q', remote, other)
+  await git(other, 'config', 'user.email', 'test@example.com')
+  await git(other, 'config', 'user.name', 'Test')
+  const advance = async (content) => {
+    await writeFile(join(other, 'file.txt'), content)
+    await git(other, 'commit', '-qam', `update ${content}`)
+    await git(other, 'push', '-q', 'origin', 'main')
+    return await git(other, 'rev-parse', 'HEAD')
+  }
+  return { root, remote, workspace, other, advance, cleanup: () => rm(root, { recursive: true, force: true }) }
+}
+
+function worktreesInMain(fixture) {
+  return git(fixture.workspace, 'worktree', 'list', '--porcelain')
+}
+
+async function waitFor(predicate, timeoutMs = 2000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (await predicate()) return true
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  return false
+}
+
+test('IM Session dispose reclaims its base snapshot', async () => {
+  const fixture = await makeFixture()
+  try {
+    const { service, created, emit, send } = await makeImService(fixture.workspace)
+    await send('m1', 'what is on main?')
+    assert.equal(created.length, 1)
+    const [record] = [...service.repo.worktrees.entries()].map(([, value]) => value).filter(w => w.baseSnapshot)
+    assert.ok(record)
+    assert.match(await worktreesInMain(fixture), new RegExp(record.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    emit('session/event', created[0].agent.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    assert.ok(await waitFor(() => service.repo.worktrees.get(record.worktreeId)?.state === 'reclaimed'),
+      `state was ${service.repo.worktrees.get(record.worktreeId)?.state}`)
+    assert.equal(await waitFor(async () => !(await worktreesInMain(fixture)).includes(record.path)), true)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a base snapshot shared by live IM Sessions is reclaimed only after the last one releases it', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const first = await manager.ensureBaseSnapshot(binding, { throttleMs: 0, holder: 's1' })
+    const second = await manager.ensureBaseSnapshot(binding, { throttleMs: 0, holder: 's2' })
+    assert.equal(first.ok, true)
+    assert.equal(first.path, second.path)
+    const record = repo.worktrees.get(`${binding.workspaceId}|base@${first.commit}`)
+    await manager.reclaimWorkspace(binding)
+    assert.equal(repo.worktrees.get(record.worktreeId).state, 'unknown')
+    assert.match(await worktreesInMain(fixture), new RegExp(record.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    manager.releaseSnapshot(binding.workspaceId, 's1')
+    await manager.reclaimWorkspace(binding)
+    assert.equal(repo.worktrees.get(record.worktreeId).state, 'unknown')
+    manager.releaseSnapshot(binding.workspaceId, 's2')
+    await manager.reclaimWorkspace(binding)
+    assert.equal(repo.worktrees.get(record.worktreeId).state, 'reclaimed')
+    assert.ok(!(await worktreesInMain(fixture)).includes(record.path))
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a clean worktree is retained inside the retention window and reclaimed after it', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const ticket = { ticketId: `${binding.workspaceId}|o/r|issue|7`, objectType: 'issue', number: 7, repository: 'o/r', labels: [] }
+    const tree = await manager.ensure(binding, ticket, 'agent/issue-7', undefined)
+    await repo.worktrees.put(tree.worktreeId, { ...repo.worktrees.get(tree.worktreeId), ticketId: ticket.ticketId })
+    await repo.tickets.put(ticket.ticketId, { ...ticket, workspaceId: binding.workspaceId, state: 'needs_human', externalState: 'open' })
+    const recent = new Date().toISOString()
+    await repo.runs.put('run-1', {
+      runId: 'run-1', workspaceId: binding.workspaceId, ticketId: ticket.ticketId,
+      status: 'failed', branch: 'agent/issue-7', worktreeId: tree.worktreeId,
+      startedAt: recent, endedAt: recent,
+    })
+    let outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
+    assert.equal(outcome.state, 'retained')
+    assert.match(outcome.reason, /retention window/)
+    const old = new Date(Date.now() - WORKTREE_RETENTION_MS - 1000).toISOString()
+    await repo.runs.put('run-1', { ...repo.runs.get('run-1'), endedAt: old, startedAt: old })
+    outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
+    assert.equal(outcome.state, 'reclaimed')
+    assert.ok(!(await worktreesInMain(fixture)).includes(tree.path))
+    // The branch ref survives: committed work is never lost.
+    assert.equal(await git(fixture.workspace, 'rev-parse', '--verify', 'refs/heads/agent/issue-7'), await git(fixture.workspace, 'rev-parse', 'agent/issue-7'))
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a dirty unpublished worktree is never reclaimed', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const ticket = { ticketId: `${binding.workspaceId}|o/r|issue|8`, objectType: 'issue', number: 8, repository: 'o/r', labels: [] }
+    const tree = await manager.ensure(binding, ticket, 'agent/issue-8', undefined)
+    await writeFile(join(tree.path, 'file.txt'), 'uncommitted\n')
+    await repo.tickets.put(ticket.ticketId, { ...ticket, workspaceId: binding.workspaceId, state: 'closed', externalState: 'closed' })
+    const old = new Date(Date.now() - WORKTREE_RETENTION_MS - 1000).toISOString()
+    await repo.runs.put('run-2', {
+      runId: 'run-2', workspaceId: binding.workspaceId, ticketId: ticket.ticketId,
+      status: 'failed', branch: 'agent/issue-8', worktreeId: tree.worktreeId,
+      startedAt: old, endedAt: old,
+    })
+    const outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
+    assert.equal(outcome.state, 'retained')
+    assert.equal(await readFile(join(tree.path, 'file.txt'), 'utf8'), 'uncommitted\n')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a closed release version PR reclaims the release worktree; an open one keeps it', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const releaseTicket = {
+      ticketId: `${binding.workspaceId}|release:pr:9`, objectType: 'pr', number: 0, repository: 'o/r',
+      labels: [], source: { kind: 'release' },
+    }
+    const branch = 'release/v0.17.0'
+    const tree = await manager.ensure(binding, releaseTicket, branch, undefined)
+    const prTicketId = `${binding.workspaceId}|o/r|pr|9`
+    await repo.tickets.put(prTicketId, {
+      ticketId: prTicketId, workspaceId: binding.workspaceId, objectType: 'pr', number: 9, repository: 'o/r',
+      state: 'tracking', externalState: 'open', branch, labels: [], links: [],
+    })
+    let outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
+    assert.equal(outcome.state, 'retained')
+    assert.match(outcome.reason, /release PR is still open/)
+    await repo.tickets.put(prTicketId, {
+      ...repo.tickets.get(prTicketId), state: 'closed', externalState: 'closed',
+    })
+    // A release record still in flight does not hold the tree once its PR is
+    // closed: the retry tick starts a fresh Run that recreates it.
+    await repo.releases.put('release:1', {
+      releaseId: 'release:1', workspaceId: binding.workspaceId, state: 'version_pr',
+      versionPrBranch: branch, items: [],
+    })
+    outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
+    assert.equal(outcome.state, 'reclaimed')
+    assert.ok(!(await worktreesInMain(fixture)).includes(tree.path))
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('an unmerged-closed issue worktree and a legacy no_release release worktree are reclaimed', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const issueTicket = {
+      ticketId: `${binding.workspaceId}|o/r|issue|63`, objectType: 'issue', number: 63, repository: 'o/r', labels: [],
+    }
+    const issueTree = await manager.ensure(binding, issueTicket, 'agent/issue-63', undefined)
+    await repo.tickets.put(issueTicket.ticketId, { ...issueTicket, workspaceId: binding.workspaceId, state: 'closed', externalState: 'closed', branch: 'agent/issue-63' })
+    const prTicketId = `${binding.workspaceId}|o/r|pr|65`
+    await repo.tickets.put(prTicketId, {
+      ticketId: prTicketId, workspaceId: binding.workspaceId, objectType: 'pr', number: 65, repository: 'o/r',
+      state: 'closed', externalState: 'closed', branch: 'agent/issue-63', labels: [], links: [], updatedAt: 't',
+    })
+    const issueOutcome = await manager.evaluateReclaim(binding, repo.worktrees.get(issueTree.worktreeId))
+    assert.equal(issueOutcome.state, 'reclaimed')
+    assert.ok(!(await worktreesInMain(fixture)).includes(issueTree.path))
+
+    // Legacy shape: a release tree from a window that closed as no_release
+    // whose version PR was closed unmerged.
+    const releaseBranch = 'release/v0.16.1'
+    const releaseTicket = {
+      ticketId: `${binding.workspaceId}|release:pr:86`, objectType: 'pr', number: 0, repository: 'o/r',
+      labels: [], source: { kind: 'release' },
+    }
+    const releaseTree = await manager.ensure(binding, releaseTicket, releaseBranch, undefined)
+    const releasePrId = `${binding.workspaceId}|o/r|pr|87`
+    await repo.tickets.put(releasePrId, {
+      ticketId: releasePrId, workspaceId: binding.workspaceId, objectType: 'pr', number: 87, repository: 'o/r',
+      state: 'closed', externalState: 'closed', branch: releaseBranch, labels: [], links: [], updatedAt: 't',
+    })
+    await repo.releases.put('release:legacy', {
+      releaseId: 'release:legacy', workspaceId: binding.workspaceId, state: 'no_release', items: [],
+    })
+    const releaseOutcome = await manager.evaluateReclaim(binding, repo.worktrees.get(releaseTree.worktreeId))
+    assert.equal(releaseOutcome.state, 'reclaimed')
+    assert.ok(!(await worktreesInMain(fixture)).includes(releaseTree.path))
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('the periodic sweep reclaims historical leftovers: unflagged snapshots, dead-session holds and unrecorded directories', async () => {
+  const fixture = await makeFixture()
+  try {
+    const { service } = await makeImService(fixture.workspace, { readinessPollMs: 20 })
+    const binding = service.repo.bindingOf('w1')
+    const repo = service.repo
+    // A legacy snapshot record without the baseSnapshot flag.
+    const head = await git(fixture.workspace, 'rev-parse', 'origin/main')
+    const legacyPath = join(fixture.workspace, '.worktrees', `base-${head.slice(0, 12)}`)
+    await git(fixture.workspace, 'worktree', 'add', '--detach', legacyPath, head)
+    await repo.worktrees.put(`${binding.workspaceId}|base@${head}`, {
+      worktreeId: `${binding.workspaceId}|base@${head}`, workspaceId: binding.workspaceId,
+      repository: 'o/r', path: legacyPath, branch: `detached@${head.slice(0, 12)}`, baseCommit: head,
+      detached: true, state: 'retained', reclaimReason: 'branch is not delivered (no merged PR)',
+      createdAt: 't', updatedAt: 't',
+    })
+    // A worktree held by a Session that disappeared long ago.
+    const deadPath = join(fixture.workspace, '.worktrees', 'issue-99')
+    await git(fixture.workspace, 'worktree', 'add', '-b', 'agent/issue-99', deadPath, 'origin/main')
+    await repo.worktrees.put(`${binding.workspaceId}|agent/issue-99`, {
+      worktreeId: `${binding.workspaceId}|agent/issue-99`, workspaceId: binding.workspaceId,
+      repository: 'o/r', path: deadPath, branch: 'agent/issue-99', baseCommit: head,
+      ticketId: `${binding.workspaceId}|o/r|issue|99`,
+      state: 'unknown', reclaimReason: 'a live Session still points at this directory', createdAt: 't', updatedAt: 't',
+    })
+    await repo.tickets.put(`${binding.workspaceId}|o/r|issue|99`, {
+      ticketId: `${binding.workspaceId}|o/r|issue|99`, workspaceId: binding.workspaceId,
+      objectType: 'issue', number: 99, repository: 'o/r', state: 'closed', externalState: 'closed',
+      branch: 'agent/issue-99', labels: [], links: [],
+    })
+    // A plugin directory with a git registration but no durable record.
+    const orphanPath = join(fixture.workspace, '.worktrees', 'issue-98')
+    await git(fixture.workspace, 'worktree', 'add', '-b', 'agent/issue-98', orphanPath, 'origin/main')
+    // The abandoned directory predates the retention window.
+    const old = new Date(Date.now() - WORKTREE_RETENTION_MS - 1000)
+    await utimes(orphanPath, old, old)
+    await service.start()
+    try {
+      assert.ok(await waitFor(async () => {
+        const list = await worktreesInMain(fixture)
+        return !list.includes(legacyPath) && !list.includes(deadPath) && !list.includes(orphanPath)
+      }), await worktreesInMain(fixture))
+    } finally {
+      await service.stop()
+    }
+    assert.equal(repo.worktrees.get(`${binding.workspaceId}|base@${head}`).state, 'reclaimed')
+    assert.equal(repo.worktrees.get(`${binding.workspaceId}|agent/issue-99`).state, 'reclaimed')
+    const adopted = [...repo.worktrees.entries()].map(([, value]) => value).find(w => w.path === orphanPath)
+    assert.equal(adopted?.state, 'reclaimed')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+async function makeImService(workspacePath, { readinessPollMs = 0 } = {}) {
+  const domain = memoryDomain()
+  const workspace = {
+    id: 'w1', path: workspacePath, sessionIds: [],
+    async attachSession() {}, async detachSession() {},
+  }
+  const created = []
+  const live = new Map()
+  const listeners = new Map()
+  const emit = (type, ...args) => { for (const fn of [...(listeners.get(type) ?? [])]) fn(...args) }
+  const services = {
+    agents: {
+      get: id => live.get(id),
+      list: () => [...live.values()],
+      create: async ({ sessionId, meta }) => {
+        const record = { id: sessionId, meta, prompt: '', disposed: false }
+        const agent = {
+          id: sessionId,
+          session: { id: sessionId },
+          followup: message => { record.prompt = message.content.map(part => part.text ?? '').join('\n') },
+          cancel: () => emit('session/event', agent.session, { type: 'turn/end', data: { reason: { kind: 'cancelled' } } }),
+        }
+        record.agent = agent
+        live.set(sessionId, agent)
+        created.push(record)
+        return {
+          agent,
+          dispose: async () => {
+            record.disposed = true
+            live.delete(sessionId)
+            emit('session/disposed', agent.session)
+          },
+        }
+      },
+    },
+    sessionController: { create: async () => ({ sessionId: 'unused' }), resolveAgent: async () => ({ agent: {} }) },
+    workingDirectory: { get: () => undefined, set: async () => {} },
+    agentPresets: { list: async () => [], mount: async () => {} },
+    workspaceRegistry: { create: async () => workspace, get: id => (id === 'w1' ? workspace : undefined) },
+    subprocess: fakeSubprocess(),
+  }
+  const ctx = {
+    ...services,
+    get(name) { return services[name] },
+    on(type, fn) {
+      const list = listeners.get(type) ?? []
+      list.push(fn)
+      listeners.set(type, list)
+      return () => listeners.set(type, list.filter(f => f !== fn))
+    },
+    logger: { info() {} },
+    storageDomain: { open: async () => domain },
+  }
+  const adapter = {
+    platform: 'dingtalk', async start() {}, async stop() {}, async send() { return { messageId: 'm' } }, status: () => 'running',
+  }
+  const config = {
+    pollIntervalMs: 0, readinessPollMs,
+    workspaces: [{
+      workspacePath, repository: 'o/r', forge: 'github',
+      bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', enabled: true },
+    }],
+  }
+  const service = await createService({ ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]) })
+  await service.syncBindings()
+  await service.repo.grants.put('grant:u1', {
+    grantId: 'grant:u1', workspaceId: 'w1', type: 'user', targetId: 'u1', createdAt: new Date().toISOString(),
+  })
+  const send = async (key, text) => service.handleInbound({
+    key, platform: 'dingtalk', botId: 'b1', conversation: { id: 'c1', type: 'dm' },
+    sender: { platformUserId: 'u1', displayName: 'Alice' }, text,
+    replyTarget: { kind: 'dingtalk' }, receivedAt: new Date().toISOString(),
+  })
+  return { service, created, emit, send, workspace }
+}
+
+// The host subprocess seam runs real git for the fixture worktrees.
+function fakeSubprocess() {
+  return {
+    spawn({ argv, cwd, env, signal }) {
+      const { spawn } = process.getBuiltinModule?.('node:child_process') ?? {}
+      let child = null
+      let stdout = ''
+      let stderr = ''
+      let done
+      if (spawn) {
+        child = spawn(argv[0], argv.slice(1), {
+          cwd, stdio: ['ignore', 'pipe', 'pipe'],
+          ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+        })
+        child.stdout.on('data', chunk => { stdout += chunk })
+        child.stderr.on('data', chunk => { stderr += chunk })
+        done = new Promise(resolve => {
+          child.on('error', error => resolve({ exitCode: -1, error }))
+          child.on('close', code => resolve({ exitCode: code ?? -1 }))
+        })
+        signal?.addEventListener?.('abort', () => { try { child.kill('SIGKILL') } catch {} })
+      } else {
+        done = Promise.resolve({ exitCode: -1 })
+      }
+      return {
+        done,
+        collected: {
+          stdout: { readFrom: () => ({ text: stdout }) },
+          stderr: { readFrom: () => ({ text: stderr }) },
+        },
+      }
+    },
+  }
+}

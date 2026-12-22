@@ -187,7 +187,7 @@ export interface ImAdapter {
 
 **Worktree 选择**：插件自管 `git worktree add .worktrees/<slug> -b <branch>`，不依赖 `dsh-experimental-worktree`（宿主调研 §2.3 列出的 5 条差距）。`workingDirectory.set` 要求活的 `Agent`，因此 Worker 的 set 必须在创建后、发出 prompt 之前完成。**阶段 0 实测**：插件侧 `ctx.subprocess.spawn` 建 worktree、`workingDirectory.set` 迁入后 `sandboxPolicy.resolve()` 的 `workspaceRoot` 同步迁移，沙箱内 `git add`/`git commit` 成功（`dsh-sandbox-policy-git` 自动为 linked worktree 注册共享 git 目录写权限）；`.worktrees/` 写进 `.git/info/exclude` 可保持主目录 `git status` 干净。不要依赖 `git config --worktree`（未启用 `extensions.worktreeConfig` 时会报 `--worktree cannot be used with multiple working trees`）。
 
-**Base 分支同步**（ADR 0017）：插件从不 `pull` / `checkout` / `reset` 用户的工作区检出。准备 work Run 的 worktree 前总会经工作区 `proxy` 执行 `git fetch origin <baseBranch>`，同一工作区的在途 fetch 共用一个 Promise（并发 Run 不会竞争共享的 `.git`）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交并写入 Run 与 Worktree 记录；复用已有分支的 worktree 也执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base，便于合并最新 base。fetch 失败时记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run/Worktree 记录与 Worker 提示词，绝不静默当作成功。IM 临时 Session 启动时同样 fetch（同一工作区 60 秒内复用结果），并采用快照 worktree 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree；Session 的 `cwd` 仍是工作区路径（保持 Workspace 成员规则），提示词给出快照路径、工作区本地 `HEAD` 与 `origin/<baseBranch>` 的 ahead/behind 关系。快照按 commit 寻址，刷新不会改动旧快照；同一工作区的快照刷新用锁串行。快照不会被自动回收。
+**Base 分支同步**（ADR 0017）：插件从不 `pull` / `checkout` / `reset` 用户的工作区检出。准备 work Run 的 worktree 前总会经工作区 `proxy` 执行 `git fetch origin <baseBranch>`，同一工作区的在途 fetch 共用一个 Promise（并发 Run 不会竞争共享的 `.git`）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交并写入 Run 与 Worktree 记录；复用已有分支的 worktree 也执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base，便于合并最新 base。fetch 失败时记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run/Worktree 记录与 Worker 提示词，绝不静默当作成功。IM 临时 Session 启动时同样 fetch（同一工作区 60 秒内复用结果），并采用快照 worktree 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree；Session 的 `cwd` 仍是工作区路径（保持 Workspace 成员规则），提示词给出快照路径、工作区本地 `HEAD` 与 `origin/<baseBranch>` 的 ahead/behind 关系。快照按 commit 寻址，刷新不会改动旧快照；同一工作区的快照刷新用锁串行。每个 IM Session 结束并 dispose 后释放对快照的持有，最后一个持有者释放且快照干净、无存活 Session 指向时自动回收（ADR 0018）。
 
 **释放会话的已知缺口**（宿主调研 §9-1）：`AgentHandle.dispose()` 会「停循环、等退出、注销 agent、从 store 移除 session」。Run 的权威记录在插件自己的 storage domain 里，不依赖会话日志持久；会话日志在 dispose 之后是否仍可读由 E2 验证，不作为设计前提。
 
@@ -296,7 +296,7 @@ RunRunner：
 ### 5.5 Worktree 回收
 
 - 判定条件（需求 §6.1）：相关分支已交付（PR 合并或明确关闭且无需保留）、无在途写入（无 `running` Run、无锁）、无未保存改动、无其他依赖票据。
-- 失败、取消、未合并关闭、状态不明 → `retained`/`unknown`，保留现场；**不**强制清理、**不**自动删除未合并分支。
+- 每个插件自管 worktree 都有生命周期终点（ADR 0018）：合并交付、未合并关闭、失败分支超过保留期（`WORKTREE_RETENTION_MS`，7 天）、review/release PR 关闭或发布完成、无 IM Session 持有的 base 快照时回收；脏树、被存活 Session 指向、PR/发布仍在进行中 → `retained`/`unknown`。**不**强制清理、**不**删除分支 ref。
 - 回收前确认没有活 Session 还指向该目录（`dsh-working-directory` 在目录消失时会回退到原始项目，需求禁止自动回退主目录，宿主调研 §9-7）。**阶段 0 实测**：删掉执行目录后 `workingDirectory.ensure(agent)` 返回 header cwd（主项目 `/tmp/e0-work/main`），并追加 `workspace-root/change` 与一条「working directory is now ...」通知；所以回收前必须先 `dispose()` 指向该目录的 Worker，再做检查。
 - `/.worktrees/` 用 Git 本地排除规则忽略；主项目的搜索/索引/构建/文件监听另做验证。
 
@@ -436,7 +436,7 @@ RunRunner：
 > - 锁与并发：Ticket/分支锁覆盖 `queued`+`running`，`maxConcurrency` 改为排队而非拒绝（观测到 2 并发）；Run 结束时该 Ticket 的挂起事件合并为下一轮 Run。
 > - 重启：`running` Run 置 `interrupted`（Ticket `needs_human`），未确认的 PR 创建 intent 先查平台（确认则关联，否则 `unknown`）；未投递 IM 消息重启后重放；`queued` Run 继续排队。
 > - 失败上限：`failed` 与非 `waiting` 的 `unverified` 计入 `retryLimit`，到限置 `needs_human`；`waiting` 报告不耗重试。
-> - 目录回收：分支已合并、无在途 Run、无活 Session 指向该目录、`git status` 干净、无其他开放票据依赖时用 `git worktree remove`（不用 `--force`）回收；未合并关闭、失败、脏目录、目录丢失、活 Session 均保留现场并记原因。
+> - 目录回收（ADR 0018）：生命周期结束后，在无在途 Run、无活 Session 指向该目录、`git status` 干净、无其他开放票据依赖时用 `git worktree remove`（不用 `--force`，先 `git worktree prune`）回收；未合并关闭、失败超过保留期、释放后的 base 快照、目录缺失的记录都会被回收；脏目录和活 Session 保留现场并记原因。
 > 未覆盖：真实 GitHub API；真实钉钉网关（阶段 0 已验）；多实例并发。
 
 ### 阶段 3 · 三平台兼容性验收
