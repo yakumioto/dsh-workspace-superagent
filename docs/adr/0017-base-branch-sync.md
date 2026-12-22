@@ -1,6 +1,7 @@
 # ADR 0017 — Sync the base branch before Runs and IM Sessions without touching the user's checkout
 
 Date: 2026-12-22 · Status: accepted · Stage: base branch sync (issue #81)
+Amended by: ADR 0018 (base snapshots are reclaimed after their last IM Session is disposed)
 
 ## Context
 
@@ -61,9 +62,10 @@ membership rule.
   prompt.
 - IM Sessions answer from a fresh snapshot without changing their cwd or their
   Workspace membership.
-- Base snapshots are not automatically reclaimed: they may accumulate under
-  `.worktrees/` as clean detached trees. This is the cost of never mutating a tree a
-  live Session may be reading; they can be removed manually when no Session uses them.
+- Base snapshots are reclaimed once every IM Session reading them has been
+  disposed (ADR 0018); a snapshot that is still held by a live IM Session is never
+  removed, so the content-addressed snapshot rule is preserved without
+  accumulation under `.worktrees/`.
 - "Read-only snapshot" describes how the Session is told to use the tree; it is not
   a technical restriction, because every Session runs with full access.
 - Fetching updates only `origin/<baseBranch>`; the user's checked-out branch, index

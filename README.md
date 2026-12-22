@@ -177,7 +177,7 @@ IM 触发的临时 Session 回答问题、搜索/读取 Issue、创建 Issue（`
 插件从不 `pull`、`checkout` 或 `reset` 用户自己的工作区检出（它可能有未提交改动或位于其他分支）；只在需要时经工作区 `proxy` 执行 `git fetch origin <baseBranch>` 更新 `origin/<baseBranch>` 引用：
 
 - **Work Run**：准备 worktree 前总会 fetch（同一工作区的并发 fetch 合并为同一个在途请求）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交，并写入 Run 与 Worktree 记录；复用已有分支的 worktree 时同样执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base commit，便于先合并最新 base。fetch 失败不会当作成功：记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run 与 Worktree 记录及 Worker 提示词。
-- **IM 临时 Session**：启动时 fetch（同一工作区 60 秒内复用上一次结果），采用**快照 worktree** 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree。Session 的 `cwd` 仍是工作区路径，提示词给出快照路径、工作区本地 `HEAD`、`origin/<baseBranch>` 及两者的 ahead/behind 关系，会话从快照读取最新 base 的代码。快照按 commit 寻址，刷新到新 base 不会改动旧快照；同一工作区的并发快照刷新按工作区加锁串行。fetch 失败或快照创建失败时提示词明确说明对应失败、工作区可能已过期。
+- **IM 临时 Session**：启动时 fetch（同一工作区 60 秒内复用上一次结果），采用**快照 worktree** 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree。Session 的 `cwd` 仍是工作区路径，提示词给出快照路径、工作区本地 `HEAD`、`origin/<baseBranch>` 及两者的 ahead/behind 关系，会话从快照读取最新 base 的代码。快照按 commit 寻址，刷新到新 base 不会改动旧快照；同一工作区的并发快照刷新按工作区加锁串行。每个 IM Session 结束并 dispose 后释放对快照的持有，最后一个持有者释放且快照干净、没有存活 Session 指向时即被回收。fetch 失败或快照创建失败时提示词明确说明对应失败、工作区可能已过期。
 
 ### Worker 插件工具
 
@@ -193,7 +193,15 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 ### 人工合并
 
-轮询会看到合并/关闭并更新 PR ticket（`closed`/`merged`）；已交付、干净且没有存活 Session（subagent 除外）指向的 worktree 会用 `git worktree remove` 回收（绝不 `--force`）；未合并关闭、失败的 Run、脏树和缺失目录都会保留现场。Worker 派生的 subagent Session 在其 Run 结束时会被排空（drain），绝不占用 worktree；被阻塞的 worktree 会在 Session 被释放时以及周期性回收扫描中重新评估。
+轮询会看到合并/关闭并更新 PR ticket（`closed`/`merged`）。`.worktrees/` 下每个插件自管目录都有生命周期终点，在终点到达且安全时用 `git worktree remove` 回收（绝不 `--force`，删除前先 `git worktree prune`）：
+
+- **Worker worktree**：分支已交付（合并的 PR）直接回收；PR 关闭未合并、对应 Issue 已关闭（无 PR）时回收（提交已保存在分支 ref 上）；失败或未推送且 Issue 仍打开的 worktree 在保留期内保留现场（`WORKTREE_RETENTION_MS`，7 天，提供重试/检查的机会），超过保留期后回收。任何脏树（有未提交改动）永不回收，分支 ref 也从不删除。
+- **Review worktree**：被评审的 PR 合并或关闭后回收。
+- **Release worktree**：版本同步 PR 合并并完成发布（`released`/`no_release`/`blocked`）后回收；版本 PR 被关闭（未合并）时回收，下一次重试的 Run 会重建目录；版本 PR 仍打开时保留。
+- **Base 快照**：最后一个读取它的 IM Session 结束（dispose）后回收；还有存活 IM Session 指向同一快照时保留。
+- **历史遗留**：周期回收扫描（以及 Run 结束、Session dispose、合并/关闭事件）会为 `.worktrees/` 下已有 git 注册但缺少持久记录的目录补建记录（`createdAt` 取目录 mtime），并按上述规则回收；旧版本遗留的目录无需手工删除。目录缺失的记录在 `git worktree prune` 后标记为 `reclaimed`。
+
+回收始终保持安全约束：没有排队/运行中的 Run、没有存活 Session（subagent 除外）指向该目录、没有未提交改动、没有依赖该分支的其他 open ticket，`git worktree remove` 拒绝时保留并标记 `unknown`。Worker 派生的 subagent Session 在其 Run 结束时会被排空（drain），绝不占用 worktree；被阻塞的 worktree 会在 Session 被释放时以及周期性回收扫描中重新评估。
 
 ### 合并后发布
 

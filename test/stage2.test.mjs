@@ -353,7 +353,7 @@ function tree(repo, state = 'retained', extra = {}) {
   return { worktreeId: 'w1|agent/issue-1', workspaceId: 'w1', repository: 'o/r', path: '/tmp/w1/.worktrees/issue-1', branch: 'agent/issue-1', state, createdAt: 't', updatedAt: 't', ...extra }
 }
 
-test('reclaim: keeps the scene on dirty tree, live session, missing directory and open dependent ticket', async () => {
+test('reclaim: keeps the scene on a dirty tree and a live Session, reclaims a missing directory', async () => {
   for (const [label, setup, expectState] of [
     ['dirty', async (repo) => {
       await repo.tickets.put('pr1', { ticketId: 'pr1', objectType: 'pr', number: 9, repository: 'o/r', branch: 'agent/issue-1', externalState: 'merged', state: 'closed', labels: [], links: [], createdAt: 't', updatedAt: 't' })
@@ -362,7 +362,7 @@ test('reclaim: keeps the scene on dirty tree, live session, missing directory an
     ['in use', async (repo) => {
       await repo.tickets.put('w1|o/r|issue|1', { ticketId: 'w1|o/r|issue|1', objectType: 'issue', number: 1, repository: 'o/r', state: 'closed', labels: [], links: [], createdAt: 't', updatedAt: 't' })
     }, 'unknown'],
-    ['missing', async (repo) => {}, 'unknown'],
+    ['missing', async (repo) => {}, 'reclaimed'],
   ]) {
     const repo = createRepo(memoryDomain())
     await repo.worktrees.put('w1|agent/issue-1', tree(repo))
@@ -405,11 +405,11 @@ test('reclaim: removes only a delivered, clean worktree; no --force', async () =
   assert.ok(!removeCall.argv.includes('--force'))
 })
 
-test('reclaim: an unmerged close keeps the worktree retained', async () => {
+test('reclaim: an unmerged close reclaims a clean worktree (the branch ref survives)', async () => {
   const repo = createRepo(memoryDomain())
   await repo.tickets.put('pr1', { ticketId: 'pr1', objectType: 'pr', number: 9, repository: 'o/r', branch: 'agent/issue-1', externalState: 'closed', state: 'closed', labels: [], links: [], createdAt: 't', updatedAt: 't' })
   await repo.worktrees.put('w1|agent/issue-1', tree(repo))
-  const { run } = fakeRun({
+  const { run, calls } = fakeRun({
     'git rev-parse': { code: 0, stdout: `${'a'.repeat(40)}\n`, stderr: '' },
     'git status': { code: 0, stdout: '', stderr: '' },
   })
@@ -417,8 +417,10 @@ test('reclaim: an unmerged close keeps the worktree retained', async () => {
   const rec = { ...tree(repo), path: '/tmp' }
   await repo.worktrees.put(rec.worktreeId, rec)
   const res = await manager.evaluateReclaim(binding, rec)
-  assert.equal(res.state, 'retained')
-  assert.match(res.reason, /not delivered/)
+  assert.equal(res.state, 'reclaimed')
+  const removeCall = calls.find(c => c.argv[0] === 'git' && c.argv[1] === 'worktree' && c.argv[2] === 'remove')
+  assert.ok(removeCall)
+  assert.ok(!removeCall.argv.includes('--force'))
 })
 
 test('events: a conflict detected for a superseded head never starts a repair Run', async () => {

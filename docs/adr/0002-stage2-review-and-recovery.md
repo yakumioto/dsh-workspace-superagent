@@ -1,6 +1,7 @@
 # ADR 0002 — Stage 2: independent review and anomalies
 
 Date: 2026-12-19 · Status: accepted · Stage: 2 (external PR review, events, recovery, reclamation)
+Amended by: ADR 0012 (transient Sessions), ADR 0018 (worktree lifecycle ends)
 
 ## Context
 
@@ -15,7 +16,7 @@ Stage 1 ran one internal flow end to end. Stage 2 adds requirement §8 stage 3: 
 5. **Locks include queued Runs.** A Ticket lock is any `queued`/`running` Run on that ticket; a branch lock is any `queued`/`running` Run on the same branch. Another Run on the same ticket or branch waits. `maxConcurrency` no longer denies admission: the Run is created `queued` and the pump runs it when a slot frees. Pending events for one ticket are merged into one next Run whose `triggerEventIds` lists every contributing event.
 6. **Crash recovery never assumes completion.** On start, every `running` Run becomes `interrupted` (the ticket becomes `needs_human`, never auto-retried); unconfirmed PR-creation intents are looked up with `findPrForBranch` (confirmed → link the PR; unconfirmed → `unknown`), unconfirmed comments stay `unknown`. `queued` Runs stay queued. Pending inbound IM messages are re-delivered to a fresh temporary Session.
 7. **Failure limits and waiting.** `failed` and non-waiting `unverified` Runs count toward `retryLimit`; a Worker reporting `waiting` does not. Once the count reaches the limit the ticket is `needs_human` with a reason; an interrupted Run is `needs_human` immediately.
-8. **Worktree reclamation is opt-in-safe.** A worktree is reclaimed only when: its branch has a merged PR (or a review tree whose PR is merged), no queued/running Run uses it, no live Session's working directory is that path (a subagent Session does not count — updated 2026-12-22, ADR 0012), `git status --porcelain` is empty, no other open ticket depends on the branch, and `git worktree remove` (never `--force`) succeeds. Everything else is retained with a reason: dirty, missing directory (`unknown`), unmerged close, failure/cancel, live Session.
+8. **Worktree reclamation is opt-in-safe.** A worktree is reclaimed only when its lifecycle has ended (updated 2026-12-22, ADR 0018: merged PR, PR/Issue closed unmerged, failed branch past the retention window, review/release PR closed or released, unreferenced base snapshot), no queued/running Run uses it, no live Session's working directory is that path (a subagent Session does not count — updated 2026-12-22, ADR 0012), `git status --porcelain` is empty, no other open ticket depends on the branch, and `git worktree remove` (never `--force`) succeeds. Everything else is retained with a reason: dirty, live Session, still-open PR/release.
 
 ## Consequences
 
