@@ -7,7 +7,9 @@ Supersedes: ADR 0008
 >
 > **Trigger update (2026-12-22, issue #77):** the Main Session concept was removed; an IM-triggered temporary Session uses `prompts.im`. Worker and review Session rules below still apply.
 >
-> **Membership update (2026-12-22, issue #80):** every temporary Session, including an IM-triggered one, now follows the deferred membership rule below and joins its Workspace after its first `turn/start`. An IM-triggered Session is titled `SuperAgent IM · <message summary> · <short id>` (the short id is a hash of the inbound key; capped at 80 bytes with the id always kept) so per-message Sessions are distinguishable in the Workspace list.
+> **Membership update (2026-12-22, issue #80):** every temporary Session, including an IM-triggered one, now follows the deferred membership rule below and joins its Workspace after its first `turn/start`. An IM-triggered Session is titled `问答 · <message summary> · <short id>` (the short id is the first 4 hex characters of a hash of the inbound key; capped at 80 bytes with the id always kept) so per-message Sessions are distinguishable in the Workspace list.
+>
+> **Title update (2026-12-22, issue #95):** every plugin Session title is now `类型 · 对象 · 摘要 · 短 id`, with no plugin name: `问答 · <message summary> · <short id>` for IM, `问题 · #<n> · <issue title> · <short id>` for an Issue Worker, `合并 · #<n> · <PR title> · <short id>` for a PR Worker, `评审 · #<n> · <PR title> · <short id>` for a review and `版本 · v<X.Y.Z> · 版本同步 · <short id>` for a release version sync. The short id is the first 4 hex characters of a hash of the Run id (inbound key for IM); only the summary is truncated to fit 80 UTF-8 bytes, ending in `…`.
 
 ## Context
 
@@ -34,9 +36,11 @@ reopen that takeover (issue #9). A Session is blank only until its first turn.
    attached immediately. A Session that was already taken over by a human is
    left alone.
 3. **Every plugin-owned Session gets a readable title through the host title
-   service**: `SuperAgent IM · <message summary> · <short id>` for an IM-triggered
-   Session (the summary is capped and the whole title is truncated at 80 bytes), and
-   `WSA#<n> - <ticket title>` for an Issue Worker, `WSA!<n> - <ticket title>` for a PR Worker.
+   service**: `问答 · <message summary> · <short id>` for an IM-triggered
+   Session, `问题 · #<n> · <issue title> · <short id>` for an Issue Worker,
+   `合并 · #<n> · <PR title> · <short id>` for a PR Worker, `评审 · #<n> · <PR title> · <short id>`
+   for a review and `版本 · v<X.Y.Z> · 版本同步 · <short id>` for a release version sync
+   (issue #95; the summary is capped and the whole title is truncated at 80 bytes).
    An already-set title (for example a human's rename) is never overwritten.
 4. **No separate SuperAgent Workspace.** Keeping Sessions in the repository
    Workspace preserves per-Workspace settings (DSH `workspace-settings`), gives
