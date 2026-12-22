@@ -1,427 +1,258 @@
 # dsh-workspace-superagent
 
-Binds DSH workspaces to Git repositories and IM bots; turns messages into
-Issues, Runs, and pull requests for human review.
+[English](README.en.md) | 简体中文
 
 将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Run 和待人工评审的 Pull Request。
 
-Per-workspace resident development assistant for DeepSeek Harness (DSH 0.3.0-rc.1).
-One DSH Workspace is one Git project. An IM bot talks to that workspace's resident
-**Main Session**; Git Issue events that meet the admission policy trigger a fresh
-**Worker Session** per Run, which works in a plugin-managed worktree and opens a pull
-request. A human always performs the merge.
+这是面向 DeepSeek Harness（DSH 0.3.0-rc.1）的每工作区常驻开发助手。一个 DSH 工作区对应一个 Git 项目：IM 机器人与该工作区的常驻 **Main Session** 对话；满足准入策略的 Git Issue 事件会为一次 Run 创建全新的 **Worker Session**，Worker 在插件管理的 worktree 中工作并创建 Pull Request。合并始终由人完成。
 
-Stage 1: **single platform end-to-end** —
-DingTalk Stream bot → Main Session creates issue → admission → Run → Worker opens
-GitHub PR → review triggers a new Worker on the same branch → human merge.
+核心流程与能力：
 
-Stage 2: **independent review and anomalies** —
-external PR review on a detached tree, PR provenance strictly from the CallIntent ledger
-(receipt-lost merge), event dedupe/stale-version filtering, per-Ticket and per-branch
-locks with a queued concurrency limit, pending-event merge into one next Run, crash
-recovery (interrupted + side-effect reconciliation + inbound replay), failure limit
-and waiting-without-retries, and safe worktree reclamation (never `--force`).
-Stage 3: **three Git platforms** — the same core flow on GitHub (`gh`), GitLab (REST v4)
-and Gitea (REST v1), each with its own ForgePort.
-Stage 4 (this repo's current state): **outbound polling only** — the plugin polls each
-platform's API (`lib/core/poller.js`, `lib/forge/poll-events.js`); there is no inbound webhook
-route and no webhook secret. The per-platform endpoints, limits and rationale are in
-`docs/research/polling-git-platforms.md` and `docs/adr/0005-poll-git-platforms.md`.
+- **端到端主流程**：DingTalk Stream 机器人 → Main Session 创建 Issue → 准入 → Run → Worker 创建 GitHub PR → 评审事件触发同一分支上的新 Worker → 人工合并。
+- **独立评审与异常处理**：在独立树上评审外部 PR；PR 来源严格依据 CallIntent 账本（含回执丢失的合并场景）；事件去重与过期版本过滤；按 Ticket 和分支加锁并限制排队并发；待处理事件合并为下一次 Run；崩溃恢复（中断、副作用核对、入站重放）；失败上限与「等待而不重试」；安全回收 worktree（绝不使用 `--force`）。
+- **三个 Git 平台**：同一套核心流程支持 GitHub（`gh`）、GitLab（REST v4）和 Gitea（REST v1），每个平台各有自己的 ForgePort。
+- **仅出站轮询**：插件主动轮询各平台 API（`lib/core/poller.js`、`lib/forge/poll-events.js`），没有入站 webhook 路由，也不需要 webhook secret。
 
-See `docs/design/workspace-superagent-design.md` for the full design,
-`docs/adr/0002-stage2-review-and-recovery.md` and `docs/adr/0003-three-git-platforms.md`
-for the stage decisions and `docs/research/stage0-host-experiments.md` for the host
-experiments it rests on.
+完整设计见 [docs/design/workspace-superagent-design.md](docs/design/workspace-superagent-design.md)，阶段决策见 [docs/adr/0002-stage2-review-and-recovery.md](docs/adr/0002-stage2-review-and-recovery.md) 与 [docs/adr/0003-three-git-platforms.md](docs/adr/0003-three-git-platforms.md)，宿主实验依据见 [docs/research/stage0-host-experiments.md](docs/research/stage0-host-experiments.md)。轮询端点、限制与理由见 [docs/research/polling-git-platforms.md](docs/research/polling-git-platforms.md) 与 [docs/adr/0005-poll-git-platforms.md](docs/adr/0005-poll-git-platforms.md)。
 
-## Install
+## 安装
 
-The plugin is distributed from this GitHub repository under the public package
-name `@yakumioto/dsh-workspace-superagent`.
-Install it into a DSH profile with the DSH CLI:
+插件以公共包名 `@yakumioto/dsh-workspace-superagent` 从本 GitHub 仓库分发。使用 DSH CLI 将其安装到 DSH profile：
 
 ```
 dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
 ```
 
-Or through the DSH plugin manager (do not edit the profile by hand):
+或者通过 DSH 插件管理器（不要手工编辑 profile）：
 
 ```
 plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })
 ```
 
-The profile records the bundle under its package name
-`@yakumioto/dsh-workspace-superagent` with a floating `github:` dependency.
+profile 会以包名 `@yakumioto/dsh-workspace-superagent` 和浮动的 `github:` 依赖记录该 bundle。
 
-For local development, install the checkout instead:
+本地开发时改为安装检出目录：
 
 ```
 plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
 ```
 
-`package.json` declares `dsh.bundle.patch = ./cordis.patch.yml`, which inserts one Host row
-`workspace-superagent` with an empty `config.workspaces`. Configure workspaces in the
-profile's `cordis.patch.yml` (or on the row) as shown below.
+`package.json` 声明 `dsh.bundle.patch = ./cordis.patch.yml`，插入一个 Host 行 `workspace-superagent`，其 `config.workspaces` 为空。请在 profile 的 `cordis.patch.yml`（或该 Host 行上）按下文配置工作区。
 
-## Update
+### 更新
 
-Installing the plugin again is not an update: with the plugin already installed, DSH
-refuses the same spec as `already-installed`, and a different spelling of the same
-GitHub source (the full URL versus the saved `github:owner/repo`) makes pnpm write the
-saved form back, so DSH cannot tell which package was installed and reports
-`ambiguous-install` ("无法从依赖变更中确定安装了哪一个包"). Nothing was removed, so the
-plugin keeps working. See [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md)
-for the evidence. Update with one of:
+重新安装不等于更新：插件已安装时，DSH 会把同一个 spec 当作 `already-installed` 拒绝；同一 GitHub 来源的另一种写法（完整 URL 与已保存的 `github:owner/repo`）会让 pnpm 把写法归一化回已保存的形式，DSH 无法判断安装了哪个包，会报 `ambiguous-install`（“无法从依赖变更中确定安装了哪一个包”）。此时没有删除任何东西，插件继续可用。证据见 [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md)。任选一种方式更新：
 
-- **DSH plugin manager:** `remove_bundle` the package `@yakumioto/dsh-workspace-superagent`,
-  then `install_bundle` the same spec again.
-- **CLI, for the GitHub install:** `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent`
-  (or `add github:yakumioto/dsh-workspace-superagent`) to re-resolve to the latest default
-  branch commit, then restart DSH or trigger a profile recomposition.
-- **Local `link:` install:** update the source checkout; the changed files are picked up at
-  the next profile recomposition (for example `plugin_manager set_plugin` on the bundle row
-  with `enabled: true`), or restart DSH. If the install path moves, remove the bundle and
-  install it again from the new path.
+- **DSH 插件管理器**：先 `remove_bundle` 包 `@yakumioto/dsh-workspace-superagent`，再用同一 spec `install_bundle`。
+- **CLI（GitHub 安装）**：`dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent`（或 `add github:yakumioto/dsh-workspace-superagent`）重新解析到默认分支最新提交，然后重启 DSH 或触发 profile 重组。
+- **本地 `link:` 安装**：更新源码检出即可；文件改动会在下一次 profile 重组时生效（例如对该 bundle 行执行 `plugin_manager set_plugin` 并设 `enabled: true`），或重启 DSH。若安装路径变化，删除 bundle 后从新路径重新安装。
 
-DSH's plugin-page update action covers registry packages and commit-pinned Git copies only;
-a floating `github:` dependency such as this one has no update button.
+DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副本；像本插件这样的浮动 `github:` 依赖没有更新按钮。
 
-The plugin itself also offers an update: on the configuration page, a **Plugin update**
-section checks the remote repository every 30 minutes (`git ls-remote` HEAD against the
-commit recorded in the profile's `pnpm-lock.yaml`) and, when a newer commit exists,
-**Update now** runs `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent`
-and reloads the plugin through HMR. Only a floating Git install can update this way; a
-local `link:` or commit-pinned install shows "unsupported". The page shows the installed
-and latest commits, the last check time, any failure, and for an available update the
-remote version and update notes (the GitHub Release notes between the installed and latest
-commits, falling back to commit summaries when no Release exists); the update is disabled
-while the configuration form has unsaved changes.
+插件自身也提供更新：配置页的 **插件更新** 区块每 30 分钟检查远程仓库（`git ls-remote` HEAD 与 profile 的 `pnpm-lock.yaml` 记录的 commit 比较），发现新提交时 **立即更新** 会运行 `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 并通过 HMR 重新加载插件。只有浮动的 Git 安装能这样更新；本地 `link:` 或 commit 固定的安装显示“不支持”。页面显示已安装与最新 commit、最近检查时间、失败信息，有可用更新时还显示远程版本与更新说明（取已安装到最新提交之间的 GitHub Release notes，没有 Release 时退回 commit 摘要）；配置表单有未保存改动时更新按钮不可用。
 
-### Migrating from `@local/dsh-workspace-superagent`
+#### 从 `@local/dsh-workspace-superagent` 迁移
 
-Older installs recorded the bundle under the local-only package name
-`@local/dsh-workspace-superagent`. The profile uses the package name as the
-`dependencies` key and the `dsh.profile.bundles` entry, so a plain
-`install_bundle` of the new name would leave the old dependency behind. Remove
-the old bundle first, then install the new one:
+旧的安装以本地包名 `@local/dsh-workspace-superagent` 记录 bundle。profile 用包名作为 `dependencies` 的 key 和 `dsh.profile.bundles` 的条目，因此直接 `install_bundle` 新包名会留下旧依赖。请先删除旧 bundle，再安装新 bundle：
 
-- **DSH plugin manager:** `remove_bundle` `@local/dsh-workspace-superagent`,
-  then `install_bundle` `github:yakumioto/dsh-workspace-superagent`.
-- **CLI:** `dsh plugin --profile <profile> remove @local/dsh-workspace-superagent`,
-  then `dsh plugin --profile <profile> add github:yakumioto/dsh-workspace-superagent`.
+- **DSH 插件管理器**：`remove_bundle` `@local/dsh-workspace-superagent`，然后 `install_bundle` `github:yakumioto/dsh-workspace-superagent`。
+- **CLI**：`dsh plugin --profile <profile> remove @local/dsh-workspace-superagent`，然后 `dsh plugin --profile <profile> add github:yakumioto/dsh-workspace-superagent`。
 
-Check the profile's `package.json` afterwards: `@local/dsh-workspace-superagent`
-must no longer appear in `dependencies` or in `dsh.profile.bundles`; only
-`@yakumioto/dsh-workspace-superagent` should remain. Any profile-level
-`cordis.patch.yml` row that pins the old module name (`name: "@local/dsh-workspace-superagent"`)
-must be changed to `name: "@yakumioto/dsh-workspace-superagent"` (or drop the
-`name` and keep only the `id`), otherwise the loader skips that override as a
-name mismatch. Restart DSH or trigger a profile recomposition afterwards.
+之后检查 profile 的 `package.json`：`@local/dsh-workspace-superagent` 不应再出现在 `dependencies` 和 `dsh.profile.bundles` 中，只应保留 `@yakumioto/dsh-workspace-superagent`。如果 profile 级 `cordis.patch.yml` 中有锁定旧模块名的行（`name: "@local/dsh-workspace-superagent"`），必须改成 `name: "@yakumioto/dsh-workspace-superagent"`（或删掉 `name` 只保留 `id`），否则加载器会把该覆盖当作名称不匹配而跳过。修改后重启 DSH 或触发 profile 重组。
 
-## Configuration
+### 配置
 
 ```yaml
 - id: workspace-superagent
   config:
-    readinessPollMs: 60000                   # poll internal PRs for mergeability/CI, and re-check blocked worktrees
-    pollIntervalMs: 60000                    # poll Git platforms for events (0 disables)
-    prompts:                                 # optional instruction overrides; empty = default
+    readinessPollMs: 60000                   # 轮询内部 PR 的可合并性/CI，并重新检查被阻塞的 worktree
+    pollIntervalMs: 60000                    # 轮询各 Git 平台的事件（0 表示关闭）
+    prompts:                                 # 可选的指令覆盖；留空表示使用默认值
       worker: '...'                          # {repository} {baseBranch} {worktreePath} {branch}
       review: '...'                          # {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}
       main: '...'                            # {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}
     workspaces:
-      - workspacePath: /path/to/project        # existing directory, registered as a DSH Workspace
-        forge: github                          # github (default) | gitlab | gitea
-        host: github.com                       # required for gitlab/gitea (e.g. git.example.com)
-        apiUrl: https://git.example/api/v4     # optional; defaults to https://<host>/api/v4 or /api/v1
-        repository: owner/name                 # repository path (GitLab: namespace/project)
-        tokenRef: GIT_TOKEN                    # gitlab/gitea API token credential ref (github uses gh login)
-        triggerLabels: []                      # empty = an opened Issue starts a Run
-        allowedIdentities: []                  # empty = any actor
+      - workspacePath: /path/to/project        # 已存在的目录，注册为 DSH Workspace
+        forge: github                          # github（默认）| gitlab | gitea
+        host: github.com                       # gitlab/gitea 必填（如 git.example.com）
+        apiUrl: https://git.example/api/v4     # 可选；默认 https://<host>/api/v4 或 /api/v1
+        repository: owner/name                 # 仓库路径（GitLab 为 namespace/project）
+        tokenRef: GIT_TOKEN                    # gitlab/gitea 的 API token 凭据引用（github 使用 gh 登录）
+        triggerLabels: []                      # 留空 = 打开的 Issue 即启动 Run
+        allowedIdentities: []                  # 留空 = 任意操作者
         maxConcurrency: 2
         retryLimit: 3
         agentPreset: standard
         baseBranch: main
         worktreeDir: .worktrees
-        workerTimeoutMs: 1800000               # default 30 min
-        reviewExternalPr: true                 # review external PRs (prompts.review)
-        reclaimWorktrees: true                 # reclaim delivered, clean worktrees
-        release: true                          # tag + GitHub Release after a merge (default on)
-        model: { provider: ..., model: ... }   # optional Worker/Main model override
+        workerTimeoutMs: 1800000               # 默认 30 分钟
+        reviewExternalPr: true                 # 评审外部 PR（prompts.review）
+        reclaimWorktrees: true                 # 回收已交付且干净的 worktree
+        release: true                          # 合并后打 tag 并创建 GitHub Release（默认开启）
+        model: { provider: ..., model: ... }   # 可选的 Worker/Main 模型覆盖
         bot:
           botId: my-dingtalk-bot
           platform: dingtalk                     # dingtalk | ilink
-          clientId: APPKEY                       # DingTalk AppKey; for ilink the ilink_bot_id
-          clientSecret: APPSECRET                # DingTalk AppSecret; for ilink the bot_token (password input on the page)
+          clientId: APPKEY                       # DingTalk AppKey；ilink 为 ilink_bot_id
+          clientSecret: APPSECRET                # DingTalk AppSecret；ilink 为 bot_token（配置页为密码输入框）
           enabled: true
 ```
 
-One workspace has at most one bot. Bot credentials are stored directly in the bot config (the
-`clientId` / `clientSecret` fields). Existing configs that still store the same values under the
-legacy `clientIdRef` / `clientSecretRef` names are read as the actual values; no migration is
-required. Bot credentials never go to tickets, logs or model context (they pass through `redact`
-on the way out). Git/forge credential references (`tokenRef`, `webhookSecretRef`,
-`webhookSigningTokenRef`) are still resolved through `ctx.credentials` (falling back to
-environment variables).
+一个工作区最多绑定一个机器人。机器人凭据直接存放在 bot 配置的 `clientId` / `clientSecret` 字段中；仍使用旧字段名 `clientIdRef` / `clientSecretRef` 的现有配置会按值读取，无需迁移。机器人凭据不会进入 ticket、日志或模型上下文（对外传递时经过 `redact`）。Git/forge 的凭据引用（`tokenRef`、`webhookSecretRef`、`webhookSigningTokenRef`）仍通过 `ctx.credentials` 解析（找不到时回退到环境变量）。
 
-IM access is controlled by **pairing-code authorization**, not a whitelist. A message from a user
-or group with no grant is stored but not delivered to the Main Session; the bot replies in the
-same conversation with a one-time code:
+IM 访问由**配对码授权**控制，而不是白名单。没有授权的用户或群发来的消息会被记录，但不会投递给 Main Session；机器人会在同一会话中回复一次性授权码：
 
 ```
 你还没有权限，请在 DSH「工作区 SuperAgent」配置页输入授权码 XXXXXX，10 分钟内有效。
 ```
 
-- A direct message (`conversationType === '1'`) authorizes its sender (`senderStaffId`).
-- A group message (`conversationType === '2'`) authorizes the whole group (`conversationId`,
-  labelled with `conversationTitle`).
-- Codes are short-lived (10 minutes), single-use, persisted in the storage domain, and reused
-  for the same target while unexpired.
-- An operator enters the code on the configuration page in that workspace's authorization area
-  (owner-only admin RPC `authorize` with the workspace's `workspaceId`); grants are stored per
-  workspace, so renaming the bot keeps them, and can be removed one by one (`revokeGrant` with the
-  same `workspaceId`). A grant applies only to its workspace: the bot of another workspace does
-  not admit the same user or group. The next message from an authorized user or group enters the
-  Main Session immediately.
-- Removing the bot from the config (unbinding or removing the workspace row) deletes its durable
-  bot record together with that workspace's grants and codes; renaming `botId` replaces the
-  record and keeps the grants.
+- 私聊消息（`conversationType === '1'`）授权其发送者（`senderStaffId`）。
+- 群消息（`conversationType === '2'`）授权整个群（`conversationId`，以 `conversationTitle` 标注）。
+- 授权码短期有效（10 分钟）、一次性使用、持久化在存储域中；未过期时对同一目标复用。
+- 操作者在配置页对应工作区的授权区域输入授权码（仅所有者可调用的管理 RPC `authorize`，带该工作区的 `workspaceId`）；授权按工作区保存，因此重命名机器人会保留授权，也可以逐条撤销（`revokeGrant`，带同一 `workspaceId`）。授权只作用于所属工作区：其他工作区的机器人不会放行同一用户或群。已授权的用户或群发来下一条消息时会立即进入 Main Session。
+- 从配置中移除机器人（解绑或移除工作区行）会删除其持久化机器人记录及该工作区的授权和授权码；重命名 `botId` 会替换记录并保留授权。
 
-## What it does
+## 功能介绍
 
-- **IM inbound (DingTalk Stream)**: each enabled bot connects with `dingtalk-stream`, ACKs the
-  Stream frame synchronously with its `headers.messageId`, dedupes by that key durably, checks
-  the workspace's authorization grants (issuing/reusing a pairing code for an unauthorized
-  target), and delivers an authorized message to the workspace Main Session.
-- **IM inbound (WeChat iLink)**: `platform: ilink` binds a WeChat personal-account bot
-  (`clientId` = `ilink_bot_id`, `clientSecret` = `bot_token`). The adapter long-polls
-  `/ilink/bot/getupdates` with the bot token, normalizes text direct messages (iLink has no
-  groups), dedupes by the uint64 `message_id`, and replies with `/ilink/bot/sendmessage`
-  carrying the inbound `context_token`. The configuration page's iLink bot row offers a
-  **Bind with WeChat QR** login (`get_bot_qrcode` / `get_qrcode_status`, including the phone's
-  `need_verifycode` digits) that fills `clientId` and `clientSecret` on confirmation. See
-  `docs/research/ilink-im-capabilities.md`; media and group chat are out of scope.
-- **Main Session**: answers questions, searches/reads issues, creates issues
-  (`superagent_create_issue`, idempotent by title; `kind: 'feature'` adds the
-  `enhancement` label and `kind: 'bug'` adds `bug`) and replies (`superagent_reply`). It runs
-  with the complete tool set (`tools.restrict` is not used); the default `prompts.main` forbids
-  editing code or files and running development commands, and directs code-change requests to
-  an Issue created with `superagent_create_issue` plus an Issue link in `superagent_reply`. The
-  repository ships GitHub Issue templates (`.github/ISSUE_TEMPLATE/feature_request.md` and
-  `bug_report.md`) whose labels match the labels `superagent_create_issue` applies by kind. It is
-  created with the workspace path as `cwd`, kept out of the Workspace's session membership until
-  its first turn starts (so the GUI's "New Session" blank-session reuse never picks it), and then
-  attached to its repository Workspace under the title `SuperAgent Main · <repository>`. Worker
-  Issues are titled `WSA#<n> - <ticket title>` and PRs `WSA!<n> - <ticket title>`; they join the
-  same Workspace on their first turn. If a bound Main Session already contains a human GUI message, or a human archived it,
-  the next start replaces it with a fresh dedicated Main Session instead of delivering IM into
-  it; a human's own GUI sessions are never used for IM delivery.
-- **Git polling** (`pollIntervalMs`, default 60 s): the plugin calls the platform API itself
-  (`issues?since=/updated_after=`, comments, reviews of tracked PRs, CI of their head commits),
-  diffs each Issue/PR against the last snapshot, and turns the changes into the same normalized
-  events as before, stored once per stable event id. Tickets update on the next poll; Runs only
-  start when admission passes. The first poll records a baseline of open Issues/PRs instead of
-  replaying old activity; failures keep the cursor and back off (2× per failure, capped at 15 min).
-  No inbound route is registered and no webhook secret is needed. GitHub uses the `gh` login
-  (classic token / App token; check runs are not available to fine-grained PATs), GitLab needs
-  `api` (write) scope, Gitea needs `read:issue` + `read:repository` (and write scopes).
-- **Admission** (pure rules in `lib/core/ticket-logic.js`): trigger labels (empty = no gate, so
-  an opened Issue starts a Run), allowed identities, ticket state/lock, branch lock, workspace
-  concurrency and retry limit.
-- **Processed marker**: an Issue whose linked PR passes CI and has no merge conflict is marked
-  `processed` — comment on the Issue, label `已处理`, and a reply to the IM conversation that
-  created the Issue (IM-created only; a developer-created Issue just gets comment + label). The
-  Issue is never closed by the plugin: the PR body carries `Closes #<n>`, so the platform closes
-  it when a human merges. Readiness is checked on PR events and by a poll (`readinessPollMs`).
-  When release is on, readiness also checks that the version in the top-level `VERSION` file at
-  the PR head is higher than the latest `vX.Y.Z` tag; a PR that does not raise it is not marked
-  ready, gets one comment on the PR, and starts a version-bump Run on its branch
-  (`pr_version_missing`).
-- **Conflict repair**: when that poll finds an internal PR with a real merge conflict, it ingests a
-  synthetic `pr_conflict_detected` event (id bound to the PR head and base commits) which starts a
-  work Run on the PR branch asking the Worker to merge the base branch and resolve the conflict.
-  Repeated polls of the same head/base are deduped; a new head or base asks again. A conflict
-  reported for a superseded head is ignored.
-- **Run / Worker**: every Run creates a brand-new Session through `ctx.agents.create` (the
-  plugin holds the `AgentHandle` to `dispose()` it), moves it into `.worktrees/<slug>` with
-  `workingDirectory.set`, sends the event/ticket/history prompt, and records `turn/end` +
-  `superagent_report` as the result. No report → `unverified`.
-- **Plugin tools for Workers**: `superagent_push`, `superagent_create_pr`, `superagent_comment`
-  (echo-suppressed comment) and `superagent_report` are available, but nothing is enforced:
-  a Worker may equally use `git push`, `gh pr create` (or `glab mr create` / `tea pulls create`)
-  and the rest of its shell. A PR whose head branch is a work Run's branch is internal
-  (`source.kind = 'run'`, linked to the Issue) even without a CallIntent. Every Worker and the
-  Main Session run with `danger-full-access` and the complete tool set; `approval` policy is
-  `never` so an unattended Run never blocks.
-- **Prompts are configuration**: `prompts.worker`, `prompts.review` and `prompts.main` in the
-  plugin Config override the built-in instruction text; the page shows the effective prompt
-  (the built-in default when unset), lets the operator edit it or restore the default, and an
-  empty value falls back to the default. Values equal to the current default are
-  not persisted. Behaviour that used to be enforced by tool restrictions (merging
-  left to a human, PR conventions) lives only in these prompt texts.
-- **External PR review**: an external PR ticket is reviewed on a detached tree pinned to the
-  reviewed commit, with the same full access and tools as any Worker; what the review should do
-  and not do is stated by `prompts.review`. Its events never grant write access to the branch.
-- **Human merge**: a poll sees the merge/close and updates the PR ticket (`closed`/`merged`); a delivered,
-  clean worktree with no live Session (other than a subagent) pointing at it is reclaimed with
-  `git worktree remove` (never `--force`); unmerged close, failed runs, dirty trees and missing
-  directories keep the scene. A Worker's derived subagent Sessions are drained when its Run ends and
-  never hold a worktree; a blocked worktree is re-evaluated when a Session is disposed and on the
-  periodic reclaim sweep.
-- **Post-merge release** (`release: true` by default, per workspace): when a human merges an
-  internal PR into the base branch, the plugin reads the top-level `VERSION` file at the merge
-  commit (strict `X.Y.Z`; an optional leading `v` and surrounding whitespace are normalized;
-  tags are `vX.Y.Z`, the v0.0.0 rule) and creates the tag plus the platform Release (GitHub
-  Release / GitLab Release / Gitea Release) with notes built from the PR title, its linked Issue
-  and the PR description. `VERSION` is the only version source, so a repository without
-  `package.json` (Go, Python, ...) releases the same way. Strong validation: the version must be
-  higher than every existing `vX.Y.Z` tag; a merge that does not raise the version is blocked —
-  no tag, no release — and a comment is posted on the PR explaining why. The same check runs
-  before the merge in readiness (see Processed marker), so a missing or invalid version is caught
-  on the PR instead of after the merge; a blocked merge is fixed by a follow-up PR that raises the
-  version and merges. Nothing is guessed: an invalid or missing `VERSION` file blocks the same
-  way, and the comment names `VERSION` so the fix is direct. Every write goes through a durable
-  release record
-  (`pending → tagged → released` or `blocked`), so a restart or the next poll resumes a half-done
-  release instead of duplicating a tag or a Release. A tag at another commit is never moved.
-  A repository still keeping only `package.json` `version` is not migrated automatically: add a
-  top-level `VERSION` file in a PR (the comment on its PR says so) and merge it.
-  Turn `release: false` off in the workspace card to disable it.
-- **Recovery**: on start, a Run left `running` becomes `interrupted` (ticket `needs_human`) after
-  unconfirmed PR/comment intents are reconciled against the platform; pending inbound IM
-  messages are re-delivered; queued Runs resume.
+### IM 入站（DingTalk Stream）
 
-## Layout
+每个启用的 DingTalk 机器人通过 `dingtalk-stream` 连接，使用帧的 `headers.messageId` 同步 ACK Stream 帧，并按该 key 持久去重；检查工作区的授权（对未授权目标签发或复用配对码），然后把已授权的消息投递给工作区的 Main Session。
+
+### IM 入站（微信 iLink）
+
+`platform: ilink` 绑定一个微信个人号机器人（`clientId` = `ilink_bot_id`，`clientSecret` = `bot_token`）。适配器用 bot token 长轮询 `/ilink/bot/getupdates`，归一化文本私聊消息（iLink 没有群聊），按 uint64 `message_id` 去重，并用 `/ilink/bot/sendmessage` 带上入站 `context_token` 回复。配置页的 iLink 机器人行提供**微信扫码绑定**（`get_bot_qrcode` / `get_qrcode_status`，包括手机上的 `need_verifycode` 验证码），确认后填入 `clientId` 和 `clientSecret`。见 [docs/research/ilink-im-capabilities.md](docs/research/ilink-im-capabilities.md)；媒体与群聊不在范围内。
+
+### Main Session
+
+Main Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）并回复（`superagent_reply`）。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.main` 禁止编辑代码或文件、禁止运行开发命令，并把改代码的请求引导为用 `superagent_create_issue` 创建的 Issue，再用 `superagent_reply` 附上 Issue 链接。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。Main Session 以工作区路径为 `cwd` 创建，在首次 turn 开始前不加入 Workspace 的会话成员列表（避免 GUI 的“新会话”复用空白 Session 时接管它），之后以标题 `SuperAgent Main · <repository>` 加入对应仓库 Workspace。Issue 对应的 Worker Session 标题为 `WSA#<n> - <ticket title>`，PR 对应的为 `WSA!<n> - <ticket title>`，也在首次 turn 时加入同一 Workspace。如果绑定的 Main Session 已包含人类在 GUI 中的消息，或已被人类归档，下次启动会创建全新的专用 Main Session，而不会把 IM 消息投递进去；人类自己的 GUI 会话永远不会用于 IM 投递。
+
+### Git 轮询
+
+`pollIntervalMs`（默认 60 秒）：插件自己调用平台 API（`issues?since=/updated_after=`、评论、已跟踪 PR 的评审、其 head commit 的 CI），把每个 Issue/PR 与上次快照做 diff，并把变化转成与之前相同的归一化事件，按稳定的事件 id 只存一次。Ticket 在下一次轮询时更新；只有通过准入才会启动 Run。首次轮询记录打开的 Issue/PR 基线，而不是重放历史活动；失败时保留游标并按 2 倍退避（上限 15 分钟）。不注册入站路由，也不需要 webhook secret。GitHub 使用 `gh` 登录（classic token / App token；细粒度 PAT 无法读取 check runs），GitLab 需要 `api`（写）权限，Gitea 需要 `read:issue` + `read:repository`（以及写权限）。
+
+### 准入
+
+准入规则是 `lib/core/ticket-logic.js` 中的纯函数：触发标签（留空 = 不设门槛，打开的 Issue 即启动 Run）、允许的操作者身份、Ticket 状态/锁、分支锁、工作区并发与重试上限。
+
+### 已处理标记（Processed）
+
+关联 PR 通过 CI 且没有合并冲突的 Issue 会被标记为 `processed`：在 Issue 上评论、添加 `已处理` 标签，并向创建该 Issue 的 IM 会话回复（仅限 IM 创建的 Issue；开发者创建的 Issue 只评论和加标签）。插件永不关闭 Issue：PR 正文带有 `Closes #<n>`，由平台在人工合并时关闭。就绪状态在 PR 事件和轮询（`readinessPollMs`）中检查。开启 release 时，就绪检查还要求 PR head 处顶层 `VERSION` 文件的版本高于最新的 `vX.Y.Z` tag；不满足的 PR 不会被标记为就绪，会在 PR 上评论一次，并在其分支上启动提升版本的 Run（`pr_version_missing`）。
+
+### 冲突修复
+
+当轮询发现内部 PR 存在真正的合并冲突时，会生成一个合成的 `pr_conflict_detected` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 合并 base 分支并解决冲突。对相同 head/base 的重复轮询会去重；新的 head 或 base 会再次触发。为已被取代的 head 报告的冲突会被忽略。
+
+### Run / Worker
+
+每次 Run 都通过 `ctx.agents.create` 创建全新的 Session（插件持有 `AgentHandle` 以便 `dispose()`），用 `workingDirectory.set` 移动进 `.worktrees/<slug>`，发送事件/ticket/历史提示词，并记录 `turn/end` + `superagent_report` 作为结果。没有报告则为 `unverified`。
+
+### Worker 插件工具
+
+Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_comment`（抑制回显的评论）和 `superagent_report`，但不强制使用：Worker 同样可以用 `git push`、`gh pr create`（或 `glab mr create` / `tea pulls create`）以及其余 shell。head 分支是某个 work Run 的分支的 PR 即使没有 CallIntent 也视为内部 PR（`source.kind = 'run'`，关联到该 Issue）。每个 Worker 和 Main Session 都以 `danger-full-access` 和完整工具集运行；`approval` 策略为 `never`，因此无人值守的 Run 不会阻塞。
+
+### 提示词即配置
+
+插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.main` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
+
+### 外部 PR 评审
+
+外部 PR ticket 在一个固定在所评审 commit 的独立树（detached tree）上评审，拥有与普通 Worker 相同的完整权限和工具；评审应该做什么、不该做什么由 `prompts.review` 规定。评审事件永远不会授予该分支的写权限。
+
+### 人工合并
+
+轮询会看到合并/关闭并更新 PR ticket（`closed`/`merged`）；已交付、干净且没有存活 Session（subagent 除外）指向的 worktree 会用 `git worktree remove` 回收（绝不 `--force`）；未合并关闭、失败的 Run、脏树和缺失目录都会保留现场。Worker 派生的 subagent Session 在其 Run 结束时会被排空（drain），绝不占用 worktree；被阻塞的 worktree 会在 Session 被释放时以及周期性回收扫描中重新评估。
+
+### 合并后发布
+
+`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，插件读取合并提交处顶层 `VERSION` 文件（严格 `X.Y.Z`；可选的 `v` 前缀和前后空白会被归一化；tag 为 `vX.Y.Z`，遵循 v0.0.0 规则），创建 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release），说明由 PR 标题、关联 Issue 和 PR 描述生成。`VERSION` 是唯一版本来源，因此没有 `package.json` 的仓库（Go、Python 等）也以同样方式发布。校验严格：版本必须高于所有已有的 `vX.Y.Z` tag；没有提升版本的合并会被阻止——不打 tag、不发布——并在 PR 上评论说明原因。就绪检查在合并前也会运行同样的检查（见「已处理标记」），因此缺失或无效的版本会在 PR 上被发现而不是合并后；被阻止的合并通过一个提升版本的后续 PR 修复。不做任何猜测：缺失或无效的 `VERSION` 文件同样会被阻止，评论会点名 `VERSION`，便于直接修复。每次写入都经过持久化的发布记录（`pending → tagged → released` 或 `blocked`），因此重启或下一次轮询可以继续未完成的发布，而不会重复打 tag 或重复创建 Release。不同 commit 上的 tag 永远不会被移动。仅保留 `package.json` `version` 的仓库不会被自动迁移：需要在一个 PR 中添加顶层 `VERSION` 文件（其 PR 上的评论会说明）并合并。在工作区卡片中关闭 `release: false` 即可禁用。
+
+### 恢复
+
+启动时，停留在 `running` 的 Run 在核对未确认的 PR/评论意图后会变为 `interrupted`（ticket 变为 `needs_human`）；待处理的入站 IM 消息会被重新投递；排队的 Run 会恢复。
+
+### 配置页
+
+bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它把同一个 **工作区 SuperAgent** 页面注册在三处，均使用 id `workspace-superagent`：
+
+- 作为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15）：页面显示标签栏，**概览**（服务状态、绑定的工作区、IM 机器人）和**配置**（轮询间隔与工作区表单）；点击侧边栏入口打开时不会绑定 Session；
+- 作为设置区块（`settings.section`，顺序 30，带导航图标），不带标签页同时显示状态和配置；
+- 在插件页的 bundle 页面中，复用设置区块的入口。
+
+页面功能：
+
+- 通过需要认证的 Connection RPC 通道 `/workspace-superagent-admin` 读取生效配置和已注册的工作区；
+- 显示服务状态（绑定、运行中与排队中的 Run、已配置的 IM 机器人）以及每个凭据引用是否能解析（绝不显示密钥值）；
+- 把轮询间隔、三个可编辑提示词（worker / review / main）和工作区行（forge、repository、token 引用、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
+- 每个工作区行可以从已注册 DSH Workspace 下拉列表中选择 DSH 工作区，选项以 DSH 标题标注；已保存但不再注册的路径仍保留为可选项，不会被悄悄清空；
+- 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；
+- 从 DSH 模型目录（`ctx.remote.models.catalog()`，与 DSH 自己的模型选择器相同）选择模型覆盖：一个按 provider 分组的单项下拉列表，含「跟随宿主默认」空选项（移除 `model` 键），所选模型提供推理强度时还有推理强度下拉；选择“默认”会清除 `reasoningEffort` 以使用模型默认值。已保存但不在目录中的 provider/model 仍保持选中并在保存时保留，同时给出警告；目录或某个 provider 的部分无法读取时页面会提示并保留已保存的值；
+- 用 revision 哈希保护保存操作，并显示 schema/冲突错误；
+- 在概览中显示**插件更新**区块：已安装与最新 Git commit、最近检查时间，有可用更新时显示新版本和更新说明（取已安装到最新 commit 之间的 GitHub Release notes，没有 Release 时使用 commit 摘要），以及**检查更新**和**立即更新**（见[更新](#更新)）。
+
+IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框）用于解绑。移除工作区行会在下次启动时禁用其持久绑定（ticket 与 Run 历史保留）；移除机器人会删除其持久化机器人记录及该工作区的授权和授权码，因此它会立即从概览中消失。重命名工作区的 `botId` 会替换旧的机器人记录并保留授权。在两个工作区中绑定相同 platform + `botId` 仍会被拒绝。页面不展示的字段（`ghCommand`，以及模型的 `reasoningEffort`）会保留原始行中的值。
+
+保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会走正常的恢复路径。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——版本来自远程 `VERSION`，说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要），`checkUpdate` / `updatePlugin` 返回同样的快照；非 Git 安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
+
+### 已知限制
+
+- Gitea 1.22 没有 CI 状态 webhook，这已不重要：每次轮询都会通过 commit status API 读取 CI；Gitea 上失败的 CI 现在确实会触发修复 Run。就绪轮询会读取其合并 commit status。
+- 项目要求评审批准时，就绪检查需要一次评审批准；插件只检查 CI 和合并冲突。
+- GitLab 核心流程已在真实的本地 GitLab CE 17.10.0 上验证；离线回归仍保留 stub harness。
+- 崩溃后评论结果的核对是保守的：未确认的评论保持 `unknown`（绝不重复发布），而不会到平台上搜索。
+- 集成 harness 不调用真实的 GitHub API 和真实的 DingTalk 网关（假的 `gh`、注入的 IM；网关已在 stage 0 验证）。
+- 微信 iLink 没有群聊，且只处理文本消息（媒体会被跳过）；绑定使用配置页上的扫码登录。
+
+## 贡献方式
+
+欢迎提 Issue 和 Pull Request。
+
+### 提 Issue
+
+- 使用仓库的 GitHub Issue 模板：`.github/ISSUE_TEMPLATE/feature_request.md`（功能）和 `bug_report.md`（缺陷），其标签与 `superagent_create_issue` 按 `kind` 添加的标签一致。
+- 项目使用 `needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix` 分诊标签，见 [docs/agents/triage-labels.md](docs/agents/triage-labels.md)。
+- 清晰的复现步骤、实际行为与期望行为会大大加快处理。
+
+### 提 Pull Request
+
+- 先阅读 [AGENTS.md](AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
+- 在提交前运行 `npm run check`（语法检查 + 单元测试 + lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm test` 与 `npm run lint`。
+- 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
+- 如果改动涉及发布，记得在顶层 `VERSION` 文件中提升版本（见「合并后发布」）；PR 合并后由插件打 tag 并创建 Release。
+
+### 项目结构
 
 ```
-VERSION               release version (the v0.0.0 rule source; package.json mirrors it)
-lib/index.js          plugin entry (apply/inject/Config), surface
+VERSION               发布版本（v0.0.0 规则的来源；package.json 与其保持同步）
+lib/index.js          插件入口（apply/inject/Config）、surface
 lib/config.js         Config schema
-lib/admin.js          operator RPC (config, grants, requeue)
-lib/update.js         plugin self-update (remote HEAD vs lockfile, dsh plugin update)
-lib/store/            storage domain (zod) + repo access
-lib/im/               IM contract + DingTalk Stream and WeChat iLink adapters
-lib/forge/            GitHub/Gitea/GitLab ForgePorts + poll event synthesis
-lib/core/             service, router/admission, runner, worktrees, session host, prompts, release,
-                      provenance (CallIntent matching)
-lib/tools/            plugin tool registration
-test/                 unit tests (node --test)
-experiments/stage1/   stage-1 isolated-DSH_HOME harness + fake gh
-experiments/stage2/   stage-2 harness: external review, anomalies, crash recovery (README.md)
-experiments/stage3/   stage-3 harness: real local Gitea e2e, real local GitLab CE e2e, GitLab stub
+lib/admin.js          操作者 RPC（config、grants、requeue）
+lib/update.js         插件自更新（远程 HEAD 与 lockfile 比较、dsh plugin update）
+lib/store/            存储域（zod）+ 仓库访问
+lib/im/               IM 契约 + DingTalk Stream 与微信 iLink 适配器
+lib/forge/            GitHub/Gitea/GitLab ForgePort + 轮询事件合成
+lib/core/             service、router/准入、runner、worktrees、session host、prompts、release、
+                      provenance（CallIntent 匹配）
+lib/tools/            插件工具注册
+test/                 单元测试（node --test）
+experiments/stage1/   stage-1 隔离 DSH_HOME harness + 假 gh
+experiments/stage2/   stage-2 harness：外部评审、异常、崩溃恢复（README.md）
+experiments/stage3/   stage-3 harness：真实本地 Gitea e2e、真实本地 GitLab CE e2e、GitLab stub
 ```
 
-## Test and lint
+### 测试与检查
 
-Node 24.22.3 or newer is required (`engines.node` in `package.json`).
+需要 Node 24.22.3 或更高版本（`package.json` 的 `engines.node`）。
 
 ```bash
-npm test        # unit tests (node --test)
-npm run lint    # static checks with oxlint
-npm run check   # syntax checks, unit tests and lint
+npm test        # 单元测试（node --test）
+npm run lint    # 使用 oxlint 的静态检查
+npm run check   # 语法检查、单元测试与 lint
 ```
 
-CI runs `npm test` and then `npm run lint` on pushes to `main` and on every pull request
-(`.github/workflows/ci.yml`). Lint uses the single `.oxlintrc.json` configuration
-at the repository root; the defaults check `lib/`, `client.js` and `test/`.
+CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm test`，再运行 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。
 
-Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk
-adapter contract (ACK-first, frame messageId dedupe), the WeChat iLink adapter contract
-(long-poll cursor, uint64 message ids, context_token reply), prompt assembly and the router.
-The stage-1 integration harness is described in `experiments/stage1/README.md`.
+单元测试覆盖 GitHub 事件归一化、准入规则与 Ticket 状态、DingTalk 适配器契约（先 ACK、按帧 messageId 去重）、微信 iLink 适配器契约（长轮询游标、uint64 message id、context_token 回复）、提示词组装和 router。stage-1 集成 harness 见 [experiments/stage1/README.md](experiments/stage1/README.md)。
 
-## Known limitations
+## 许可
 
-- Gitea 1.22 has no CI-status webhook, which no longer matters: CI is read via the commit
-  status API on every poll; failed CI on Gitea does trigger a repair Run now. Its
-  combined commit status is read on the readiness poll.
-- Readiness needs a review approval where a project requires one; the plugin only checks CI and
-  merge conflicts.
-- GitLab core flow is verified on a real local GitLab CE 17.10.0; a stub harness remains for offline regression.
-- Comment-result reconciliation after a crash is conservative: an unconfirmed comment stays
-  `unknown` (never posted twice) rather than being searched for on the platform.
-- Real GitHub API and real DingTalk gateway are not exercised by the integration harness
-  (fake `gh`, injected IM; the gateway was verified in stage 0).
-- WeChat iLink has no group chat and only text items are handled (media is skipped); binding
-  uses the QR-code login on the configuration page.
-
-## Configuration page
-
-The bundle also ships a browser half (`client.js`, declared as `dsh.client`). It
-registers the same **Workspace SuperAgent** page in three places, all under the
-id `workspace-superagent`:
-
-- as a global main panel with a sidebar entry (`main` key + `sidebar.panellist`
-  row, order 15) — the page then shows a tab bar, **Overview** (service status,
-  bound workspaces, IM bots) and **Configuration** (poll interval and workspace
-  form); selecting the sidebar row opens it without binding a Session;
-- as a Settings section (`settings.section`, order 30, with a navigation icon),
-  showing status and configuration together without tabs;
-- on the bundle's page in Plugins, which reuses the Settings section entry.
-
-The page:
-
-- reads the effective config and the registered workspaces through the
-  authenticated Connection RPC channel `/workspace-superagent-admin`;
-- shows service status (bindings, active and queued runs, configured IM bots)
-  and whether each credential reference resolves (never the secret value);
-- edits the poll interval, the three editable prompts (worker / review /
-  main) and workspace rows (forge, repository, token
-  reference, trigger labels, concurrency, agent preset, model override, IM
-  bot binding with direct `clientId`/`clientSecret` fields, the secret shown as
-  a password input, an iLink **Bind with WeChat QR** login that fills those two
-  fields, and the **Tag and release after merge** toggle, on by
-  default) as one complete draft and saves it through the Host's
-  `configEditor.edit`, which validates the Config schema, writes the profile
-  patch and restarts the plugin;
-- chooses each workspace row's DSH workspace from a dropdown of the registered
-  DSH Workspaces, labelled by their DSH titles; a saved path that is no longer
-  registered stays selectable so it is never silently cleared;
-- manages IM authorization **per workspace**, inside each workspace card: a
-  collapsible authorization area with an authorization-code input plus **Add
-  authorization** button (calls the owner-only admin RPC `authorize` with that
-  workspace's `workspaceId`) and that workspace's list of authorized users and
-  groups, each removable (`revokeGrant` with the same `workspaceId`). Grants of
-  different workspaces are never mixed: a grant authorizes only its own
-  workspace's bot, and a code issued by one workspace's bot cannot be redeemed
-  for another workspace;
-- picks the model override from the DSH model catalog
-  (`ctx.remote.models.catalog()`, the same catalog as DSH's own model
-  selector): one dropdown grouped by provider, an empty "follow the host
-  default" choice that removes the `model` key, and a reasoning-effort dropdown
-  when the chosen model offers efforts (choosing "default" clears
-  `reasoningEffort` to the model's default). A saved provider/model that is no
-  longer in the catalog stays selected and is kept on save, with a warning;
-  when the catalog, or one provider's part of it, cannot be read the page says
-  so and keeps the saved value;
-- guards saves with a revision hash and surfaces schema/conflict errors.
-- shows a **Plugin update** section on the overview: the installed and latest Git
-  commits, the last check time, for an available update the new version and update notes
-  (sourced from GitHub Releases between the installed and latest commits, or commit
-  summaries when no Release exists), **Check for updates** and **Update now** (see
-  [Update](#update)).
-
-The IM bot block has an explicit **Remove bot** button (and the bind checkbox)
-to unbind it. Removing a workspace row disables its durable binding at the next
-start (tickets and run history stay); removing the bot deletes its durable bot
-record and that workspace's grants and codes, so it disappears from the
-overview immediately. Renaming a workspace's `botId` replaces the old bot
-record and keeps the grants. Binding the same platform + `botId` in two
-workspaces is still refused. A field the page does not show (`ghCommand`, and
-a model's `reasoningEffort`) keeps the value the raw row carried.
-
-Saving a config restarts the plugin (the Config has no volatile fields); runs in
-progress go through the normal recovery path. The RPC channel requires an
-authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`,
-`requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`, `ilinkQrStart`, `ilinkQrStatus`, `ilinkQrVerify`, `ilinkQrCancel`. The four `ilinkQr*` endpoints run the WeChat iLink QR-code login; an unknown session is refused with `superagent/ilink-qr-unknown`. `describe`
-includes the plugin update snapshot (`update`: supported, current, latest, available, checkedAt, error,
-plus version, tag, notes and notesSource for the remote update — the version from the remote
-`VERSION` and GitHub Release notes between the installed and latest commits, falling back to
-commit summaries when no Release exists)
-and `checkUpdate` / `updatePlugin` return the same snapshot; `updatePlugin` rejects with
-`superagent/update-unsupported` for a non-Git install and `superagent/update-failed` when the
-update command fails. `describe` and `status` report grants per binding
-(`status.bindings[].grants`) rather than as one global list; `authorize` and `revokeGrant` accept
-an optional `workspaceId` that scopes the operation to that workspace (a code from another
-workspace is refused with `superagent/code-workspace-mismatch`, and a grant not in that workspace
-with `superagent/unknown-grant`). Without `workspaceId` the endpoints keep their previous
-behavior.
+本项目采用 MIT 许可。详见 [LICENSE](LICENSE)。

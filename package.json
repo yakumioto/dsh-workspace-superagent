@@ -29,6 +29,7 @@
     "locale",
     "docs",
     "README.md",
+    "README.en.md",
     "GLOSSARY.md"
   ],
   "scripts": {
