@@ -7,6 +7,9 @@ the highest declared version and closes without release when nothing is above th
 Amended: 2026-12-22 (issue #90 — retry-exhausted `version_pr` records re-judge to `no_release`
 or stop in terminal `blocked` and release their reserved version; a window's own merge commit
 that already declares its highest version is tagged directly even when another window reserved it)
+Amended: 2026-12-22 (issue #92 — Release notes cover the tag range: every PR in the windows
+after the previous released window through the releasing window, including `no_release`
+windows, once per PR and in merge order)
 Amends: ADR 0010 §1, §3, §4, §5; ADR 0011 §3; ADR 0013 (the version stays the source of each
 PR's declared bump)
 Supersedes: the per-merge release model of ADR 0010
@@ -61,9 +64,12 @@ tags `v0.15.0`. The repository's manifest / npm publish flow verifies that `VERS
    convention), commits, pushes and opens a version sync PR. A human merges that PR; the plugin
    then creates one lightweight tag `vX.Y.Z` at **the version PR's merge commit**, using the
    version declared by `VERSION` at that commit (the version is never recomputed after the
-   merge), and one platform Release titled `Release vX.Y.Z`. Release notes list every original
-   PR of the window, its title and linked Issue. A version sync PR is marked as a release PR
-   and never joins a new release window.
+   merge), and one platform Release titled `Release vX.Y.Z`. Release notes cover the tag
+   range rather than only the releasing window: every original PR in the windows after the
+   previous released window up to and including the releasing one, including PRs from windows
+   that closed as `no_release` (their commits are in the tag's range), in merge order and once
+   per PR, with title and linked Issue. A version sync PR is never listed. A version sync PR
+   is marked as a release PR and never joins a new release window.
 4. **A release never creates a tag that disagrees with the tagged commit.** Before creating a
    tag the plugin verifies `VERSION` and (when present) `package.json` at the target commit; any
    mismatch, invalid version or unparsable manifest stops the window in its `version_pr` state without a tag, with
