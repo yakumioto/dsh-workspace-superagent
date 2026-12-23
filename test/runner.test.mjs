@@ -197,7 +197,7 @@ async function harness({
     sessions, launcher,
   })
   return {
-    runner, repo, run, ticket, sessions, sessionEntries, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
+    runner, repo, run, ticket, sessions, sessionEntries, host, ctx, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
     cancelCauses, turnEnds,
     workerTitles, memberCalls, drains,
     restricted: () => restricted,
@@ -447,4 +447,110 @@ test('runner: a Session disposed without turn/end stays unverified', async () =>
   const status = await h.runner.execute(h.run.runId)
   assert.equal(status, 'unverified')
   assert.ok(h.events.includes('dispose'))
+})
+
+async function openDevelopmentPr(h) {
+  assert.equal(await h.runner.execute(h.run.runId), 'succeeded')
+  return h.runner.linkPrForRun({
+    binding, ticket: h.ticket, run: h.repo.runOf(h.run.runId), pr: { number: 12 },
+  })
+}
+
+async function followUp(h, ticket, kind) {
+  const runId = 'run-' + (h.delivered.length + 1)
+  const eventId = 'event-' + runId
+  await h.repo.events.put(eventId, { eventId, kind })
+  await h.repo.runs.put(runId, { ...h.run, ticketId: ticket.ticketId, runId, triggerEventIds: [eventId] })
+  assert.equal(await h.runner.execute(runId), 'succeeded')
+  return h.repo.runOf(runId)
+}
+
+test('runner: internal PR repairs and Issue follow-ups reuse the original Session with a new Run each time', async () => {
+  const h = await harness()
+  const pr = await openDevelopmentPr(h)
+  const original = h.repo.runOf(h.run.runId)
+  for (const kind of ['pr_conflict_detected', 'pr_check_failed', 'pr_review_submitted', 'issue_commented', 'pr_base_sync', 'pr_version_missing']) {
+    const run = await followUp(h, kind === 'issue_commented' ? h.ticket : pr, kind)
+    assert.equal(run.sessionId, original.sessionId, kind)
+    assert.equal(run.worktreeId, original.worktreeId)
+    assert.equal(h.sessionEntries.at(-1).run.runId, run.runId)
+    assert.equal(h.sessions.size, 0)
+    assert.ok(h.deliveredPrompts.at(-1).includes(kind))
+    assert.equal(h.registered.length, h.released.length)
+  }
+})
+
+test('runner: an unavailable Session falls back once before delivery and the next Run uses the replacement', async () => {
+  const h = await harness()
+  const pr = await openDevelopmentPr(h)
+  const original = h.delivered[0]
+  const open = h.host.createOwnedSession
+  const attempts = []
+  h.host.createOwnedSession = async options => {
+    attempts.push([options.sessionId, options.resume])
+    if (options.sessionId === original) throw new Error('session not found')
+    return open(options)
+  }
+  const replacement = await followUp(h, pr, 'pr_conflict_detected')
+  assert.notEqual(replacement.sessionId, original)
+  const next = await followUp(h, h.ticket, 'issue_commented')
+  assert.equal(next.sessionId, replacement.sessionId)
+  assert.deepEqual(attempts, [[original, true], [replacement.sessionId, false], [replacement.sessionId, true]])
+  assert.equal(h.delivered.length, 3)
+})
+
+test('runner: never revive archived Sessions, closed PRs or unrelated branches', async () => {
+  for (const reason of ['archived', 'closed', 'merged', 'other branch', 'other workspace', 'other repository', 'other tree', 'external', 'reference']) {
+    const h = await harness()
+    const pr = await openDevelopmentPr(h)
+    if (reason === 'archived') {
+      const get = h.ctx.get
+      h.ctx.get = key => key === 'workspaceRegistry' ? { archivedSessionIds: [h.delivered[0]] } : get(key)
+    }
+    if (reason === 'closed' || reason === 'merged') pr.externalState = reason
+    if (reason === 'other branch') pr.branch = 'other'
+    if (reason === 'other workspace') pr.workspaceId = 'other'
+    if (reason === 'other repository') await h.repo.bindings.put('w1', { ...binding, project: { ...binding.project, repository: 'o/new' } })
+    if (reason === 'other tree') pr.worktreeId = 'w1|different'
+    if (reason === 'external') pr.source = { kind: 'external' }
+    if (reason === 'reference') h.repo.tickets.get(h.ticket.ticketId).links[0].relation = 'referenced-by'
+    const next = await followUp(h, h.ticket, 'issue_commented')
+    assert.notEqual(next.sessionId, h.delivered[0], reason)
+  }
+})
+
+test('runner: prior standalone repair Sessions do not displace the PR creator on upgrade', async () => {
+  const h = await harness()
+  const pr = await openDevelopmentPr(h)
+  const origin = h.repo.runOf(h.run.runId)
+  await h.repo.runs.put('old-repair', {
+    ...origin, runId: 'old-repair', ticketId: pr.ticketId, sessionId: 'legacy', startedAt: '2099-01-01',
+  })
+  assert.equal((await followUp(h, pr, 'pr_check_failed')).sessionId, origin.sessionId)
+})
+
+test('runner: never retry a delivered prompt or race another owner after a resume error', async () => {
+  for (const reason of ['busy', 'delivery']) {
+    const h = await harness()
+    const pr = await openDevelopmentPr(h)
+    const original = h.delivered[0]
+    const open = h.host.createOwnedSession
+    let attempts = 0
+    h.host.createOwnedSession = async options => {
+      attempts++
+      if (reason === 'busy') throw new Error('already loaded')
+      return open(options)
+    }
+    if (reason === 'busy') {
+      const get = h.ctx.get
+      h.ctx.get = key => key === 'agents' ? { get: id => id === original ? { status: 'running' } : undefined } : get(key)
+    } else {
+      h.host.deliver = () => { throw new Error('delivery outcome unknown') }
+    }
+    await h.repo.runs.put('next', { ...h.run, ticketId: pr.ticketId, runId: 'next' })
+    assert.notEqual(await h.runner.execute('next'), 'succeeded')
+    assert.equal(h.repo.runOf('next').sessionId, original)
+    assert.equal(attempts, 1)
+    assert.equal(h.sessions.size, 0)
+  }
 })
