@@ -119,6 +119,14 @@ const byId = (tree, id) => findAll(tree, node => node.props?.id === id)[0]
 const field = (tree, workspace, name) => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-w-${workspace}-${name}`))[0]
 const settle = () => new Promise(resolve => setTimeout(resolve, 0))
 const textOf = (children) => Array.isArray(children) ? children.join('') : String(children ?? '')
+function stringsOf(node, out = []) {
+  if (typeof node === 'string') out.push(node)
+  else if (node && typeof node === 'object') {
+    if (Array.isArray(node)) node.forEach(child => stringsOf(child, out))
+    else stringsOf(node.props?.children, out)
+  }
+  return out
+}
 const button = (tree, label) => findAll(tree, node => node.type === 'button' && textOf(node.props.children) === label)[0]
 const noopT = key => key
 
@@ -390,7 +398,7 @@ test('main panel shows overview and configuration tabs; settings section shows e
           status: {
             ready: true,
             bindings: [{ workspaceId: 'w1', repository: 'o/r', workspacePath: '/tmp/w1', enabled: true }],
-            bots: [{ botId: 'b1', status: 'running' }],
+            bots: [{ botId: 'b1', workspaceId: 'w1', platform: 'dingtalk', status: 'running' }],
             activeRuns: 1,
             queuedRuns: 2,
           },
@@ -425,6 +433,74 @@ test('main panel shows overview and configuration tabs; settings section shows e
   const settingsTree = await react.render(react.React.createElement(Page, { t: noopT }))
   assert.equal(findAll(settingsTree, node => node.props?.role === 'tab').length, 0)
   assert.ok(field(settingsTree, 0, 'workspacePath'))
+})
+
+test('overview lists each bound workspace once with its own IM bot, and shows an unbound hint', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      workspaces: [
+        { workspacePath: '/tmp/w1', repository: 'o/r1', forge: 'github', triggerLabels: [] },
+        { workspacePath: '/tmp/w2', repository: 'o/r2', forge: 'github', triggerLabels: [] },
+      ],
+    },
+    revision: 'r1',
+    writable: true,
+    options: {
+      workspaces: [
+        { id: 'w1', path: '/tmp/w1', title: 'Alpha' },
+        { id: 'w2', path: '/tmp/w2', title: 'Beta' },
+      ],
+    },
+    credentials: {},
+    status: {
+      ready: true,
+      bindings: [
+        { workspaceId: 'w1', workspacePath: '/tmp/w1', repository: 'o/r1', enabled: true, activeRuns: 1, queuedRuns: 2 },
+        { workspaceId: 'w2', workspacePath: '/tmp/w2', repository: 'o/r2', enabled: true, activeRuns: 0, queuedRuns: 0 },
+      ],
+      bots: [{ botId: 'bot-one', workspaceId: 'w1', platform: 'dingtalk', status: 'running' }],
+      activeRuns: 1,
+      queuedRuns: 2,
+    },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  const rows = findAll(tree, node => node.props?.className === 'wsa-status-workspace')
+  assert.equal(rows.length, 2)
+  const rowText = row => stringsOf(row).join('')
+  assert.ok(rowText(rows[0]).includes('o/r1'))
+  assert.ok(rowText(rows[0]).includes('Alpha'))
+  assert.ok(rowText(rows[0]).includes('bot-one'))
+  assert.ok(rowText(rows[0]).includes('status.platform.dingtalk'))
+  assert.ok(rowText(rows[0]).includes('status.workspaceRuns'))
+  assert.equal(rowText(rows[1]).includes('bot-one'), false, 'the bot belongs only to its own workspace row')
+  assert.ok(rowText(rows[1]).includes('status.noBot'))
+  assert.equal(findAll(tree, node => textOf(node.props?.children) === 'status.bots').length, 0, 'no separate IM bot section')
+})
+
+test('merged overview status locale strings exist in both languages', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    for (const key of ['status.noBot', 'status.botStopped', 'status.botStarting', 'status.botRunning', 'status.botFailed', 'status.platform.dingtalk', 'status.platform.ilink', 'status.workspaceRuns']) {
+      assert.equal(typeof dict[key], 'string', key)
+      assert.notEqual(dict[key], '', key)
+    }
+  }
+  assert.equal(zh['status.platform.dingtalk'], '钉钉')
+  assert.equal(zh['status.platform.ilink'], '微信 iLink')
+  assert.equal(en['status.noBot'], 'No IM bot bound')
 })
 
 test('sidebar row and settings nav icon render an svg at the requested size', () => {
@@ -903,14 +979,6 @@ test('each workspace card lists, adds and removes only its own grants, collapsib
   tree = await react.render(element)
 
   // Each workspace card owns its grant list: Alice under w1, BetaGroup under w2.
-  const stringsOf = (node, out = []) => {
-    if (typeof node === 'string') out.push(node)
-    else if (node && typeof node === 'object') {
-      if (Array.isArray(node)) node.forEach(child => stringsOf(child, out))
-      else stringsOf(node.props?.children, out)
-    }
-    return out
-  }
   const cardOf = (fragment) => findAll(tree, node => node.props?.className === 'wsa-card'
     && stringsOf(node).some(text => text.includes(fragment)))[0]
   const cardText = fragment => stringsOf(cardOf(fragment)).join('')

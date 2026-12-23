@@ -171,6 +171,25 @@ test('admin status without a running service is a not-ready snapshot', async () 
   assert.equal(result.value.ready, false)
 })
 
+test('admin status keeps each bot tied to its workspace for the merged overview', async () => {
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({
+        bots: [{ botId: 'b1', workspaceId: 'w1', platform: 'dingtalk', status: 'running' }],
+        activeRuns: 0,
+        queuedRuns: 0,
+      }),
+      repo: {
+        allBindings: () => [{ workspaceId: 'w1', workspacePath: '/tmp/w1', project: { repository: 'o/r', forge: 'github', host: 'github.com' } }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+      },
+    }),
+  })
+  const result = await admin.handle('status', {})
+  assert.deepEqual(result.value.bots, [{ botId: 'b1', workspaceId: 'w1', platform: 'dingtalk', status: 'running' }])
+})
+
 test('Config defaults the workspace Session timeout to 24 hours', () => {
   const resolved = Config({ workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] })
   assert.equal(resolved.workspaces[0].sessionTimeoutMs, 24 * 60 * 60 * 1000)
