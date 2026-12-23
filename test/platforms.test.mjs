@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createGiteaForge } from '../lib/forge/gitea.js'
 import { createGitlabForge } from '../lib/forge/gitlab.js'
 import { createGithubForge } from '../lib/forge/github.js'
+import { resolveTokenValue } from '../lib/util/token-ref.js'
 
 // ---- ForgePorts: assert the exact REST calls against a recording fetch ----
 
@@ -83,6 +84,49 @@ test('gitlab forge: merge request endpoints use iid and encoded project path', a
   assert.equal(note.id, 4)
   const issue = await forge.createIssue('group/proj', { title: 'T', body: 'B' })
   assert.equal(issue.number, 7)
+})
+
+test('platform token resolution prefers a credential reference or environment variable, then the direct value', async () => {
+  const credentials = {
+    resolve: async ref => (ref === 'STORED_TOKEN' ? { value: 'stored-token' } : undefined),
+  }
+  const env = { GIT_TOKEN: 'env-token' }
+  assert.equal(await resolveTokenValue('STORED_TOKEN', { credentials, env }), 'stored-token')
+  assert.equal(await resolveTokenValue('GIT_TOKEN', { credentials, env }), 'env-token')
+  assert.equal(await resolveTokenValue('GIT_TOKEN', { env }), 'env-token')
+  assert.equal(await resolveTokenValue('glpat-direct-token-123456', { credentials, env }), 'glpat-direct-token-123456')
+  assert.equal(await resolveTokenValue('MISSING_TOKEN', { credentials, env }), undefined)
+  assert.equal(await resolveTokenValue('', { credentials, env }), undefined)
+  assert.equal(await resolveTokenValue('   ', { credentials, env }), undefined)
+
+  // A failing credential lookup must not block a direct token or env fallback.
+  const broken = { resolve: async () => { throw new Error('credential store unavailable') } }
+  assert.equal(await resolveTokenValue('glpat-direct-token-123456', { credentials: broken, env }), 'glpat-direct-token-123456')
+  assert.equal(await resolveTokenValue('GIT_TOKEN', { credentials: broken, env }), 'env-token')
+})
+
+test('GitLab and Gitea headers use a direct token or the value resolved from its reference', async () => {
+  const credentials = {
+    resolve: async ref => (ref === 'STORED_TOKEN' ? { value: 'stored-token' } : undefined),
+  }
+  const env = { GIT_TOKEN: 'env-token' }
+  const tokenFor = ref => () => resolveTokenValue(ref, { credentials, env })
+
+  const gitlabDirect = recorder(() => ({ body: { username: 'bot' } }))
+  await createGitlabForge({ baseUrl: 'http://git.example/api/v4', token: tokenFor('glpat-direct-token-123456'), fetchImpl: gitlabDirect.fetchImpl }).whoami()
+  assert.equal(gitlabDirect.calls[0].headers['private-token'], 'glpat-direct-token-123456')
+
+  const gitlabRef = recorder(() => ({ body: { username: 'bot' } }))
+  await createGitlabForge({ baseUrl: 'http://git.example/api/v4', token: tokenFor('STORED_TOKEN'), fetchImpl: gitlabRef.fetchImpl }).whoami()
+  assert.equal(gitlabRef.calls[0].headers['private-token'], 'stored-token')
+
+  const giteaDirect = recorder(() => ({ body: { login: 'bot' } }))
+  await createGiteaForge({ baseUrl: 'http://gitea.example/api/v1', token: tokenFor('gitea-direct-token'), fetchImpl: giteaDirect.fetchImpl }).whoami()
+  assert.equal(giteaDirect.calls[0].headers.authorization, 'token gitea-direct-token')
+
+  const giteaEnv = recorder(() => ({ body: { login: 'bot' } }))
+  await createGiteaForge({ baseUrl: 'http://gitea.example/api/v1', token: tokenFor('GIT_TOKEN'), fetchImpl: giteaEnv.fetchImpl }).whoami()
+  assert.equal(giteaEnv.calls[0].headers.authorization, 'token env-token')
 })
 
 // ---- polling fetchers -----------------------------------------------------

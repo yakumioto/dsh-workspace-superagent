@@ -2,6 +2,8 @@
 
 Date: 2026-12-19 · Status: accepted · Stage: 3 (GitHub, GitLab, Gitea compatibility)
 
+> **Update (2026-12-23, issue #106):** `tokenRef` may hold a direct platform token as well as a credential reference; see ADR 0021 for the resolution order and masking rules.
+
 ## Context
 
 Stage 1/2 implemented only GitHub (`gh` CLI + HMAC webhook). Requirement §1 and §8 stage 4 require the same core flow on GitHub, GitLab and Gitea, recording versions, passing items, limits and gaps. The DSH host has no forge seam for Gitea and stage 1 already chose a plugin-owned forge adapter, so all three platforms are plugin adapters.
