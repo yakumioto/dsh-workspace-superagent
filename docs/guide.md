@@ -213,6 +213,18 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 外部 PR ticket 在一个固定在所评审 commit 的独立树（detached tree）上评审，拥有与普通 Worker 相同的完整权限和工具；评审应该做什么、不该做什么由 `prompts.review` 规定。评审事件永远不会授予该分支的写权限。
 
+`self-event` 只用于抑制插件自己发出的评论/评审回声（按 CallIntent 的 commentId 与已登录账号比对），不会屏蔽外部 PR 的评审触发事件（`pr_opened` / `pr_synchronized` / `pr_reopened`）：即使 gh 登录账号就是 PR 作者，同账号创建的外部 PR 也会进入只读评审。对于修复前已被 `self-event` 误拦的既有外部 PR，操作者可以对它的 PR ticket 调用仅所有者可用的管理 RPC `review`（`{ ticketId }`）显式启动一次固定在 ticket 当前 `headSha` 的 `purpose=review` Run；它不授予分支，已合并的 PR 也可用于回溯评审。
+
+例如，对 PR #119 的 ticket（`<workspaceId>|yakumioto/dsh-workspace-superagent|pr|119`）调用（需要配置页同款会话 cookie）：
+
+```bash
+curl -sS -b cookies.txt -H 'content-type: application/json' -X POST \
+  https://dsh.mioto.me/workspace-superagent-admin/review \
+  -d '{"type":"client-request","rpcId":"review-119","method":"review","payload":{"ticketId":"<workspaceId>|yakumioto/dsh-workspace-superagent|pr|119"}}'
+```
+
+HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { ok: true, value } }`，成功时 `result.value` 为 `{ reviewed: true, ticketId, runId }`；拒绝时 `error.code` 为 `superagent/review-refused`（`details.reason` 说明原因，如 `not-external-pr`、`review-disabled`、`needs-human`、`ticket-busy`、`no-head`）或 `superagent/ticket-missing`。
+
 ### 人工合并
 
 轮询会看到合并/关闭并更新 PR ticket（`closed`/`merged`）。`.worktrees/` 下每个插件自管目录都有生命周期终点，在终点到达且安全时用 `git worktree remove` 回收（绝不 `--force`，删除前先 `git worktree prune`）：
@@ -254,7 +266,7 @@ bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它�
 
 IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框）用于解绑。移除工作区行会在下次启动时禁用其持久绑定（ticket 与 Run 历史保留）；移除机器人会删除其持久化机器人记录及该工作区的授权和授权码，因此它会立即从概览中消失。重命名工作区的 `botId` 会替换旧的机器人记录并保留授权。在两个工作区中绑定相同 platform + `botId` 仍会被拒绝。页面不展示的字段（`ghCommand`，以及模型的 `reasoningEffort`）会保留原始行中的值。
 
-保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会走正常的恢复路径。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、kind（`git` 或 `npm`）、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——Git 安装的 version 来自远程 `VERSION`，说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要；npm 安装的 current/latest 是版本号，version 为最新版本，说明来自对应版本的 GitHub Release notes），`checkUpdate` / `updatePlugin` 返回同样的快照；既非浮动 Git 也非 npm 版本的安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
+保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会走正常的恢复路径。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`review`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、kind（`git` 或 `npm`）、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——Git 安装的 version 来自远程 `VERSION`，说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要；npm 安装的 current/latest 是版本号，version 为最新版本，说明来自对应版本的 GitHub Release notes），`checkUpdate` / `updatePlugin` 返回同样的快照；既非浮动 Git 也非 npm 版本的安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
 
 ### 已知限制
 
@@ -288,7 +300,7 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框�
 VERSION               发布版本（v0.0.0 规则的来源；package.json 与其保持同步）
 lib/index.js          插件入口（apply/inject/Config）、surface
 lib/config.js         Config schema
-lib/admin.js          操作者 RPC（config、grants、requeue）
+lib/admin.js          操作者 RPC（config、grants、requeue、review）
 lib/update.js         插件自更新（Git 远程 HEAD / npm registry 版本与 lockfile 比较，dsh plugin update / add）
 lib/store/            存储域（zod）+ 仓库访问
 lib/im/               IM 契约 + DingTalk Stream 与微信 iLink 适配器
