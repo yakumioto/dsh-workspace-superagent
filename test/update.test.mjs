@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { headFromLsRemote, commitFromLock, parseSource, createPluginUpdater, versionFromVersionFile, versionTagsFromList } from '../lib/update.js'
+import {
+  headFromLsRemote, commitFromLock, versionFromLock, parseSource, createPluginUpdater,
+  versionFromVersionFile, versionTagsFromList, latestFromNpmView,
+} from '../lib/update.js'
 
 const LOCK = `
 lockfileVersion: '9.0'
@@ -20,6 +23,7 @@ const LSR = `${NEW}\tHEAD\n`
 
 test('parseSource accepts a floating GitHub source and refuses link/pinned installs', () => {
   assert.deepEqual(parseSource('github:yakumioto/dsh-workspace-superagent'), {
+    kind: 'git',
     label: 'yakumioto/dsh-workspace-superagent',
     url: 'https://github.com/yakumioto/dsh-workspace-superagent.git',
   })
@@ -27,6 +31,215 @@ test('parseSource accepts a floating GitHub source and refuses link/pinned insta
   assert.equal(parseSource('github:yakumioto/dsh-workspace-superagent#5aa34bad5cbf096e64f681bc67ce024cdb500601'), null)
   assert.equal(parseSource('link:/home/mioto/workspace/me/dsh-workspace-superagent'), null)
   assert.equal(parseSource(undefined), null)
+})
+
+test('parseSource recognizes npm version ranges and dist-tags as the npm source', () => {
+  for (const spec of ['^0.16.2', '0.16.2', '~0.16.2', '>=0.16.2 <0.17.0', '>= 0.16.2', '^ 0.16.2', '*']) {
+    assert.deepEqual(parseSource(spec), { kind: 'npm', tag: 'latest' }, spec)
+  }
+  assert.deepEqual(parseSource('next'), { kind: 'npm', tag: 'next' })
+  for (const spec of ['link:/home/mioto/workspace', 'file:../superagent', 'workspace:*', 'npm:other@1.0.0', 'https://example.com/pkg.tgz', 'github:o/r#abcdef']) {
+    assert.equal(parseSource(spec), null, spec)
+  }
+})
+
+const NPM_LOCK = `
+lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      '@yakumioto/dsh-workspace-superagent':
+        specifier: ^0.16.2
+        version: 0.16.2
+      other-pkg:
+        specifier: 1.0.0
+        version: 1.0.0
+`
+
+test('versionFromLock reads the npm version for the named dependency only', () => {
+  assert.equal(versionFromLock(NPM_LOCK, '@yakumioto/dsh-workspace-superagent'), '0.16.2')
+  assert.equal(versionFromLock(LOCK, '@yakumioto/dsh-workspace-superagent'), null)
+  assert.equal(versionFromLock(NPM_LOCK, 'other-pkg'), '1.0.0')
+  assert.equal(versionFromLock(NPM_LOCK, 'absent'), null)
+})
+
+test('registry helpers read the latest npm version', () => {
+  assert.equal(latestFromNpmView('"0.17.0"\n'), '0.17.0')
+  assert.equal(latestFromNpmView('0.17.0\n'), '0.17.0')
+  assert.equal(latestFromNpmView('"next"'), null)
+  assert.equal(latestFromNpmView('not json'), null)
+  assert.equal(latestFromNpmView(''), null)
+})
+
+function makeNpmUpdater(overrides = {}) {
+  const calls = []
+  let lock = NPM_LOCK
+  let installed = ''
+  let reloads = 0
+  const latest = '0.17.0'
+  const updater = createPluginUpdater({
+    name: '@yakumioto/dsh-workspace-superagent',
+    source: '^0.16.2',
+    profileDir: '/home/mioto/.dsh/profiles/web',
+    profileName: 'web',
+    dshCommand: ['node', '/opt/dsh/lib/bin.js'],
+    readLock: () => lock,
+    readInstalled: () => installed,
+    run: async (argv, options) => {
+      calls.push({ argv, options })
+      if (argv[0] === 'npm') return { code: 0, stdout: JSON.stringify(latest), stderr: '' }
+      if (argv[0] === 'gh') return { code: 0, stdout: JSON.stringify([
+        { tag_name: 'v0.17.0', name: 'v0.17.0', body: '## v0.17.0\n\n- npm support' },
+      ]), stderr: '' }
+      if (argv.includes('update')) {
+        lock = NPM_LOCK.replace('version: 0.16.2', `version: ${latest}`)
+        installed = JSON.stringify({ version: latest })
+        return { code: 0, stdout: 'done', stderr: '' }
+      }
+      return { code: 0, stdout: '', stderr: '' }
+    },
+    reload: async () => { reloads += 1; return { reloaded: true } },
+    ...overrides,
+  })
+  return { updater, calls, lock: () => lock, installed: () => installed, reloads: () => reloads }
+}
+
+test('npm source: check asks the registry for the latest version and reports an available update', async () => {
+  const { updater, calls } = makeNpmUpdater()
+  assert.equal(updater.status().supported, true)
+  assert.equal(updater.status().kind, 'npm')
+  const status = await updater.check()
+  assert.equal(status.current, '0.16.2')
+  assert.equal(status.latest, '0.17.0')
+  assert.equal(status.available, true)
+  assert.equal(status.error, null)
+  assert.equal(status.version, '0.17.0')
+  assert.equal(status.notesSource, 'release')
+  assert.match(status.notes, /npm support/)
+  const npmCall = calls.find(call => call.argv[0] === 'npm')
+  assert.deepEqual(npmCall.argv, ['npm', 'view', '@yakumioto/dsh-workspace-superagent', 'dist-tags.latest', '--registry', 'https://registry.npmjs.org', '--json'])
+})
+
+test('npm source: a dist-tag dependency checks that dist-tag, and a prerelease latest is a check error', async () => {
+  const { updater, calls } = makeNpmUpdater({ source: 'next', run: async (argv) => {
+    calls.push({ argv })
+    return { code: 0, stdout: JSON.stringify('0.18.0-rc.1'), stderr: '' }
+  } })
+  const status = await updater.check()
+  assert.ok(calls[0].argv.includes('dist-tags.next'))
+  assert.equal(status.available, false)
+  assert.match(status.error, /no stable version/)
+})
+
+test('npm source: update reports unchanged when the version moves but not to the target', async () => {
+  const { updater, reloads } = makeNpmUpdater({
+    run: async (argv) => {
+      if (argv[0] === 'npm') return { code: 0, stdout: JSON.stringify('0.17.0'), stderr: '' }
+      if (argv.includes('update')) return { code: 0, stdout: 'done', stderr: '' }
+      return { code: 0, stdout: '[]', stderr: '' }
+    },
+    readLock: () => NPM_LOCK.replace('version: 0.16.2', 'version: 0.16.2'),
+  })
+  const result = await updater.update()
+  assert.equal(result.reason, 'unchanged')
+  assert.equal(reloads(), 0)
+})
+
+test('npm source: check falls back to the installed manifest version when the lockfile has none', async () => {
+  const { updater } = makeNpmUpdater({
+    readLock: () => '',
+    readInstalled: () => JSON.stringify({ version: '0.16.2' }),
+  })
+  const status = await updater.check()
+  assert.equal(status.current, '0.16.2')
+  assert.equal(status.available, true)
+  assert.equal(status.error, null)
+})
+
+test('npm source: check reports up to date when the installed version is the latest', async () => {
+  const { updater, calls } = makeNpmUpdater({ readLock: () => NPM_LOCK.replace('version: 0.16.2', 'version: 0.17.0') })
+  const status = await updater.check()
+  assert.equal(status.available, false)
+  assert.equal(status.current, '0.17.0')
+  assert.equal(status.latest, '0.17.0')
+  assert.equal(status.notes, null)
+  assert.equal(calls.filter(call => call.argv[0] === 'gh').length, 0)
+})
+
+test('npm source: check reports a registry failure and update keeps the check-error path', async () => {
+  let npmCalls = 0
+  const { updater } = makeNpmUpdater({
+    run: async (argv) => {
+      if (argv[0] === 'npm') npmCalls += 1
+      return argv[0] === 'npm'
+        ? { code: 1, stdout: '', stderr: 'npm ERR! E404' }
+        : { code: 0, stdout: '', stderr: '' }
+    },
+  })
+  const status = await updater.check()
+  assert.equal(status.available, false)
+  assert.match(status.error, /E404/)
+  const result = await updater.update()
+  assert.equal(result.reason, 'check-failed')
+  assert.equal(npmCalls, 2)
+})
+
+test('npm source: update runs dsh plugin update, verifies the new version and reloads', async () => {
+  const { updater, calls, lock, reloads } = makeNpmUpdater()
+  const result = await updater.update()
+  assert.equal(result.updated, true)
+  assert.equal(result.current, '0.17.0')
+  assert.equal(reloads(), 1)
+  assert.equal(lock(), NPM_LOCK.replace('version: 0.16.2', 'version: 0.17.0'))
+  const command = calls.find(call => call.argv[0] === 'node')
+  assert.deepEqual(command.argv, ['node', '/opt/dsh/lib/bin.js', 'plugin', '--profile', 'web', 'update', '@yakumioto/dsh-workspace-superagent'])
+  assert.equal(command.options.env.CI, 'true')
+  const status = updater.status()
+  assert.equal(status.available, false)
+  assert.equal(status.current, '0.17.0')
+})
+
+test('npm source: update reports unchanged when the installed version stays the same', async () => {
+  const { updater, reloads } = makeNpmUpdater({
+    run: async (argv) => (argv[0] === 'npm'
+      ? { code: 0, stdout: JSON.stringify('0.17.0'), stderr: '' }
+      : { code: 0, stdout: 'Already up to date', stderr: '' }),
+  })
+  const result = await updater.update()
+  assert.equal(result.reason, 'unchanged')
+  assert.equal(reloads(), 0)
+})
+
+test('npm source: update reports a failed plugin command and does not reload', async () => {
+  const { updater, reloads } = makeNpmUpdater({
+    run: async (argv) => (argv[0] === 'npm'
+      ? { code: 0, stdout: JSON.stringify('0.17.0'), stderr: '' }
+      : { code: 1, stdout: '', stderr: 'ERR_PNPM_FETCH_404' }),
+  })
+  const result = await updater.update()
+  assert.equal(result.reason, 'command-failed')
+  assert.match(result.message, /ERR_PNPM_FETCH_404/)
+  assert.equal(reloads(), 0)
+})
+
+test('npm source: start checks immediately on the interval and stops', async () => {
+  let runs = 0
+  const { updater } = makeNpmUpdater({
+    checkIntervalMs: 20,
+    run: async (argv) => {
+      if (argv[0] === 'npm') runs += 1
+      return argv[0] === 'npm' ? { code: 0, stdout: JSON.stringify('0.17.0'), stderr: '' } : { code: 0, stdout: '[]', stderr: '' }
+    },
+  })
+  updater.start()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(runs, 1)
+  await new Promise(resolve => setTimeout(resolve, 55))
+  assert.ok(runs >= 2, 'repeats on the interval')
+  const stopped = runs
+  updater.stop()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(runs, stopped, 'no checks after stop')
 })
 
 test('commitFromLock reads the commit for the named dependency only', () => {

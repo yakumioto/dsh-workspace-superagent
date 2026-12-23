@@ -9,6 +9,10 @@ the tag version in both files. See ADR 0015)
 Amended: 2026-12-22 (issue #88 — a `VERSION` at or below the latest tag is not a bump; the
 window targets the highest declared version and closes without release when nothing is above
 the latest tag. See ADR 0015)
+Amended: 2026-12-23 (issue #100 — the plugin's own update description keeps reading the
+remote `VERSION` for a Git install; an npm install has no commit to read, so its current and
+latest versions come from the profile lockfile/installed package and the npm registry's
+`dist-tags`, and its notes from the GitHub Release notes of the version range)
 
 ## Context
 
@@ -34,7 +38,9 @@ all pointed at `package.json`, so the fix has to reach code, prompt, comments an
    `VERSION` at the merge commit, the pre-merge readiness check reads `VERSION` at the PR head,
    the version-bump event asks the Worker to edit `VERSION`, the Worker prompt rule says
    `VERSION`, the configuration page hint (zh/en) says `VERSION`, and the plugin's own update
-   description reads the remote `VERSION` (falling back to the release tag).
+   description reads the remote `VERSION` (falling back to the release tag). An npm install of
+   the plugin itself has no remote commit; its update check compares the installed version with
+   the npm registry's `dist-tags` instead (see the 2026-12-23 amendment).
 4. **This repository switches too.** The top-level `VERSION` file holds the release version;
    `package.json` `version` and the lockfile mirror it as build metadata only. `manifest.test.mjs`
    asserts they stay equal.
