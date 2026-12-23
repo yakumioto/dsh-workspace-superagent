@@ -233,14 +233,14 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它把同一个 **工作区 SuperAgent** 页面注册在三处，均使用 id `workspace-superagent`：
 
-- 作为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15）：页面显示标签栏，**概览**（服务状态、绑定的工作区、IM 机器人）和**配置**（轮询间隔与工作区表单）；点击侧边栏入口打开时不会绑定 Session；
+- 作为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15）：页面显示标签栏，**概览**（服务状态、按工作区合并展示的 IM 机器人）和**配置**（轮询间隔与工作区表单）；点击侧边栏入口打开时不会绑定 Session；
 - 作为设置区块（`settings.section`，顺序 30，带导航图标），不带标签页同时显示状态和配置；
 - 在插件页的 bundle 页面中，复用设置区块的入口。
 
 页面功能：
 
 - 通过需要认证的 Connection RPC 通道 `/workspace-superagent-admin` 读取生效配置和已注册的工作区；
-- 显示服务状态（绑定、运行中与排队中的 Run、已配置的 IM 机器人）以及每个凭据引用/直接令牌是否已配置（绝不显示密钥值）；
+- 显示服务状态（绑定、运行中与排队中的 Run，以及每个已启用工作区一行：仓库与工作区标题、该工作区的 Run 数、绑定的 IM 机器人 ID、平台与运行状态，未绑定时显示“未绑定 IM 机器人”）以及每个凭据引用/直接令牌是否已配置（绝不显示密钥值）；
 - 把轮询间隔、**自动归档**复选框（默认不勾选；勾选后每小时归档超过 24 小时未活动的插件 Session）、三个可编辑提示词（worker / review / im）和工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
 - 每个工作区行可以从已注册 DSH Workspace 下拉列表中选择 DSH 工作区，选项以 DSH 标题标注；已保存但不再注册的路径仍保留为可选项，不会被悄悄清空；
 - 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；

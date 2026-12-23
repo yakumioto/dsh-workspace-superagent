@@ -31,8 +31,14 @@ window.__ModuleLoader__.load({
       'status.bindings': '已绑定工作区',
       'status.activeRuns': '运行中的 Run',
       'status.queuedRuns': '排队的 Run',
-      'status.bots': 'IM 机器人',
+      'status.noBot': '未绑定 IM 机器人',
       'status.botStopped': '已停用',
+      'status.botStarting': '启动中',
+      'status.botRunning': '运行中',
+      'status.botFailed': '异常',
+      'status.platform.dingtalk': '钉钉',
+      'status.platform.ilink': '微信 iLink',
+      'status.workspaceRuns': '运行中 {active} · 排队 {queued}',
       'status.waiting': '等待中的 Ticket',
       'status.requeue': '重新排队',
       'status.requeueFailed': '重新排队失败：{message}',
@@ -214,8 +220,14 @@ window.__ModuleLoader__.load({
       'status.bindings': 'Bound workspaces',
       'status.activeRuns': 'Active runs',
       'status.queuedRuns': 'Queued runs',
-      'status.bots': 'IM bots',
+      'status.noBot': 'No IM bot bound',
       'status.botStopped': 'Stopped',
+      'status.botStarting': 'Starting',
+      'status.botRunning': 'Running',
+      'status.botFailed': 'Failed',
+      'status.platform.dingtalk': 'DingTalk',
+      'status.platform.ilink': 'WeChat iLink',
+      'status.workspaceRuns': 'Active {active} · Queued {queued}',
       'status.waiting': 'Waiting tickets',
       'status.requeue': 'Requeue',
       'status.requeueFailed': 'Could not requeue: {message}',
@@ -434,6 +446,8 @@ window.__ModuleLoader__.load({
         background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere;
         max-height: 260px; overflow: auto; }
       .wsa-rowsub { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+      .wsa-status-workspace { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 0.5px solid var(--dsw-alias-border-l3); }
+      .wsa-status-workspace:first-child { padding-top: 0; border-top: none; }
       .wsa-btn { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; border-radius: var(--dsw-radius-md, 10px);
         border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; white-space: nowrap; }
       .wsa-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
@@ -1243,6 +1257,31 @@ window.__ModuleLoader__.load({
           return h(CredentialBadge, { info: credentials[trimmed], t })
         }
 
+        const botStatusKey = status => {
+          if (status === 'running') return 'status.botRunning'
+          if (status === 'starting') return 'status.botStarting'
+          if (status === 'failed') return 'status.botFailed'
+          if (status === 'stopped' || status === undefined || status === null) return 'status.botStopped'
+          return null
+        }
+        const botLine = bot => {
+          const platformLabel = PLATFORMS.includes(bot.platform)
+            ? t(`status.platform.${bot.platform}`)
+            : String(bot.platform ?? '')
+          const labelKey = botStatusKey(bot.status)
+          const label = labelKey ? t(labelKey) : String(bot.status)
+          return [bot.botId, platformLabel, label].filter(part => part !== '').join(' · ')
+        }
+        const enabledBindings = status.ready && Array.isArray(status.bindings)
+          ? status.bindings.filter(binding => binding.enabled !== false) : []
+        const botsByWorkspace = new Map()
+        for (const bot of Array.isArray(status.bots) ? status.bots : []) {
+          if (typeof bot.workspaceId !== 'string') continue
+          const list = botsByWorkspace.get(bot.workspaceId) ?? []
+          list.push(bot)
+          botsByWorkspace.set(bot.workspaceId, list)
+        }
+        const botsOf = workspaceId => botsByWorkspace.get(workspaceId) ?? []
         const statusSection = (          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('status.title')),
             h('div', { className: 'wsa-card' },
@@ -1250,7 +1289,7 @@ window.__ModuleLoader__.load({
               status.ready ? h('div', { className: 'wsa-stats' },
                 h('div', { className: 'wsa-stat' },
                   h('span', { className: 'wsa-stat-label' }, t('status.bindings')),
-                  h('span', { className: 'wsa-stat-value' }, String((status.bindings ?? []).filter(binding => binding.enabled !== false).length)),
+                  h('span', { className: 'wsa-stat-value' }, String(enabledBindings.length)),
                 ),
                 h('div', { className: 'wsa-stat' },
                   h('span', { className: 'wsa-stat-label' }, t('status.activeRuns')),
@@ -1261,15 +1300,19 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'wsa-stat-value' }, String(status.queuedRuns ?? 0)),
                 ),
               ) : null,
-              status.ready && Array.isArray(status.bindings) && status.bindings.length > 0
-                ? h('div', { className: 'wsa-section' }, status.bindings.filter(binding => binding.enabled !== false).map(binding => h('div', { key: binding.workspaceId, className: 'wsa-rowsub' },
-                  `${binding.repository} · ${workspaceTitleOf(binding.workspacePath)}`)))
-                : null,
-              status.ready && Array.isArray(status.bots) && status.bots.length > 0
-                ? h('div', { className: 'wsa-section' },
-                  h('h4', { className: 'wsa-heading' }, t('status.bots')),
-                  status.bots.map(bot => h('div', { key: bot.botId, className: 'wsa-rowsub' },
-                    `${bot.botId} · ${bot.status && bot.status !== 'stopped' ? bot.status : t('status.botStopped')}`)))
+              enabledBindings.length > 0
+                ? h('div', { className: 'wsa-section' }, enabledBindings.map(binding => {
+                  const bots = botsOf(binding.workspaceId)
+                  return h('div', { key: binding.workspaceId, className: 'wsa-status-workspace' },
+                    h('div', { className: 'wsa-rowsub' }, `${binding.repository} · ${workspaceTitleOf(binding.workspacePath)}`),
+                    h('div', { className: 'wsa-rowsub' }, t('status.workspaceRuns', {
+                      active: binding.activeRuns ?? 0, queued: binding.queuedRuns ?? 0,
+                    })),
+                    bots.length > 0
+                      ? bots.map(bot => h('div', { key: bot.botId, className: 'wsa-rowsub' }, botLine(bot)))
+                      : h('div', { className: 'wsa-rowsub' }, t('status.noBot')),
+                  )
+                }))
                 : null,
               status.ready && Array.isArray(status.waitingTickets) && status.waitingTickets.length > 0
                 ? h('div', { className: 'wsa-section' },

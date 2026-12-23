@@ -318,6 +318,12 @@ test('bot lifecycle: rename keeps grants and leaves one bot record; removal dele
   assert.ok(domain)
 })
 
+test('service status reports each bot with its workspace and platform for the merged overview', async () => {
+  const { service } = await makeService(botConfig())
+
+  assert.deepEqual(service.status().bots, [{ botId: 'b1', workspaceId: 'w1', platform: 'dingtalk', status: 'running' }])
+})
+
 test('admin RPC: authorize and revokeGrant require the owner and validate their payloads', async () => {
   const { service } = await makeService(botConfig())
   await service.handleInbound(dm('m1'))
