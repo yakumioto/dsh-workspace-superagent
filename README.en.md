@@ -233,14 +233,14 @@ On start, a Run left `running` becomes `interrupted` (ticket `needs_human`) afte
 
 The bundle also ships a browser half (`client.js`, declared as `dsh.client`). It registers the same **Workspace SuperAgent** page in three places, all under the id `workspace-superagent`:
 
-- as a global main panel with a sidebar entry (`main` key + `sidebar.panellist` row, order 15) — the page then shows a tab bar, **Overview** (service status, bound workspaces, IM bots) and **Configuration** (poll interval and workspace form); selecting the sidebar row opens it without binding a Session;
+- as a global main panel with a sidebar entry (`main` key + `sidebar.panellist` row, order 15) — the page then shows a tab bar, **Overview** (service status, IM bots merged into their workspaces) and **Configuration** (poll interval and workspace form); selecting the sidebar row opens it without binding a Session;
 - as a Settings section (`settings.section`, order 30, with a navigation icon), showing status and configuration together without tabs;
 - on the bundle's page in Plugins, which reuses the Settings section entry.
 
 The page:
 
 - reads the effective config and the registered workspaces through the authenticated Connection RPC channel `/workspace-superagent-admin`;
-- shows service status (bindings, active and queued runs, configured IM bots) and whether each credential reference or direct token is configured (never the secret value);
+- shows service status (bindings, active and queued runs, and one row per enabled workspace with its repository and workspace title, that workspace's run counts, and its bound IM bot's ID, platform and run state, or "No IM bot bound") and whether each credential reference or direct token is configured (never the secret value);
 - edits the poll interval, the **Automatic archiving** checkbox (unchecked by default; when checked, an hourly archive of plugin Sessions idle for more than 24 hours), the three editable prompts (worker / review / im) and workspace rows (forge, repository, token reference or direct token, trigger labels, concurrency, agent preset, model override, IM bot binding with direct `clientId`/`clientSecret` fields, the secret shown as a password input, an iLink **Bind with WeChat QR** login that fills those two fields, and the **Tag and release after merge** toggle, on by default) as one complete draft and saves it through the Host's `configEditor.edit`, which validates the Config schema, writes the profile patch and restarts the plugin;
 - chooses each workspace row's DSH workspace from a dropdown of the registered DSH Workspaces, labelled by their DSH titles; a saved path that is no longer registered stays selectable so it is never silently cleared;
 - manages IM authorization **per workspace**, inside each workspace card: a collapsible authorization area with an authorization-code input plus **Add authorization** button (calls the owner-only admin RPC `authorize` with that workspace's `workspaceId`) and that workspace's list of authorized users and groups, each removable (`revokeGrant` with the same `workspaceId`). Grants of different workspaces are never mixed: a grant authorizes only its own workspace's bot, and a code issued by one workspace's bot cannot be redeemed for another workspace;
