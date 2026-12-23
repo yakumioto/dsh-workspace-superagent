@@ -60,7 +60,7 @@ plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
 
 DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副本；像本插件这样的浮动 `github:` 依赖没有更新按钮。
 
-插件自身也提供更新：配置页的 **插件更新** 区块每 30 分钟检查远程仓库（`git ls-remote` HEAD 与 profile 的 `pnpm-lock.yaml` 记录的 commit 比较），发现新提交时 **立即更新** 会运行 `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 并通过 HMR 重新加载插件。只有浮动的 Git 安装能这样更新；npm、本地 `link:` 或 commit 固定的安装显示“不支持”。页面显示已安装与最新 commit、最近检查时间、失败信息，有可用更新时还显示远程版本与更新说明（取已安装到最新提交之间的 GitHub Release notes，没有 Release 时退回 commit 摘要）；配置表单有未保存改动时更新按钮不可用。
+插件自身也提供更新：配置页的 **插件更新** 区块每 30 分钟检查安装来源，发现更新时 **立即更新** 会运行 `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 并通过 HMR 重新加载插件。浮动的 Git 安装（`github:owner/repo` 或 https Git 地址）用 `git ls-remote` HEAD 与 profile 的 `pnpm-lock.yaml` 记录的 commit 比较，页面显示当前与最新 commit；npm 安装（依赖写的是 `^0.16.2`、`0.16.2`、`latest` 这类版本范围）从 npm registry 的 `dist-tags.latest` 取最新版本，与 `pnpm-lock.yaml`（缺失时退回已安装包 `package.json` 的 version）中的当前版本做 semver 比较，页面显示当前与最新**版本**，更新内容尽量取对应版本区间的 GitHub Release notes。本地 `link:`、`file:` 或 commit 固定的安装显示“不支持”。页面还显示最近检查时间与失败信息；配置表单有未保存改动时更新按钮不可用。
 
 #### 从 `@local/dsh-workspace-superagent` 迁移
 
@@ -78,6 +78,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
   config:
     readinessPollMs: 60000                   # 轮询内部 PR 的可合并性/CI，并重新检查被阻塞的 worktree
     pollIntervalMs: 60000                    # 轮询各 Git 平台的事件（0 表示关闭）
+    updateRegistry: https://registry.npmjs.org  # 可选；npm 安装检查更新时查询的 registry（默认 npmjs）
     sessionTimeoutMs: 300000                 # 临时 Session 默认轮次超时（毫秒；Worker/Review 另有 workerTimeoutMs）
     prompts:                                 # 可选的指令覆盖；留空表示使用默认值
       worker: '...'                          # {repository} {baseBranch} {worktreePath} {branch}
@@ -234,11 +235,11 @@ bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它�
 - 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；
 - 从 DSH 模型目录（`ctx.remote.models.catalog()`，与 DSH 自己的模型选择器相同）选择模型覆盖：一个按 provider 分组的单项下拉列表，含「跟随宿主默认」空选项（移除 `model` 键），所选模型提供推理强度时还有推理强度下拉；选择“默认”会清除 `reasoningEffort` 以使用模型默认值。已保存但不在目录中的 provider/model 仍保持选中并在保存时保留，同时给出警告；目录或某个 provider 的部分无法读取时页面会提示并保留已保存的值；
 - 用 revision 哈希保护保存操作，并显示 schema/冲突错误；
-- 在概览中显示**插件更新**区块：已安装与最新 Git commit、最近检查时间，有可用更新时显示新版本和更新说明（取已安装到最新 commit 之间的 GitHub Release notes，没有 Release 时使用 commit 摘要），以及**检查更新**和**立即更新**（见[更新](#更新)）。
+- 在概览中显示**插件更新**区块：Git 安装显示已安装与最新 commit，npm 安装显示当前与最新版本；还有最近检查时间，有可用更新时显示新版本和更新说明（Git 安装取已安装到最新 commit 之间的 GitHub Release notes，没有 Release 时使用 commit 摘要），以及**检查更新**和**立即更新**（见[更新](#更新)）。
 
 IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框）用于解绑。移除工作区行会在下次启动时禁用其持久绑定（ticket 与 Run 历史保留）；移除机器人会删除其持久化机器人记录及该工作区的授权和授权码，因此它会立即从概览中消失。重命名工作区的 `botId` 会替换旧的机器人记录并保留授权。在两个工作区中绑定相同 platform + `botId` 仍会被拒绝。页面不展示的字段（`ghCommand`，以及模型的 `reasoningEffort`）会保留原始行中的值。
 
-保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会走正常的恢复路径。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——版本来自远程 `VERSION`，说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要），`checkUpdate` / `updatePlugin` 返回同样的快照；非 Git 安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
+保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会走正常的恢复路径。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、kind（`git` 或 `npm`）、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——Git 安装的 version 来自远程 `VERSION`，说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要；npm 安装的 current/latest 是版本号，version 为最新版本，说明来自对应版本的 GitHub Release notes），`checkUpdate` / `updatePlugin` 返回同样的快照；既非浮动 Git 也非 npm 版本的安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
 
 ### 已知限制
 
@@ -273,7 +274,7 @@ VERSION               发布版本（v0.0.0 规则的来源；package.json 与�
 lib/index.js          插件入口（apply/inject/Config）、surface
 lib/config.js         Config schema
 lib/admin.js          操作者 RPC（config、grants、requeue）
-lib/update.js         插件自更新（远程 HEAD 与 lockfile 比较、dsh plugin update）
+lib/update.js         插件自更新（Git 远程 HEAD / npm registry 版本与 lockfile 比较、dsh plugin update）
 lib/store/            存储域（zod）+ 仓库访问
 lib/im/               IM 契约 + DingTalk Stream 与微信 iLink 适配器
 lib/forge/            GitHub/Gitea/GitLab ForgePort + 轮询事件合成

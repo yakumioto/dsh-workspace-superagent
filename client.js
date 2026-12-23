@@ -40,9 +40,11 @@ window.__ModuleLoader__.load({
       'tab.overview': '总览',
       'tab.config': '配置',
       'update.title': '插件更新',
-      'update.hint': '从安装来源的 Git 仓库检查是否有新提交；升级会更新 profile 中的插件并重新加载。',
+      'update.hint': '从安装来源的 Git 仓库检查是否有新提交，或从 npm registry 检查最新版本；升级会更新 profile 中的插件并重新加载。',
       'update.current': '当前提交',
       'update.latest': '最新提交',
+      'update.currentVersion': '当前版本',
+      'update.latestVersion': '最新版本',
       'update.available': '发现新版本。',
       'update.newVersion': '新版本',
       'update.notes': '更新内容',
@@ -50,7 +52,8 @@ window.__ModuleLoader__.load({
       'update.upToDate': '已是最新版本。',
       'update.unknown': '尚未检查更新。',
       'update.currentUnknown': '无法确定当前安装的提交（lockfile 中没有记录）。',
-      'update.unsupported': '该安装不是 Git 来源（例如本地链接），无法在此升级。',
+      'update.currentVersionUnknown': '无法确定当前安装的版本（lockfile 与已安装包中都没有记录）。',
+      'update.unsupported': '该安装既不是 Git 来源也不是 npm 版本（例如本地链接），无法在此升级。',
       'update.check': '检查更新',
       'update.checking': '正在检查…',
       'update.apply': '立即升级',
@@ -216,9 +219,11 @@ window.__ModuleLoader__.load({
       'tab.overview': 'Overview',
       'tab.config': 'Configuration',
       'update.title': 'Plugin update',
-      'update.hint': 'Checks the Git repository this plugin was installed from for a newer commit; updating refreshes the plugin in the profile and reloads it.',
+      'update.hint': 'Checks the Git repository this plugin was installed from for a newer commit, or the npm registry for a newer version; updating refreshes the plugin in the profile and reloads it.',
       'update.current': 'Current commit',
       'update.latest': 'Latest commit',
+      'update.currentVersion': 'Current version',
+      'update.latestVersion': 'Latest version',
       'update.available': 'A newer version is available.',
       'update.newVersion': 'New version',
       'update.notes': 'Update notes',
@@ -226,7 +231,8 @@ window.__ModuleLoader__.load({
       'update.upToDate': 'Up to date.',
       'update.unknown': 'Not checked yet.',
       'update.currentUnknown': 'Could not determine the installed commit (no record in the lockfile).',
-      'update.unsupported': 'This install is not from Git (for example a local link) and cannot update from here.',
+      'update.currentVersionUnknown': 'Could not determine the installed version (no record in the lockfile or installed package).',
+      'update.unsupported': 'This install is from neither Git nor an npm version (for example a local link) and cannot update from here.',
       'update.check': 'Check for updates',
       'update.checking': 'Checking…',
       'update.apply': 'Update now',
@@ -1291,10 +1297,17 @@ window.__ModuleLoader__.load({
                 ? h('p', { className: 'wsa-hint' }, t('update.unsupported'))
                 : h(React.Fragment, null,
                   h('div', { className: 'wsa-rowsub' },
-                    `${t('update.current')}: ${updateInfo.current ? updateInfo.current.slice(0, 12) : '—'}`
-                    + (updateInfo.latest ? ` · ${t('update.latest')}: ${updateInfo.latest.slice(0, 12)}` : '')),
+                    updateInfo.kind === 'npm'
+                      ? `${t('update.currentVersion')}: ${updateInfo.current ?? '—'}`
+                        + (updateInfo.latest ? ` · ${t('update.latestVersion')}: ${updateInfo.latest}` : '')
+                      : `${t('update.current')}: ${updateInfo.current ? updateInfo.current.slice(0, 12) : '—'}`
+                        + (updateInfo.latest ? ` · ${t('update.latest')}: ${updateInfo.latest.slice(0, 12)}` : '')),
                   h('p', { className: 'wsa-hint' }, updateInfo.error
-                    ? t(updateInfo.error === 'installed-commit-unknown' ? 'update.currentUnknown' : 'update.checkFailed', { message: updateInfo.error })
+                    ? t(updateInfo.error === 'installed-commit-unknown'
+                      ? 'update.currentUnknown'
+                      : updateInfo.error === 'installed-version-unknown'
+                        ? 'update.currentVersionUnknown'
+                        : 'update.checkFailed', { message: updateInfo.error })
                     : updateInfo.available
                       ? t('update.available')
                       : updateInfo.checkedAt
@@ -1303,7 +1316,7 @@ window.__ModuleLoader__.load({
                   updateInfo.available && (updateInfo.tag || updateInfo.version || updateInfo.notes)
                     ? h('div', { className: 'wsa-update-info' },
                         updateInfo.tag || updateInfo.version
-                          ? h('p', { className: 'wsa-rowsub' }, `${t('update.newVersion')}: ${updateInfo.tag || `v${updateInfo.version}`}`)
+                          ? h('p', { className: 'wsa-rowsub' }, `${t('update.newVersion')}: ${updateInfo.kind === 'npm' ? updateInfo.version : updateInfo.tag || `v${updateInfo.version}`}`)
                           : null,
                         updateInfo.notes
                           ? h(React.Fragment, null,

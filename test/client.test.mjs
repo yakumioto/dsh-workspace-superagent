@@ -1357,7 +1357,7 @@ test('update locale strings exist in both languages', () => {
   mod.apply(ctx)
   const { zh, en } = ctx.locale.dicts[0].dict
   for (const dict of [zh, en]) {
-    for (const key of ['update.title', 'update.hint', 'update.current', 'update.latest', 'update.available', 'update.newVersion', 'update.notes', 'update.commitSummary', 'update.upToDate', 'update.unknown', 'update.unsupported', 'update.check', 'update.checking', 'update.apply', 'update.applying', 'update.applied', 'update.failed', 'update.checkFailed', 'update.dirty', 'update.checkedAt']) {
+    for (const key of ['update.title', 'update.hint', 'update.current', 'update.latest', 'update.currentVersion', 'update.latestVersion', 'update.available', 'update.newVersion', 'update.notes', 'update.commitSummary', 'update.upToDate', 'update.unknown', 'update.currentUnknown', 'update.currentVersionUnknown', 'update.unsupported', 'update.check', 'update.checking', 'update.apply', 'update.applying', 'update.applied', 'update.failed', 'update.checkFailed', 'update.dirty', 'update.checkedAt']) {
       assert.equal(typeof dict[key], 'string', key)
       assert.notEqual(dict[key], '', key)
     }
@@ -1439,6 +1439,49 @@ test('update notes stay hidden when the plugin is already up to date', async () 
   const pageText = JSON.stringify(tree)
   assert.ok(!pageText.includes('STALE_NOTES'))
   assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.upToDate').length > 0)
+})
+
+test('update section shows npm versions instead of commits for an npm install', async () => {
+  const react = makeReact()
+  const update = {
+    supported: true,
+    kind: 'npm',
+    current: '0.16.2',
+    latest: '0.17.0',
+    available: true,
+    checkedAt: '2026-12-22T00:00:00Z',
+    error: null,
+    version: '0.17.0',
+    tag: null,
+    notes: '## v0.17.0\n\n- npm support',
+    notesSource: 'release',
+  }
+  const { ctx } = makeUpdateCtx(update)
+  const { tree } = await renderUpdatePage(react, ctx)
+  const pageText = JSON.stringify(tree)
+  assert.ok(pageText.includes('update.currentVersion'))
+  assert.ok(pageText.includes('0.16.2'))
+  assert.ok(pageText.includes('update.latestVersion'))
+  assert.ok(pageText.includes('0.17.0'))
+  assert.ok(!pageText.includes('update.current"'), 'no commit label for npm')
+  assert.ok(!pageText.includes('update.upToDate'), 'no up-to-date message while available')
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.available').length > 0)
+  assert.ok(pageText.includes('npm support'))
+})
+
+test('update section reports an unknown npm version with the npm wording', async () => {
+  const react = makeReact()
+  const { ctx } = makeUpdateCtx({
+    supported: true,
+    kind: 'npm',
+    current: null,
+    latest: '0.17.0',
+    available: true,
+    checkedAt: '2026-12-22T00:00:00Z',
+    error: 'installed-version-unknown',
+  })
+  const { tree } = await renderUpdatePage(react, ctx)
+  assert.ok(JSON.stringify(tree).includes('update.currentVersionUnknown'))
 })
 
 test('workspace path is chosen from DSH workspaces and named by their titles', async () => {
