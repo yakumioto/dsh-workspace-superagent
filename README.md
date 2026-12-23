@@ -1,321 +1,52 @@
-# dsh-workspace-superagent
+# DSH Workspace SuperAgent
 
-[English](README.en.md) | 简体中文
+简体中文 · [English](README.en.md)
 
-将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Run 和待人工评审的 Pull Request。
+**微信或钉钉里提需求，回到电脑前直接看 AI 改好的代码。**
 
-这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.1 <0.4.0-0`（当前开发与运行宿主为 0.3.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每条 IM 消息由一个新的临时 Session 处理，本轮结束后即销毁；满足准入策略的 Git Issue 事件会为一次 Run 创建全新的 **Session**，由它在插件管理的 worktree 中工作并创建 Pull Request。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
+Workspace SuperAgent 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/DeepSeek-Harness) 的开发助手插件。它能把你发给机器人的需求记到项目里，让 AI 改代码、跑测试，再把改动交给你检查。**默认由你决定是否合并。**
 
-核心流程与能力：
+## 比如，你在手机上发现了一个问题
 
-- **端到端主流程**：DingTalk Stream 机器人 → IM 触发的临时 Session 创建 Issue → 准入 → Run → Worker 创建 GitHub PR → 评审事件触发同一分支上的新 Worker → 人工合并。
-- **独立评审与异常处理**：在独立树上评审外部 PR；PR 来源严格依据 CallIntent 账本（含回执丢失的合并场景）；事件去重与过期版本过滤；按 Ticket 和分支加锁并限制排队并发；待处理事件合并为下一次 Run；崩溃恢复（中断、副作用核对、入站重放）；失败上限与「等待而不重试」；安全回收 worktree（绝不使用 `--force`）。
-- **三个 Git 平台**：同一套核心流程支持 GitHub（`gh`）、GitLab（REST v4）和 Gitea（REST v1），每个平台各有自己的 ForgePort。
-- **仅出站轮询**：插件主动轮询各平台 API（`lib/core/poller.js`、`lib/forge/poll-events.js`），没有入站 webhook 路由，也不需要 webhook secret。
+> 编辑个人资料时，我连点了两次「保存」，结果收到了两条成功提醒。帮我改一下，保存期间只允许点一次。
 
-完整设计见 [docs/design/workspace-superagent-design.md](docs/design/workspace-superagent-design.md)，阶段决策见 [docs/adr/0002-stage2-review-and-recovery.md](docs/adr/0002-stage2-review-and-recovery.md) 与 [docs/adr/0003-three-git-platforms.md](docs/adr/0003-three-git-platforms.md)，宿主实验依据见 [docs/research/stage0-host-experiments.md](docs/research/stage0-host-experiments.md)。轮询端点、限制与理由见 [docs/research/polling-git-platforms.md](docs/research/polling-git-platforms.md) 与 [docs/adr/0005-poll-git-platforms.md](docs/adr/0005-poll-git-platforms.md)。
+把这条消息发给项目的机器人，就可以先去忙别的。
 
-## 安装
+1. **记录需求。** 机器人在项目里创建一条任务（Issue），把链接发给你。符合你设置的规则后，AI 就会开始处理。
+2. **提交改动。** AI 在单独的项目副本里修改代码、运行测试，再提交一份改动供你查看（PR）。
+3. **通知你检查。** 等自动检查通过、没有合并冲突、版本也符合项目要求后，机器人会在原来的聊天里通知你。
 
-插件发布在 npm，包名 `@yakumioto/dsh-workspace-superagent`；发布版本与仓库顶层 `VERSION` 文件一致，对应 `vX.Y.Z` tag 和 GitHub Release。使用 DSH CLI 将其安装到 DSH profile：
+看完发现还漏了一种情况？直接在这份改动下留下评审意见。
 
-```
+> 如果保存失败了，记得让按钮恢复可点击，不然用户没法重试。
+
+AI 会把后续修改补到原来的 PR 里。你可以对照前后的变化，满意了再合并。
+
+## 还可以怎么用？
+
+- **多件事分开做。** 修保存按钮的同时，也可以让 AI 给搜索页加筛选条件。每个任务有自己的工作目录，改动分开看。
+- **跟进后续变化。** 如果自动检查没通过，或其他人先合并了代码，插件会安排 AI 尝试修复或同步最新代码，再跑检查。
+- **可以跳过聊天这一步。** 直接在 GitHub、GitLab 或 Gitea 上新建任务也可以，不必接入聊天机器人。
+
+## 第一次试用
+
+建议先用一个只有你自己能操作的测试项目。下面以微信和 GitHub 为例。
+
+在 DSH 里打开项目，确认能用 Git 提交和推送代码，并用 GitHub 命令行工具登录（`gh auth login`）。保持 DSH 运行，插件才能收到手机发来的消息。
+
+在电脑上运行下面的命令安装插件。这里以 DSH 的 `web` 配置为例。
+
+```sh
 dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
 ```
 
-或者通过 DSH 插件管理器（不要手工编辑 profile）：
+1. **选项目。** 在 DSH 侧边栏打开「工作区 SuperAgent」→「工作区」→「添加工作区」。选中项目目录，填写 GitHub 仓库名，例如 `你的用户名/项目名`。试用时建议关闭「合并后打 tag 并发布 Release」。
+2. **连微信。** 勾选「绑定 IM 机器人」，选择微信，给机器人起一个 ID（如 `my-bot`），点「扫码绑定微信」，按提示确认并保存配置。微信目前只支持文字私聊。
+3. **完成授权。** 给机器人私发一句「你好」。把收到的一次性授权码填回该工作区的「授权」区域，10 分钟内点「添加授权」。
+4. **试一个小任务。** 授权后再发「请在 README 末尾加一句『欢迎在 Issues 里反馈问题』，只改这一处。」打开 GitHub 的 Issues 看任务，再去 Pull requests 看具体改动。
 
-```
-plugin_manager install_bundle({ target: "@yakumioto/dsh-workspace-superagent" })
-```
+> 准备接入公开项目？先在配置里设置「允许的身份」和「触发标签」，限制谁能让 AI 开始工作、哪些任务会触发它。两项都留空时，任何人新建的任务都可能触发 AI。
 
-profile 会以包名 `@yakumioto/dsh-workspace-superagent` 记录一个 npm 依赖；DSH 插件页和插件市场用语义化版本（如 `0.10.0 → 0.11.0`）显示更新。
+## 了解更多
 
-`package.json` 的 `engines.dsh` 声明支持的 DSH 宿主范围为 `>=0.2.2-rc.1 <0.4.0-0`。DSH 在安装和加载插件时按含预发布版本的语义化版本比较校验该范围，不满足的宿主会拒绝加载。声明了 `engines.dsh` 后，DSH 只依据该范围判断兼容性，忽略 `peerDependencies` 中的 `@deepseek-ai/dsh-*` 项；`@deepseek-ai/schemastery` 的 peer 声明不受影响。
-
-也可以从 GitHub 源码安装（始终取默认分支最新提交；版本与 `VERSION` 一致，但更新列表显示 commit hash 而不是版本号）：
-
-```
-dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
-```
-
-或者 `plugin_manager install_bundle({ target: "github:yakumioto/dsh-workspace-superagent" })`。profile 会以包名 `@yakumioto/dsh-workspace-superagent` 和浮动的 `github:` 依赖记录该 bundle；这种安装支持下文「更新」中的插件内置更新。
-
-本地开发时改为安装检出目录：
-
-```
-plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
-```
-
-`package.json` 声明 `dsh.bundle.patch = ./cordis.patch.yml`，插入一个 Host 行 `workspace-superagent`，其 `config.workspaces` 为空。请在 profile 的 `cordis.patch.yml`（或该 Host 行上）按下文配置工作区。
-
-### 更新
-
-重新安装不等于更新：插件已安装时，DSH 会把同一个 spec 当作 `already-installed` 拒绝。任选一种方式更新：
-
-- **DSH 插件管理器**：npm 安装可以直接使用插件页的更新动作（registry 包）；也可以先 `remove_bundle` 包 `@yakumioto/dsh-workspace-superagent`，再用同一 spec `install_bundle`。
-- **CLI（npm 安装）**：`dsh plugin --profile <profile> add @yakumioto/dsh-workspace-superagent@latest --save-exact` 更新到 npm 上的最新版本，然后重启 DSH 或触发 profile 重组。
-- **CLI（GitHub 安装）**：`dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent`（或 `add github:yakumioto/dsh-workspace-superagent`）重新解析到默认分支最新提交，然后重启 DSH 或触发 profile 重组。同一 GitHub 来源的另一种写法（完整 URL 与已保存的 `github:owner/repo`）会让 pnpm 把写法归一化回已保存的形式，DSH 无法判断安装了哪个包，会报 `ambiguous-install`（“无法从依赖变更中确定安装了哪一个包”）；此时没有删除任何东西，插件继续可用。证据见 [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md)。
-- **本地 `link:` 安装**：更新源码检出即可；文件改动会在下一次 profile 重组时生效（例如对该 bundle 行执行 `plugin_manager set_plugin` 并设 `enabled: true`），或重启 DSH。若安装路径变化，删除 bundle 后从新路径重新安装。
-
-DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副本；像本插件这样的浮动 `github:` 依赖没有更新按钮。
-
-插件自身也提供更新：配置页的 **插件更新** 区块每 30 分钟检查安装来源，发现更新时 **立即更新** 会通过 HMR 重新加载插件：浮动的 Git 安装运行 `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 重新解析，npm 安装运行 `dsh plugin --profile <profile> add @yakumioto/dsh-workspace-superagent@<目标版本> --save-exact` 直接安装检测到的目标版本（旧依赖即使写成精确版本或无法覆盖新版本的范围也能升级）。浮动的 Git 安装（`github:owner/repo` 或 https Git 地址）用 `git ls-remote` HEAD 与 profile 的 `pnpm-lock.yaml` 记录的 commit 比较，页面显示当前与最新 commit；npm 安装（依赖写的是 `^0.16.2`、`0.16.2`、`latest` 这类版本范围）从 npm registry 的 `dist-tags.latest` 取最新版本，与 `pnpm-lock.yaml`（缺失时退回已安装包 `package.json` 的 version）中的当前版本做 semver 比较，页面显示当前与最新**版本**，更新内容尽量取对应版本区间的 GitHub Release notes。本地 `link:`、`file:` 或 commit 固定的安装显示“不支持”。页面还显示最近检查时间与失败信息；配置表单有未保存改动时更新按钮不可用。
-
-#### 从 `@local/dsh-workspace-superagent` 迁移
-
-旧的安装以本地包名 `@local/dsh-workspace-superagent` 记录 bundle。profile 用包名作为 `dependencies` 的 key 和 `dsh.profile.bundles` 的条目，因此直接 `install_bundle` 新包名会留下旧依赖。请先删除旧 bundle，再安装新 bundle：
-
-- **DSH 插件管理器**：`remove_bundle` `@local/dsh-workspace-superagent`，然后 `install_bundle` `@yakumioto/dsh-workspace-superagent`（继续使用 GitHub 源码安装时把 target 换成 `github:yakumioto/dsh-workspace-superagent`）。
-- **CLI**：`dsh plugin --profile <profile> remove @local/dsh-workspace-superagent`，然后 `dsh plugin --profile <profile> add @yakumioto/dsh-workspace-superagent`（GitHub 源码安装用 `github:yakumioto/dsh-workspace-superagent`）。
-
-之后检查 profile 的 `package.json`：`@local/dsh-workspace-superagent` 不应再出现在 `dependencies` 和 `dsh.profile.bundles` 中，只应保留 `@yakumioto/dsh-workspace-superagent`。如果 profile 级 `cordis.patch.yml` 中有锁定旧模块名的行（`name: "@local/dsh-workspace-superagent"`），必须改成 `name: "@yakumioto/dsh-workspace-superagent"`（或删掉 `name` 只保留 `id`），否则加载器会把该覆盖当作名称不匹配而跳过。修改后重启 DSH 或触发 profile 重组。
-
-### 配置
-
-```yaml
-- id: workspace-superagent
-  config:
-    readinessPollMs: 60000                   # 轮询内部 PR 的可合并性/CI，并重新检查被阻塞的 worktree
-    pollIntervalMs: 60000                    # 轮询各 Git 平台的事件（0 表示关闭）
-    autoArchiveSessions: false               # 可选；每小时归档超过 24 小时未活动的插件 Session（默认关闭）
-    updateRegistry: https://registry.npmjs.org  # 可选；npm 安装检查更新时查询的 registry（默认 npmjs）
-    prompts:                                 # 可选的指令覆盖；留空表示使用默认值
-      worker: '...'                          # {repository} {baseBranch} {worktreePath} {branch}
-      review: '...'                          # {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}
-      im: '...'                              # {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}
-    workspaces:
-      - workspacePath: /path/to/project        # 已存在的目录，注册为 DSH Workspace
-        forge: github                          # github（默认）| gitlab | gitea
-        host: github.com                       # gitlab/gitea 必填（如 git.example.com）
-        apiUrl: https://git.example/api/v4     # 可选；默认 https://<host>/api/v4 或 /api/v1
-        proxy: http://127.0.0.1:7890           # 可选；该工作区经此代理访问 Git 平台（http:// 或 socks5://），也可写 { url, noProxy }
-        repository: owner/name                 # 仓库路径（GitLab 为 namespace/project）
-        tokenRef: GIT_TOKEN                    # gitlab/gitea 的 API token：凭据引用/环境变量名或直接令牌值（github 使用 gh 登录）
-        triggerLabels: []                      # 留空 = 打开的 Issue 即启动 Run
-        allowedIdentities: []                  # 留空 = 任意操作者
-        maxConcurrency: 2
-        retryLimit: 3
-        agentPreset: standard
-        baseBranch: main
-        worktreeDir: .worktrees
-        sessionTimeoutMs: 86400000             # 可选；所有 Session 通用的轮次超时（默认 24 小时）
-        reviewExternalPr: true                 # 评审外部 PR（prompts.review）
-        reclaimWorktrees: true                 # 回收已交付且干净的 worktree
-        release: true                          # 合并后打 tag 并创建 GitHub Release（默认开启）
-        releaseWindowMs: 300000                # 发布窗口：收集合并后统一发布的时长（默认 5 分钟）
-        model: { provider: ..., model: ... }   # 可选的临时 Session 模型覆盖
-        bot:
-          botId: my-dingtalk-bot
-          platform: dingtalk                     # dingtalk | ilink
-          clientId: APPKEY                       # DingTalk AppKey；ilink 为 ilink_bot_id
-          clientSecret: APPSECRET                # DingTalk AppSecret；ilink 为 bot_token（配置页为密码输入框）
-          enabled: true
-```
-
-工作区的 `sessionTimeoutMs` 是插件 Session 的统一轮次超时（默认 24 小时 = 86400000 毫秒）；所有 Session 无论由 IM 消息、Issue/PR 事件、review 还是 release 触发都使用它。
-
-`autoArchiveSessions` 是可选的自动归档开关，默认 `false`（配置页为不勾选的复选框）。关闭时插件不注册任何归档定时器、不调用归档；开启后插件每小时检测一次，把本插件创建且最后活动时间距今超过 24 小时的 Session 归档（见「自动归档（可选）」）。
-
-一个工作区最多绑定一个机器人。机器人凭据直接存放在 bot 配置的 `clientId` / `clientSecret` 字段中；仍使用旧字段名 `clientIdRef` / `clientSecretRef` 的现有配置会按值读取，无需迁移。机器人凭据不会进入 ticket、日志或模型上下文（对外传递时经过 `redact`）。Git/forge 的凭据引用（`tokenRef`、`webhookSecretRef`、`webhookSigningTokenRef`）仍通过 `ctx.credentials` 解析（找不到时回退到环境变量）。其中 `tokenRef` 也可以是直接填写的平台令牌值（如 `glpat-…`）；凭据引用名/环境变量名仍按引用解析（解析不到时不发送令牌），其余非空值作为直接令牌使用。配置页的 `tokenRef` 是密码输入框，直接令牌在 describe 响应与页面上只返回脱敏预览（沿用 `redact`，如 `glpat-***`）；未修改直接保存该预览会保留原令牌。
-
-每个工作区可以配置可选代理 `proxy`（`http://` 或 `socks5://`，也可写成 `{ url, noProxy? }`；`noProxy` 是逗号分隔的主机名/域名后缀，命中的目标直连）。该工作区的 Git 平台 API（GitLab/Gitea REST、GitHub 的 `gh`）、polling/readiness/release、以及插件为该工作区执行的 `git`/`gh` 子进程（fetch、push、ls-remote 等）都会走这个代理；未配置时行为不变（沿用环境变量或直连）。代理只注入到该工作区的请求和子进程，不会泄漏到其他工作区；配置页对应的工作区卡片可以填写代理地址和不走代理的地址。
-
-IM 访问由**配对码授权**控制，而不是白名单。没有授权的用户或群发来的消息会被记录，但不会投递给临时 Session；机器人会在同一会话中回复一次性授权码：
-
-```
-你还没有权限，请在 DSH「工作区 SuperAgent」配置页输入授权码 XXXXXX，10 分钟内有效。
-```
-
-- 私聊消息（`conversationType === '1'`）授权其发送者（`senderStaffId`）。
-- 群消息（`conversationType === '2'`）授权整个群（`conversationId`，以 `conversationTitle` 标注）。
-- 授权码短期有效（10 分钟）、一次性使用、持久化在存储域中；未过期时对同一目标复用。
-- 操作者在配置页对应工作区的授权区域输入授权码（仅所有者可调用的管理 RPC `authorize`，带该工作区的 `workspaceId`）；授权按工作区保存，因此重命名机器人会保留授权，也可以逐条撤销（`revokeGrant`，带同一 `workspaceId`）。授权只作用于所属工作区：其他工作区的机器人不会放行同一用户或群。已授权的用户或群发来下一条消息时，会立即交给一个新的临时 Session 处理。
-- 从配置中移除机器人（解绑或移除工作区行）会删除其持久化机器人记录及该工作区的授权和授权码；重命名 `botId` 会替换记录并保留授权。
-
-## 功能介绍
-
-### IM 入站（DingTalk Stream）
-
-每个启用的 DingTalk 机器人通过 `dingtalk-stream` 连接，使用帧的 `headers.messageId` 同步 ACK Stream 帧，并按该 key 持久去重；检查工作区的授权（对未授权目标签发或复用配对码），然后为每条已授权消息创建临时 Session 处理。
-
-### IM 入站（微信 iLink）
-
-`platform: ilink` 绑定一个微信个人号机器人（`clientId` = `ilink_bot_id`，`clientSecret` = `bot_token`）。适配器用 bot token 长轮询 `/ilink/bot/getupdates`，归一化文本私聊消息（iLink 没有群聊），按 uint64 `message_id` 去重，并用 `/ilink/bot/sendmessage` 带上入站 `context_token` 回复。配置页的 iLink 机器人行提供**微信扫码绑定**（`get_bot_qrcode` / `get_qrcode_status`，包括手机上的 `need_verifycode` 验证码），确认后填入 `clientId` 和 `clientSecret`。见 [docs/research/ilink-im-capabilities.md](docs/research/ilink-im-capabilities.md)；媒体与群聊不在范围内。
-
-### 临时 Session 与触发条件
-
-插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
-
-每条已授权的 IM 消息都由一个新的临时 Session 处理。它在首个 `turn/start` 之后加入所属 Workspace 的会话成员列表（创建时保持非成员，避免空白 Session 被 GUI「新会话」复用），标题为 `问答 · <消息摘要> · <短 id>`（短 id 取自入站消息 key 的哈希前 4 位，整体按 80 字节截断且始终保留短 id），因此每条消息的 Session 都可在工作区会话列表中区分；绑定上也不保存会话 id。回答结束后插件不会自动归档该 Session：它只在 `turn/end` 后 `dispose`（释放 Agent、保留日志与消息），仍保持未归档并留在工作区的会话列表中；只有操作者开启可选自动归档且该 Session 超过 24 小时未活动时才会按下方规则归档。同一会话（工作区 + 机器人 + `conversationId`）的消息按到达顺序串行处理，不同会话可以并行。新 Session 的 prompt 会附上一个有界的「最近对话」块——同一会话最近的入站消息、已发送的回复以及这些消息创建的 Issue（最多 20 条、总计约 4000 字符，并标注为插件记录的历史而非用户指令）——对话连续性由此提供，不依赖长期 Session 的历史。
-
-由 IM 消息启动的 Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）并回复（`superagent_reply`）。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.im` 禁止编辑代码或文件、禁止运行开发命令，并把改代码的请求引导为用 `superagent_create_issue` 创建的 Issue，再用 `superagent_reply` 附上 Issue 链接。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。所有临时 Session 的标题统一为 `类型 · 对象 · 摘要 · 短 id`（分隔符固定 ` · `，不带插件名）；类型段说明这次 Session 做什么（不是会话类型）：回答 IM 消息为 `问答 · <问题摘要> · <4 位 hex>`，Issue 的 work Run 为 `问题 · #<N> · <Issue 标题> · <4 位 hex>`，PR 的 work Run 为 `合并 · #<N> · <PR 标题> · <4 位 hex>`，PR review Run 为 `评审 · #<N> · <PR 标题> · <4 位 hex>`，release 版本同步 Run 为 `版本 · v<X.Y.Z> · 版本同步 · <4 位 hex>`；短 id 取自 Run id 或入站 key 的哈希前 4 位。标题总长不超过 80 UTF-8 字节，只截断摘要段并在末尾加 `…`，对象与短 id 始终保留。所有 Session 在首次 turn 时加入对应仓库 Workspace。人类自己的 GUI 会话永远不会用于 IM 投递。
-
-每条入站消息持久化在 `inbound` 表，状态为 `pending` / `dispatched` / `done` / `dead`（未授权为 `unauthorized`）。会话创建失败、超时或 turn 以错误结束时会回到 `pending` 并按最多 3 次重试，超过上限标记为 `dead`；turn 正常结束却没有调用 `superagent_reply` 也会标记为 `dead`。进程重启时，遗留的 `dispatched` 消息（没有活跃临时 Session）会回到 `pending` 重试（重试次数已用尽则 `dead`）；`superagent_reply` 按 `inboundKey` 幂等，重试不会重复发送。`status()` 与配置页 RPC 暴露活跃临时 Session 数量及入站 `pending` / `dispatched` / `dead` 计数。
-
-### 自动归档（可选）
-
-`autoArchiveSessions: true`（默认关闭）时，插件每小时检测一次，把**最后活动时间**距今超过 24 小时的本插件 Session 归档。范围是插件创建并记录在存储域 `managed_sessions` 中的全部 Session（无论由 IM 消息、Issue/PR 事件、review 还是 release 触发）；人工在 GUI 创建的会话不在其中，永远不会被自动归档。仍处于活跃 turn 或正在运行的 Session 会被跳过；宿主通过 `workspace/session-activity` 报告的 job、subagent、schedule 等活跃工作也会使 `archiveSession` 拒绝，本次检测跳过该 Session。
-
-- 时间基准：优先读取宿主持久化的 Session 时间戳与事件时间（`sessionQuery.readSession` 的 header `createdAt` 与全部事件 `time`；或活跃 Session 的 header `createdAt`）；宿主信息不可用时退化为插件记录（Session 创建、`turn/start`、`turn/end` 与销毁时的时间）。只有**超过** 24 小时未活动才归档，24 小时内不动。
-- 归档走宿主 `workspaceRegistry.archiveSession(sessionId)`（不带 `stopActivity`）：只把 Session 写入归档集合，不删除 Session 日志、消息或工作区成员资格；归档后可在 GUI 的归档列表中手动取消归档，插件不会在之后的检测中再次自动归档用户已取消归档的 Session。
-- 定时器随插件生命周期启动/停止并 `unref()`；未勾选时不注册任何归档定时器、不产生归档调用，手动触发检测也不会归档任何 Session。重启后不补跑，下一次每小时检测自然生效。
-- 回答结束时的 `dispose` 不是归档（ADR 0014 的临时 Session 生命周期保持不变）；IM 消息对应的 Session 回答后保持未归档，除非操作者开启本开关且它超过 24 小时未活动。
-
-### Git 轮询
-
-`pollIntervalMs`（默认 60 秒）：插件自己调用平台 API（`issues?since=/updated_after=`、评论、已跟踪 PR 的评审、其 head commit 的 CI），把每个 Issue/PR 与上次快照做 diff，并把变化转成与之前相同的归一化事件，按稳定的事件 id 只存一次。Ticket 在下一次轮询时更新；只有通过准入才会启动 Run。首次轮询记录打开的 Issue/PR 基线，而不是重放历史活动；失败时保留游标并按 2 倍退避（上限 15 分钟）。不注册入站路由，也不需要 webhook secret。GitHub 使用 `gh` 登录（classic token / App token；细粒度 PAT 无法读取 check runs），GitLab 需要 `api`（写）权限，Gitea 需要 `read:issue` + `read:repository`（以及写权限）。
-
-### 准入
-
-准入规则是 `lib/core/ticket-logic.js` 中的纯函数：触发标签（留空 = 不设门槛，打开的 Issue 即启动 Run）、允许的操作者身份、Ticket 状态/锁、分支锁、工作区并发与重试上限。
-
-未关闭 Issue 上的新评论可以在 `waiting_external` 或 `processed` 状态下准入新一轮 Run（`needs_human` 与已关闭 Issue 不自动触发），准入时清除等待状态与 `processed` 标记；Worker 的提示词包含该 Issue 最近的评论（最多 20 条），因此即使多个待处理事件合并成一个 Run，也不会丢掉中间评论的内容。
-
-### 已处理标记（Processed）
-
-关联 PR 通过 CI 且没有合并冲突的 Issue 会被标记为 `processed`：在 Issue 上评论、添加 `已处理` 标签，并向创建该 Issue 的 IM 会话回复（仅限 IM 创建的 Issue；开发者创建的 Issue 只评论和加标签）。插件永不关闭 Issue：PR 正文带有 `Closes #<n>`，由平台在人工合并时关闭。就绪状态在 PR 事件和轮询（`readinessPollMs`）中检查。开启 release 时，就绪检查还要求 PR head 处顶层 `VERSION` 文件的版本严格高于 base 分支（`main`）当前的 `VERSION`，且高于最新的 `vX.Y.Z` tag（无 tag 时按 v0.0.0）；不满足的 PR 不会被标记为就绪，会在 PR 上评论一次（列出当前版本、base 版本与最新 tag），并在其分支上启动提升版本的 Run（`pr_version_missing`）。已存在的版本同步 PR（`release/vX.Y.Z` 分支）不受此规则拦截。Issue 在有活跃 Run 时不重新标记为 `processed`；评论准入会清除该标记，待新改动就绪后再次标记（评论与标签写入按 CallIntent 去重，不会重复发同一条评论）。
-
-### 冲突修复
-
-当轮询发现内部 PR 存在真正的合并冲突时，会生成一个合成的 `pr_conflict_detected` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 合并 base 分支并解决冲突。对相同 head/base 的重复轮询会去重；新的 head 或 base 会再次触发。为已被取代的 head 报告的冲突会被忽略。
-
-### 未合并 PR 自动同步最新 base
-
-并行开发时，未合并的内部 PR 会落队。就绪轮询还会报告每个打开的内部 PR 是否落后于 base 分支（`behindBase`）：落后时生成合成的 `pr_base_sync` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 把最新 `origin/<baseBranch>` 合入 PR 分支、解决冲突、运行检查并推送；推送会让平台重新对该 PR 运行 CI。相同 `(head, base)` 的重复轮询由路由去重，新的 head 或 base 会再次触发；PR 合并或关闭后不再跟踪；仅覆盖插件创建的内部 PR（`source.kind === 'run'`），外部 PR 不改动，版本同步 PR（`release/vX.Y.Z`）豁免。解冲突失败会落到 `pr_conflict_detected` 流程，CI 失败会落到 `pr_check_failed` 流程，通过后等待人工合并。本实现用 Worker Run 而不是平台 update-branch 接口（GitLab 没有等价 REST 接口，GitHub 的接口遇冲突返回 422 仍需 Worker 解冲突）。
-
-平台支持：GitHub 通过 compare API（`behind_by > 0`，不使用仅在严格分支保护规则下才出现的 `mergeStateStatus=BEHIND`，`baseRefOid` 只是记录时的 base 提交，当前 base head 另行读取）；GitLab 通过 MR 的 `diverged_commits_count > 0`；Gitea 通过 pull 的 `merge_base` 与 `base.sha` 不同。读取失败或平台不返回该字段时为 `null`（未知），不会触发同步，降级为只在出现真实冲突时走 `pr_conflict_detected`，Worker 提示词仍要求先合并落后于 `origin/<baseBranch>` 的 base。
-
-### Run / Worker
-
-每次 Run 都通过 `ctx.agents.create` 创建全新的 Session（插件持有 `AgentHandle` 以便 `dispose()`），用 `workingDirectory.set` 移动进 `.worktrees/<slug>`，发送事件/ticket/历史提示词，并记录 `turn/end` + `superagent_report` 作为结果。没有报告则为 `unverified`。
-
-### Base 分支同步
-
-插件从不 `pull`、`checkout` 或 `reset` 用户自己的工作区检出（它可能有未提交改动或位于其他分支）；只在需要时经工作区 `proxy` 执行 `git fetch origin <baseBranch>` 更新 `origin/<baseBranch>` 引用：
-
-- **Work Run**：准备 worktree 前总会 fetch（同一工作区的并发 fetch 合并为同一个在途请求）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交，并写入 Run 与 Worktree 记录；复用已有分支的 worktree 时同样执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base commit，便于先合并最新 base。fetch 失败不会当作成功：记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run 与 Worktree 记录及 Worker 提示词。
-- **IM 临时 Session**：启动时 fetch（同一工作区 60 秒内复用上一次结果），采用**快照 worktree** 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree。Session 的 `cwd` 仍是工作区路径，提示词给出快照路径、工作区本地 `HEAD`、`origin/<baseBranch>` 及两者的 ahead/behind 关系，会话从快照读取最新 base 的代码。快照按 commit 寻址，刷新到新 base 不会改动旧快照；同一工作区的并发快照刷新按工作区加锁串行。每个 IM Session 结束并 dispose 后释放对快照的持有，最后一个持有者释放且快照干净、没有存活 Session 指向时即被回收。fetch 失败或快照创建失败时提示词明确说明对应失败、工作区可能已过期。
-
-### Worker 插件工具
-
-Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_comment`（抑制回显的评论）和 `superagent_report`，但不强制使用：Worker 同样可以用 `git push`、`gh pr create`（或 `glab mr create` / `tea pulls create`）以及其余 shell。head 分支是某个 work Run 的分支的 PR 即使没有 CallIntent 也视为内部 PR（`source.kind = 'run'`，关联到该 Issue）。每个 Worker 和 IM 触发的临时 Session 都以 `danger-full-access` 和完整工具集运行；`approval` 策略为 `never`，因此无人值守的 Run 不会阻塞。
-
-### 提示词即配置
-
-插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.im` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、回答 IM 消息），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
-
-### 外部 PR 评审
-
-外部 PR ticket 在一个固定在所评审 commit 的独立树（detached tree）上评审，拥有与普通 Worker 相同的完整权限和工具；评审应该做什么、不该做什么由 `prompts.review` 规定。评审事件永远不会授予该分支的写权限。
-
-### 人工合并
-
-轮询会看到合并/关闭并更新 PR ticket（`closed`/`merged`）。`.worktrees/` 下每个插件自管目录都有生命周期终点，在终点到达且安全时用 `git worktree remove` 回收（绝不 `--force`，删除前先 `git worktree prune`）：
-
-- **Worker worktree**：分支已交付（合并的 PR）直接回收；PR 关闭未合并、对应 Issue 已关闭（无 PR）时回收（提交已保存在分支 ref 上）；失败或未推送且 Issue 仍打开的 worktree 在保留期内保留现场（`WORKTREE_RETENTION_MS`，7 天，提供重试/检查的机会），超过保留期后回收。任何脏树（有未提交改动）永不回收，分支 ref 也从不删除。
-- **Review worktree**：被评审的 PR 合并或关闭后回收。
-- **Release worktree**：版本同步 PR 合并并完成发布（`released`/`no_release`/`blocked`）后回收；版本 PR 被关闭（未合并）时回收，下一次重试的 Run 会重建目录；版本 PR 仍打开时保留。
-- **Base 快照**：最后一个读取它的 IM Session 结束（dispose）后回收；还有存活 IM Session 指向同一快照时保留。
-- **历史遗留**：周期回收扫描（以及 Run 结束、Session dispose、合并/关闭事件）会为 `.worktrees/` 下已有 git 注册但缺少持久记录的目录补建记录（`createdAt` 取目录 mtime），并按上述规则回收；旧版本遗留的目录无需手工删除。目录缺失的记录在 `git worktree prune` 后标记为 `reclaimed`。
-
-回收始终保持安全约束：没有排队/运行中的 Run、没有存活 Session（subagent 除外）指向该目录、没有未提交改动、没有依赖该分支的其他 open ticket，`git worktree remove` 拒绝时保留并标记 `unknown`。Worker 派生的 subagent Session 在其 Run 结束时会被排空（drain），绝不占用 worktree；被阻塞的 worktree 会在 Session 被释放时以及周期性回收扫描中重新评估。
-
-### 合并后发布
-
-`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，合并先进入一个**发布窗口**（`releaseWindowMs`，默认 5 分钟，可按工作区设置；`0` 表示立即发布）。窗口从第一个合并开始计时，后续合并不延长窗口；窗口结束时插件为窗口内所有合并统一创建一个 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release），说明列出自上一个已发布窗口以来的全部 PR 及其关联 Issue（含此前以 `no_release` 结束的窗口中的 PR，按合并顺序、每个 PR 只出现一次，版本同步 PR 不列出），因此 tag 区间内的每个 PR 都会出现在覆盖它的 Release 中。每个 PR 在合并提交处顶层 `VERSION` 文件（严格 `X.Y.Z`；可选的 `v` 前缀和前后空白会被归一化；tag 为 `vX.Y.Z`，遵循 v0.0.0 规则）中声明自己的具体版本；高于最新 `vX.Y.Z` tag 的声明构成一次升级，等于或低于最新 tag 的声明不构成升级。窗口目标直接取窗口内已声明的最高版本（要求高于最新 tag；已存在的 tag 或其他未完成窗口保留的版本会被跳过，但窗口最后合并提交已声明该版本时直接发布，不因保留而顺延）。例如 10:00 合并声明 0.14.1 的 PR、10:01 合并声明 0.15.0 的 PR、10:03 合并声明 0.14.1 的 PR，10:05 的目标取最高声明 `v0.15.0`。若窗口内没有任何高于最新 tag 的声明，窗口直接结束为 `no_release`，不创建版本同步 PR、不打 tag、不创建 Release。窗口目标高于最新 tag 时，合并提交的 `VERSION`（以及仓库存在时的 `package.json`）若已经等于目标版本，插件直接在该合并提交打 tag；否则窗口进入 `version_pr`，由一个 Worker Run 在固定分支 `release/vX.Y.Z` 上把 `VERSION`（以及 `package.json`、lockfile 等按仓库约定同步的文件）改成目标版本、提交并打开版本同步 PR。人工合并该 PR 后，插件在这个**版本 PR 的合并提交**上创建 `vX.Y.Z` tag（版本取自该提交的 `VERSION`，合并后不再重算）和对应的平台 Release；版本同步 PR 本身作为发布 PR 不会进入新的发布窗口。缺失或无效的 `VERSION` 会在对应 PR 上评论一次（点名 `VERSION`），并按 patch 回退计入窗口，不再阻止整个窗口；绝不回退读取 `package.json` 作为版本来源。就绪检查仍在合并前读取 PR head 的 `VERSION` 并作为提前提醒（见「已处理标记」），但它不是合并门禁。每次写入都经过持久化的窗口记录（`open → pending → version_pr → tagged → released`，无需发布时为 `no_release`，版本同步 PR 重试耗尽且仍有升级时为终态 `blocked`），因此重启或重试可以继续未完成的发布：复用已打开的版本同步 PR 而不是重复创建，不重复打 tag 或重复创建 Release；版本同步 PR 重试耗尽后会按当前声明重判（无升级则关闭为 `no_release`，否则进入终态 `blocked`、保留错误并释放版本保留，不再阻塞后续窗口，遗留死窗口也会在下次 tick 自动重判）；任何情况下都不会创建 tag 版本与 tag 指向提交的 `VERSION`/`package.json` 不一致的发布（发现不一致时停留在 `version_pr` 状态、不创建 tag，并评论/记录原因）；不同 commit 上的 tag 永远不会被移动（版本被抢占时窗口顺延到下一个可用 patch 版本，并通过新的版本同步 PR 落盘）。多个窗口按顺序发布：版本同步 PR 打开期间合并的新业务 PR 会开启后续窗口，后者等前一个窗口发布完成后再基于新 tag 计算版本。在工作区卡片中关闭 `release: false` 即可禁用。
-
-### 恢复
-
-启动时，停留在 `running` 的 Run 在核对未确认的 PR/评论意图后会变为 `interrupted`（ticket 变为 `needs_human`）；待处理的入站 IM 消息会被重新投递；排队的 Run 会恢复。
-
-### 配置页
-
-bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它把同一个 **工作区 SuperAgent** 页面注册在三处，均使用 id `workspace-superagent`：
-
-- 作为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15）：页面显示标签栏：**总览**（服务状态、按工作区合并展示的 IM 机器人）、**工作区**（工作区卡片与添加工作区）和**设置**（插件更新、轮询间隔、自动归档与提示词）；各标签共用同一份草稿，底部保存/放弃栏始终可见；点击侧边栏入口打开时不会绑定 Session；
-- 作为设置区块（`settings.section`，顺序 30，带导航图标），不带标签页同时显示状态和配置；
-- 在插件页的 bundle 页面中，复用设置区块的入口。
-
-页面功能：
-
-- 通过需要认证的 Connection RPC 通道 `/workspace-superagent-admin` 读取生效配置和已注册的工作区；
-- 显示服务状态（绑定、运行中与排队中的 Run，以及每个已启用工作区一行：仓库与工作区标题、该工作区的 Run 数、绑定的 IM 机器人 ID、平台与运行状态，未绑定时显示“未绑定 IM 机器人”）以及每个凭据引用/直接令牌是否已配置（绝不显示密钥值）；
-- 把轮询间隔、**自动归档**复选框（默认不勾选；勾选后每小时归档超过 24 小时未活动的插件 Session）、三个可编辑提示词（worker / review / im）和工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
-- 每个工作区行可以从已注册 DSH Workspace 下拉列表中选择 DSH 工作区，选项以 DSH 标题标注；已保存但不再注册的路径仍保留为可选项，不会被悄悄清空；
-- 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；
-- 从 DSH 模型目录（`ctx.remote.models.catalog()`，与 DSH 自己的模型选择器相同）选择模型覆盖：一个按 provider 分组的单项下拉列表，含「跟随宿主默认」空选项（移除 `model` 键），所选模型提供推理强度时还有推理强度下拉；选择“默认”会清除 `reasoningEffort` 以使用模型默认值。已保存但不在目录中的 provider/model 仍保持选中并在保存时保留，同时给出警告；目录或某个 provider 的部分无法读取时页面会提示并保留已保存的值；
-- 用 revision 哈希保护保存操作，并显示 schema/冲突错误；
-- 在设置的**插件更新**区块：Git 安装显示已安装与最新 commit，npm 安装显示当前与最新版本；还有最近检查时间，有可用更新时显示新版本和更新说明（Git 安装取已安装到最新 commit 之间的 GitHub Release notes，没有 Release 时使用 commit 摘要），以及**检查更新**和**立即更新**（见[更新](#更新)）。
-
-IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框）用于解绑。移除工作区行会在下次启动时禁用其持久绑定（ticket 与 Run 历史保留）；移除机器人会删除其持久化机器人记录及该工作区的授权和授权码，因此它会立即从概览中消失。重命名工作区的 `botId` 会替换旧的机器人记录并保留授权。在两个工作区中绑定相同 platform + `botId` 仍会被拒绝。页面不展示的字段（`ghCommand`，以及模型的 `reasoningEffort`）会保留原始行中的值。
-
-保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会走正常的恢复路径。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、kind（`git` 或 `npm`）、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——Git 安装的 version 来自远程 `VERSION`，说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要；npm 安装的 current/latest 是版本号，version 为最新版本，说明来自对应版本的 GitHub Release notes），`checkUpdate` / `updatePlugin` 返回同样的快照；既非浮动 Git 也非 npm 版本的安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
-
-### 已知限制
-
-- Gitea 1.22 没有 CI 状态 webhook，这已不重要：每次轮询都会通过 commit status API 读取 CI；Gitea 上失败的 CI 现在确实会触发修复 Run。就绪轮询会读取其合并 commit status。
-- 项目要求评审批准时，就绪检查需要一次评审批准；插件只检查 CI 和合并冲突。
-- GitLab 核心流程已在真实的本地 GitLab CE 17.10.0 上验证；离线回归仍保留 stub harness。
-- 崩溃后评论结果的核对是保守的：未确认的评论保持 `unknown`（绝不重复发布），而不会到平台上搜索。
-- 集成 harness 不调用真实的 GitHub API 和真实的 DingTalk 网关（假的 `gh`、注入的 IM；网关已在 stage 0 验证）。
-- 微信 iLink 没有群聊，且只处理文本消息（媒体会被跳过）；绑定使用配置页上的扫码登录。
-
-## 贡献方式
-
-欢迎提 Issue 和 Pull Request。
-
-### 提 Issue
-
-- 使用仓库的 GitHub Issue 模板：`.github/ISSUE_TEMPLATE/feature_request.md`（功能）和 `bug_report.md`（缺陷），其标签与 `superagent_create_issue` 按 `kind` 添加的标签一致。
-- 项目使用 `needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix` 分诊标签，见 [docs/agents/triage-labels.md](docs/agents/triage-labels.md)。
-- 清晰的复现步骤、实际行为与期望行为会大大加快处理。
-
-### 提 Pull Request
-
-- 先阅读 [AGENTS.md](AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
-- 在提交前运行 `npm run check`（语法检查 + 单元测试 + lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm test` 与 `npm run lint`。
-- 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
-- 如果改动涉及发布，记得在顶层 `VERSION` 文件中提升版本（见「合并后发布」）；PR 合并后由插件在发布窗口结束时统一打 tag 并创建 Release（窗口计算出的版本与最后合并提交不一致时，会先由 Worker 打开版本同步 PR，同步 `VERSION`/`package.json`/lockfile 后再由人合并并打 tag），CI 的 `publish` 任务把同一版本发布到 npm。
-
-### 项目结构
-
-```
-VERSION               发布版本（v0.0.0 规则的来源；package.json 与其保持同步）
-lib/index.js          插件入口（apply/inject/Config）、surface
-lib/config.js         Config schema
-lib/admin.js          操作者 RPC（config、grants、requeue）
-lib/update.js         插件自更新（Git 远程 HEAD / npm registry 版本与 lockfile 比较，dsh plugin update / add）
-lib/store/            存储域（zod）+ 仓库访问
-lib/im/               IM 契约 + DingTalk Stream 与微信 iLink 适配器
-lib/forge/            GitHub/Gitea/GitLab ForgePort + 轮询事件合成
-lib/core/             service、router/准入、runner、worktrees、session host、prompts、release、
-                      provenance（CallIntent 匹配）
-lib/tools/            插件工具注册
-test/                 单元测试（node --test）
-experiments/stage1/   stage-1 隔离 DSH_HOME harness + 假 gh
-experiments/stage2/   stage-2 harness：外部评审、异常、崩溃恢复（README.md）
-experiments/stage3/   stage-3 harness：真实本地 Gitea e2e、真实本地 GitLab CE e2e、GitLab stub
-```
-
-### 测试与检查
-
-需要 Node 24.22.3 或更高版本（`package.json` 的 `engines.node`）。
-
-```bash
-npm test        # 单元测试（node --test）
-npm run lint    # 使用 oxlint 的静态检查
-npm run check   # 语法检查、单元测试与 lint
-```
-
-CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）在所有运行中校验顶层 `VERSION` 与 `package.json` 的 `version` 一致；在 Pull Request 上还会校验 PR 的 `VERSION` 严格高于 `origin/<baseRef>:VERSION` 与最新的 `vX.Y.Z` tag（无 tag 时按 v0.0.0），不满足时失败并输出当前版本、基线版本与最新 tag，便于 `pr_check_failed` 流程的 Worker 据此修复；`release/vX.Y.Z` 版本同步分支豁免，`publish` 的 push 运行保持只做一致性校验。为此 `test` 任务以完整历史检出 PR head，并拉取 base 分支与 tags。
-
-同一个工作流还有一个 `dsh-compat` 矩阵任务，在 Docker 中验证插件对 DSH `0.2.2-rc.1`、`0.2.2-rc.2`、`0.2.2-rc.3`、`0.2.2-rc.4`、`0.2.2-rc.5`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4` 共 9 个版本的兼容性。`smanx/deepseek-harness` 没有 0.2.2 / 0.3.0 的稳定 tag，因此使用对应的 `devtools-min-<version>` 变体（同一 DSH 版本，另带 `dsh plugin add` 所需的 pnpm）。每个版本在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
-
-推送到 `main` 时，同一个工作流的 `publish` 任务在 `test` 与 `dsh-compat` 都成功后运行（Pull Request 不发布）。它先校验顶层 `VERSION` 与 `package.json` 的 `version` 一致（`npm run version:check`），再查询 npm 上是否已有同一版本：已存在则跳过，否则通过 npm Trusted Publishing（OIDC，`id-token: write`）执行 `npm publish --access public --provenance`。首次发布需要维护者完成：包在 npm 上尚不存在时无法配置 Trusted Publisher，先在本地对发布版本执行 `npm publish --access public`，再在 npmjs.com 该包的设置里登记 Trusted Publisher（仓库 `yakumioto/dsh-workspace-superagent`，工作流文件名 `ci.yml`）。之后每次合并到 `main` 且提升 `VERSION` 都会自动发布新版本；同一版本不会重复发布。插件自身的合并后发布流程照常创建 `vX.Y.Z` tag 与 GitHub Release。
-
-单元测试覆盖 GitHub 事件归一化、准入规则与 Ticket 状态、DingTalk 适配器契约（先 ACK、按帧 messageId 去重）、微信 iLink 适配器契约（长轮询游标、uint64 message id、context_token 回复）、提示词组装和 router。stage-1 集成 harness 见 [experiments/stage1/README.md](experiments/stage1/README.md)。
-
-## 许可
-
-本项目采用 MIT 许可。详见 [LICENSE](LICENSE)。
+[钉钉和其他平台的配置](docs/guide.md#配置) · [更新插件](docs/guide.md#更新) · [完整使用手册](docs/guide.md) · [反馈问题](https://github.com/yakumioto/dsh-workspace-superagent/issues) · [参与贡献](docs/guide.md#贡献方式) · [MIT 许可](LICENSE)
