@@ -44,7 +44,8 @@ window.__ModuleLoader__.load({
       'status.requeueFailed': '重新排队失败：{message}',
       'refresh': '刷新',
       'tab.overview': '总览',
-      'tab.config': '配置',
+      'tab.workspaces': '工作区',
+      'tab.settings': '设置',
       'update.title': '插件更新',
       'update.hint': '从安装来源的 Git 仓库检查是否有新提交，或从 npm registry 检查最新版本；升级会更新 profile 中的插件并重新加载。',
       'update.current': '当前提交',
@@ -233,7 +234,8 @@ window.__ModuleLoader__.load({
       'status.requeueFailed': 'Could not requeue: {message}',
       'refresh': 'Refresh',
       'tab.overview': 'Overview',
-      'tab.config': 'Configuration',
+      'tab.workspaces': 'Workspaces',
+      'tab.settings': 'Settings',
       'update.title': 'Plugin update',
       'update.hint': 'Checks the Git repository this plugin was installed from for a newer commit, or the npm registry for a newer version; updating refreshes the plugin in the profile and reloads it.',
       'update.current': 'Current commit',
@@ -1615,7 +1617,7 @@ window.__ModuleLoader__.load({
 
         const tabBar = props.tabs === true
           ? h('div', { className: 'wsa-tabs', role: 'tablist', 'aria-label': t('title') },
-            ['overview', 'config'].map(key => h('button', {
+            ['overview', 'workspaces', 'settings'].map(key => h('button', {
               key,
               type: 'button',
               role: 'tab',
@@ -1623,7 +1625,7 @@ window.__ModuleLoader__.load({
               'aria-selected': tab === key ? 'true' : 'false',
               'data-tab': key,
               onClick: () => setTab(key),
-            }, t(key === 'overview' ? 'tab.overview' : 'tab.config'))))
+            }, t(`tab.${key}`))))
           : null
 
         const page = h('div', { className: 'wsa-page' },
@@ -1646,8 +1648,10 @@ window.__ModuleLoader__.load({
               : null,
           ) : null,
           tabBar,
-          props.tabs === true && tab === 'overview' ? h(React.Fragment, null, statusSection, updateSection) : null,
-          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, autoArchiveSection, promptsSection, workspacesSection) : null,
+          props.tabs === true && tab === 'overview' ? statusSection : null,
+          props.tabs === true && tab === 'workspaces' ? workspacesSection : null,
+          props.tabs === true && tab === 'settings'
+            ? h(React.Fragment, null, updateSection, pollSection, autoArchiveSection, promptsSection) : null,
           props.tabs === true ? null : h(React.Fragment, null, statusSection, updateSection, pollSection, autoArchiveSection, promptsSection, workspacesSection),
           h('div', { className: 'wsa-savebar' },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),

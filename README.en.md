@@ -40,7 +40,7 @@ Install the plugin using your DSH profile. This example uses `web`.
 dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
 ```
 
-1. **Choose a project.** In the DSH sidebar, open **Workspace superagent → Configuration → Add workspace**. Select your project directory and enter the GitHub repository name, such as `your-name/project`. For a trial, turn off **Tag and release after merge**.
+1. **Choose a project.** In the DSH sidebar, open **Workspace superagent → Workspaces → Add workspace**. Select your project directory and enter the GitHub repository name, such as `your-name/project`. For a trial, turn off **Tag and release after merge**.
 2. **Connect WeChat.** Check **Bind an IM bot**, select WeChat, give the bot an ID such as `my-bot`, and click **Bind with WeChat QR**. Scan the code, confirm, and save. WeChat supports text in private chats only.
 3. **Authorize your chat.** Send the bot a private “Hello”. Within 10 minutes, enter the one-time code under **Authorization** for that workspace and click **Add authorization**.
 4. **Try a small change.** Once authorized, send “Add ‘Feedback is welcome in Issues’ to the end of the README. Change nothing else.” Look for the task under **Issues** on GitHub, then check **Pull requests** for the changes.
