@@ -173,3 +173,25 @@ test('formatSessionTitle truncates only the summary, keeps the short id and stay
     assert.ok(title.startsWith(prefix + ' · '), title)
   }
 })
+
+test('a returning Worker resumes the persisted Session and reapplies setup and cwd', async () => {
+  const { host, services } = makeHost()
+  const calls = []
+  const resume = services.agents.resume
+  services.agents.resume = async options => {
+    calls.push(['resume', options.resumeSessionId])
+    const handle = await resume(options)
+    await options.setup({}, handle.agent)
+    return handle
+  }
+  services.agentPresets.mount = async (_, preset) => calls.push(['mount', preset])
+  services.workingDirectory.set = async (agent, cwd) => calls.push(['cwd', agent.id, cwd])
+  const handle = await host.createOwnedSession({
+    sessionId: 'worker-1', resume: true, preset: 'standard', cwd: '/tmp/issue-1',
+    setup: async (_, agent) => calls.push(['setup', agent.id]),
+  })
+  assert.equal(handle.agent.id, 'worker-1')
+  assert.deepEqual(calls, [
+    ['resume', 'worker-1'], ['mount', 'standard'], ['setup', 'worker-1'], ['cwd', 'worker-1', '/tmp/issue-1'],
+  ])
+})

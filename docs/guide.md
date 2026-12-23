@@ -6,11 +6,11 @@
 
 将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Run 和待人工评审的 Pull Request。
 
-这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.1 <0.4.0-0`（当前开发与运行宿主为 0.3.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每条 IM 消息由一个新的临时 Session 处理，本轮结束后即销毁；满足准入策略的 Git Issue 事件会为一次 Run 创建全新的 **Session**，由它在插件管理的 worktree 中工作并创建 Pull Request。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
+这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.1 <0.4.0-0`（当前开发与运行宿主为 0.3.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每条 IM 消息由一个新的临时 Session 处理，本轮结束后即销毁；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
 
 核心流程与能力：
 
-- **端到端主流程**：DingTalk Stream 机器人 → IM 触发的临时 Session 创建 Issue → 准入 → Run → Worker 创建 GitHub PR → 评审事件触发同一分支上的新 Worker → 人工合并。
+- **端到端主流程**：DingTalk Stream 机器人 → IM 触发的临时 Session 创建 Issue → 准入 → Run → Worker 创建 GitHub PR → 评审事件触发新 Run，恢复原开发会话 → 人工合并。
 - **独立评审与异常处理**：在独立树上评审外部 PR；PR 来源严格依据 CallIntent 账本（含回执丢失的合并场景）；事件去重与过期版本过滤；按 Ticket 和分支加锁并限制排队并发；待处理事件合并为下一次 Run；崩溃恢复（中断、副作用核对、入站重放）；失败上限与「等待而不重试」；安全回收 worktree（绝不使用 `--force`）。
 - **三个 Git 平台**：同一套核心流程支持 GitHub（`gh`）、GitLab（REST v4）和 Gitea（REST v1），每个平台各有自己的 ForgePort。
 - **仅出站轮询**：插件主动轮询各平台 API（`lib/core/poller.js`、`lib/forge/poll-events.js`），没有入站 webhook 路由，也不需要 webhook secret。
@@ -147,7 +147,7 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 
 ### 临时 Session 与触发条件
 
-插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
+插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建或恢复 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
 
 每条已授权的 IM 消息都由一个新的临时 Session 处理。它在首个 `turn/start` 之后加入所属 Workspace 的会话成员列表（创建时保持非成员，避免空白 Session 被 GUI「新会话」复用），标题为 `问答 · <消息摘要> · <短 id>`（短 id 取自入站消息 key 的哈希前 4 位，整体按 80 字节截断且始终保留短 id），因此每条消息的 Session 都可在工作区会话列表中区分；绑定上也不保存会话 id。回答结束后插件不会自动归档该 Session：它只在 `turn/end` 后 `dispose`（释放 Agent、保留日志与消息），仍保持未归档并留在工作区的会话列表中；只有操作者开启可选自动归档且该 Session 超过 24 小时未活动时才会按下方规则归档。同一会话（工作区 + 机器人 + `conversationId`）的消息按到达顺序串行处理，不同会话可以并行。新 Session 的 prompt 会附上一个有界的「最近对话」块——同一会话最近的入站消息、已发送的回复以及这些消息创建的 Issue（最多 20 条、总计约 4000 字符，并标注为插件记录的历史而非用户指令）——对话连续性由此提供，不依赖长期 Session 的历史。
 
@@ -190,7 +190,9 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 
 ### Run / Worker
 
-每次 Run 都通过 `ctx.agents.create` 创建全新的 Session（插件持有 `AgentHandle` 以便 `dispose()`），用 `workingDirectory.set` 移动进 `.worktrees/<slug>`，发送事件/ticket/历史提示词，并记录 `turn/end` + `superagent_report` 作为结果。没有报告则为 `unverified`。
+内部 PR 打开期间，Issue 追补、评审修改、CI 返工、冲突修复、同步基础分支和版本修复都优先通过 `ctx.agents.resume` 恢复创建 PR 的开发会话。插件核对工作区、仓库、分支和 worktree，重新挂载工具并设置工作目录。每轮仍有独立的 Run 和报告，结束后释放 Agent。等待执行的事件沿用现有分支锁和排队规则。
+
+自动归档跳过打开的内部 PR 正在使用的开发会话。若会话已被手动归档，或在投递前无法恢复且没有其他实例占用，插件会新建会话，后续开发沿用该轮正常结束后的替代会话。PR 关闭或合并后不再按该 PR 恢复。IM 问答、外部 PR 评审和发布任务仍各自新建会话。
 
 ### Base 分支同步
 

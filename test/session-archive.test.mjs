@@ -45,7 +45,10 @@ function makeHarness({
       return undefined
     },
   }
+  const tickets = new Map()
+  const runs = new Map()
   const repo = {
+    tickets, runs, runOf: id => runs.get(id),
     managedSessions: {
       get: sessionId => records.get(sessionId),
       put: async (sessionId, value) => { records.set(sessionId, value) },
@@ -67,7 +70,7 @@ function makeHarness({
     },
   })
   return {
-    archive, records, archived, archiveCalls, hostSessions, hostTimes, timers,
+    archive, records, archived, archiveCalls, hostSessions, hostTimes, timers, tickets, runs,
     unrefs: () => unrefCalled, clears: () => cleared,
   }
 }
@@ -215,4 +218,25 @@ test('an archived Session that the user unarchives is not archived again', async
   assert.deepEqual(await harness.archive.tick(), [])
   assert.deepEqual(harness.archiveCalls, ['s-old'])
   assert.equal(harness.archived.includes('s-old'), false)
+})
+
+test('an open internal PR protects its current development Session until merge', async () => {
+  let now = Date.parse('2026-12-23T00:00:00.000Z')
+  const h = makeHarness({ now: () => now })
+  const work = { workspaceId: 'w', branch: 'feature', worktreeId: 'w|feature' }
+  const origin = { ...work, runId: 'r', ticketId: 'issue', purpose: 'work', startedAt: '1', endedAt: '2', sessionId: 'original' }
+  const pr = { ...work, ticketId: 'pr', repository: 'o/r', objectType: 'pr', source: { kind: 'run', runId: 'r' }, externalState: 'open' }
+  h.tickets.set('issue', { ticketId: 'issue', workspaceId: 'w', repository: 'o/r', objectType: 'issue' })
+  h.tickets.set('pr', pr)
+  h.runs.set('r', origin)
+  await h.archive.record({ sessionId: 'original' })
+  now += 25 * HOUR
+  assert.deepEqual(await h.archive.tick(), [])
+  await h.archive.record({ sessionId: 'replacement' })
+  h.runs.set('next', { ...origin, runId: 'next', ticketId: 'pr', continuationOf: 'r', sessionId: 'replacement',
+    startedAt: '3', endedAt: '4', evidence: { turnEnd: 'completed' } })
+  now += 25 * HOUR
+  assert.deepEqual(await h.archive.tick(), ['original'])
+  pr.externalState = 'merged'
+  assert.deepEqual(await h.archive.tick(), ['replacement'])
 })
