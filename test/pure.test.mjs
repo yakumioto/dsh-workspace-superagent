@@ -69,6 +69,28 @@ test('admission: a closed or merged PR ticket is never admitted again', () => {
   assert.equal(evaluateAdmission({ ticket: { ...internal, externalState: 'closed' }, event: comment, policy }).reason, 'pr-not-open')
 })
 
+test('admission: an external PR opened by the bot login still gets a read-only review', () => {
+  const external = { ticketId: 'p1', objectType: 'pr', number: 5, repository: 'o/r', state: 'tracking', source: { kind: 'external' } }
+  const opened = { kind: 'pr_opened', objectType: 'pr', number: 5, repository: 'o/r', actor: 'bot', headRef: 'fix/x' }
+  const decision = evaluateAdmission({ ticket: external, event: opened, policy, selfLogin: 'bot' })
+  assert.equal(decision.admit, true)
+  // Review triggers are review-only: never a write or follow-up Run.
+  assert.equal(evaluateAdmission({ ticket: external, event: { ...opened, kind: 'pr_review_submitted' }, policy, selfLogin: 'bot' }).reason, 'external-pr')
+  // An external PR is still review-only: a comment never admits a Run on it.
+  const echo = { ...opened, kind: 'pr_comment', commentId: 8 }
+  assert.equal(evaluateAdmission({ ticket: external, event: echo, policy, externalIds: new Set(['comment:8']) }).reason, 'external-pr')
+})
+
+test('admission: an internal PR still suppresses the bot login as its own event', () => {
+  const internal = { ticketId: 'p1', objectType: 'pr', number: 5, repository: 'o/r', state: 'tracking', source: { kind: 'run', runId: 'r1' } }
+  const comment = { kind: 'pr_comment', objectType: 'pr', number: 5, repository: 'o/r', actor: 'bot', commentId: 77 }
+  assert.equal(evaluateAdmission({ ticket: internal, event: comment, policy, selfLogin: 'bot' }).reason, 'self-event')
+  assert.equal(evaluateAdmission({ ticket: internal, event: comment, policy, externalIds: new Set(['comment:77']) }).reason, 'self-event')
+  const review = { kind: 'pr_review_submitted', objectType: 'pr', number: 5, repository: 'o/r', actor: 'bot' }
+  assert.equal(evaluateAdmission({ ticket: internal, event: review, policy, selfLogin: 'bot' }).reason, 'self-event')
+  assert.equal(evaluateAdmission({ ticket: internal, event: { ...review, actor: 'alice' }, policy, selfLogin: 'bot' }).admit, true)
+})
+
 test('PR own comment does not self-trigger', () => {
   const internal = { ticketId: 'p1', objectType: 'pr', number: 5, repository: 'o/r', state: 'tracking', source: { kind: 'run', runId: 'r1' } }
   const ev = { kind: 'pr_comment', objectType: 'pr', number: 5, repository: 'o/r', actor: 'bot', commentId: 77 }

@@ -191,6 +191,67 @@ test('router: external PR opened starts one read-only review run; review events 
   assert.equal(review.reason, 'external-pr')
 })
 
+test('router: an external PR opened by the bot login still gets one read-only review pinned to its head', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async args => { const r = { runId: `run-${created.length + 1}`, ...args }; created.push(r); return r } })
+  const res = await router.handleEvent(binding, {
+    providerEventId: 'p1', repository: 'o/r', objectType: 'pr', number: 9, kind: 'pr_opened', actor: 'bot', version: 'v1', title: 'ext', state: 'open', labels: [], headRef: 'fix/x', headSha: 'h1',
+  }, { selfLogin: 'bot' })
+  assert.equal(res.admit, true)
+  assert.equal(created.length, 1)
+  assert.equal(created[0].purpose, 'review')
+  assert.equal(created[0].branch, undefined)
+  assert.equal(created[0].reviewedHead, 'h1')
+  const ticket = repo.ticketOf('w1', 'o/r', 'pr', 9)
+  assert.equal(ticket.source.kind, 'external')
+})
+
+test('review: an operator can start a read-only review for an external PR ticket, even after it merged', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  const external = {
+    ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+    state: 'tracking', externalState: 'open', source: { kind: 'external' }, headSha: 'h5', labels: [], links: [],
+    createdAt: 't', updatedAt: 't',
+  }
+  await repo.tickets.put(external.ticketId, external)
+  const scheduled = await router.reviewTicket(external.ticketId)
+  assert.equal(scheduled.admit, true)
+  assert.equal(scheduled.reason, 'review-scheduled')
+  assert.equal(created.length, 1)
+  assert.equal(created[0].purpose, 'review')
+  assert.equal(created[0].branch, undefined)
+  assert.equal(created[0].reviewedHead, 'h5')
+  assert.equal(created[0].kind, 'manual')
+
+  // A merged PR is terminal for admission, but an explicit retrospective review still works.
+  await repo.tickets.put(external.ticketId, { ...external, state: 'closed', externalState: 'merged' })
+  assert.equal((await router.reviewTicket(external.ticketId)).admit, true)
+  assert.equal(created.length, 2)
+
+  // A needs_human ticket would never start its queued Run.
+  await repo.tickets.put(external.ticketId, { ...external, state: 'needs_human' })
+  assert.equal((await router.reviewTicket(external.ticketId)).reason, 'needs-human')
+  await repo.tickets.put(external.ticketId, { ...external, state: 'closed', externalState: 'merged' })
+  // Internal PRs, a workspace with external review turned off, missing tickets, a busy ticket and a head-less ticket are refused.
+  await repo.bindings.put('w1', { ...binding, policy: { ...binding.policy, reviewExternalPr: false } })
+  assert.equal((await router.reviewTicket(external.ticketId)).reason, 'review-disabled')
+  await repo.bindings.put('w1', binding)
+  const internal = { ...external, ticketId: 'w1|o/r|pr|6', number: 6, source: { kind: 'run', runId: 'r1' }, state: 'tracking', externalState: 'open' }
+  await repo.tickets.put(internal.ticketId, internal)
+  assert.equal((await router.reviewTicket(internal.ticketId)).reason, 'not-external-pr')
+  assert.equal((await router.reviewTicket('nope')).reason, 'ticket-missing')
+  await repo.runs.put('busy', { runId: 'busy', workspaceId: 'w1', ticketId: external.ticketId, triggerEventIds: [], sessionId: '', status: 'queued', startedAt: 't' })
+  assert.equal((await router.reviewTicket(external.ticketId)).reason, 'ticket-busy')
+  await repo.runs.put('busy', { runId: 'busy', workspaceId: 'w1', ticketId: external.ticketId, triggerEventIds: [], sessionId: '', status: 'cancelled', startedAt: 't' })
+  await repo.tickets.put('w1|o/r|pr|7', { ...external, ticketId: 'w1|o/r|pr|7', number: 7, headSha: undefined })
+  assert.equal((await router.reviewTicket('w1|o/r|pr|7')).reason, 'no-head')
+})
+
 test('router: run completion sets ticket state, and retry limit moves it to needs_human', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)

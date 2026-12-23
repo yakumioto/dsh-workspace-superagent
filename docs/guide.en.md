@@ -213,6 +213,18 @@ The plugin never `pull`s, `checkout`s or `reset`s the user's own checkout (it ma
 
 An external PR ticket is reviewed on a detached tree pinned to the reviewed commit, with the same full access and tools as any Worker; what the review should do and not do is stated by `prompts.review`. Its events never grant write access to the branch.
 
+`self-event` only suppresses the plugin's own comment/review echoes (by the CallIntent commentId and the logged-in account); it does not suppress an external PR's review triggers (`pr_opened`, `pr_synchronized`, `pr_reopened`): even when the gh login is the PR author, an external PR opened by that same account enters a read-only review. For an existing external PR whose review trigger was wrongly suppressed as `self-event` before this fix, an operator can call the owner-only admin RPC `review` with `{ ticketId }` to explicitly start a `purpose=review` Run pinned to the ticket's current `headSha`; it grants no branch, and a merged PR can still be reviewed retrospectively.
+
+For example, to review PR #119's ticket (`<workspaceId>|yakumioto/dsh-workspace-superagent|pr|119`), call it with the configuration page's session cookie:
+
+```bash
+curl -sS -b cookies.txt -H 'content-type: application/json' -X POST \
+  https://dsh.mioto.me/workspace-superagent-admin/review \
+  -d '{"type":"client-request","rpcId":"review-119","method":"review","payload":{"ticketId":"<workspaceId>|yakumioto/dsh-workspace-superagent|pr|119"}}'
+```
+
+The HTTP body is the RPC envelope `{ type: 'server-response', rpcId, result: { ok: true, value } }`; on success `result.value` is `{ reviewed: true, ticketId, runId }`; a refusal returns `error.code` `superagent/review-refused` (`details.reason` says why: `not-external-pr`, `review-disabled`, `needs-human`, `ticket-busy`, `no-head`) or `superagent/ticket-missing`.
+
 ### Human merge
 
 A poll sees the merge/close and updates the PR ticket (`closed`/`merged`). Every plugin-managed directory under `.worktrees/` has a lifecycle end and is reclaimed with `git worktree remove` once that end is reached and it is safe (never `--force`; `git worktree prune` runs first):
@@ -254,7 +266,7 @@ The page:
 
 The IM bot block has an explicit **Remove bot** button (and the bind checkbox) to unbind it. Removing a workspace row disables its durable binding at the next start (tickets and run history stay); removing the bot deletes its durable bot record and that workspace's grants and codes, so it disappears from the overview immediately. Renaming a workspace's `botId` replaces the old bot record and keeps the grants. Binding the same platform + `botId` in two workspaces is still refused. A field the page does not show (`ghCommand`, and a model's `reasoningEffort`) keeps the value the raw row carried.
 
-Saving a config restarts the plugin (the Config has no volatile fields); runs in progress go through the normal recovery path. The RPC channel requires an authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`, `requeue`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`, `ilinkQrStart`, `ilinkQrStatus`, `ilinkQrVerify`, `ilinkQrCancel`. The four `ilinkQr*` endpoints run the WeChat iLink QR-code login; an unknown session is refused with `superagent/ilink-qr-unknown`. `describe` includes the plugin update snapshot (`update`: supported, kind (`git` or `npm`), current, latest, available, checkedAt, error, plus version, tag, notes and notesSource for the remote update — for Git installs the version comes from the remote `VERSION` and the notes from GitHub Release notes between the installed and latest commits, falling back to commit summaries when no Release exists; for npm installs current/latest are versions, version is the latest version and the notes come from the matching GitHub Release notes) and `checkUpdate` / `updatePlugin` return the same snapshot; `updatePlugin` rejects with `superagent/update-unsupported` for an install that is neither floating Git nor an npm version and `superagent/update-failed` when the update command fails. `describe` and `status` report grants per binding (`status.bindings[].grants`) rather than as one global list; `authorize` and `revokeGrant` accept an optional `workspaceId` that scopes the operation to that workspace (a code from another workspace is refused with `superagent/code-workspace-mismatch`, and a grant not in that workspace with `superagent/unknown-grant`). Without `workspaceId` the endpoints keep their previous behavior.
+Saving a config restarts the plugin (the Config has no volatile fields); runs in progress go through the normal recovery path. The RPC channel requires an authenticated owner Peer. Admin RPC endpoints: `describe`, `status`, `save`, `requeue`, `review`, `authorize`, `revokeGrant`, `checkUpdate`, `updatePlugin`, `ilinkQrStart`, `ilinkQrStatus`, `ilinkQrVerify`, `ilinkQrCancel`. The four `ilinkQr*` endpoints run the WeChat iLink QR-code login; an unknown session is refused with `superagent/ilink-qr-unknown`. `describe` includes the plugin update snapshot (`update`: supported, kind (`git` or `npm`), current, latest, available, checkedAt, error, plus version, tag, notes and notesSource for the remote update — for Git installs the version comes from the remote `VERSION` and the notes from GitHub Release notes between the installed and latest commits, falling back to commit summaries when no Release exists; for npm installs current/latest are versions, version is the latest version and the notes come from the matching GitHub Release notes) and `checkUpdate` / `updatePlugin` return the same snapshot; `updatePlugin` rejects with `superagent/update-unsupported` for an install that is neither floating Git nor an npm version and `superagent/update-failed` when the update command fails. `describe` and `status` report grants per binding (`status.bindings[].grants`) rather than as one global list; `authorize` and `revokeGrant` accept an optional `workspaceId` that scopes the operation to that workspace (a code from another workspace is refused with `superagent/code-workspace-mismatch`, and a grant not in that workspace with `superagent/unknown-grant`). Without `workspaceId` the endpoints keep their previous behavior.
 
 ### Known limitations
 
@@ -288,7 +300,7 @@ Issues and pull requests are welcome.
 VERSION               release version (the v0.0.0 rule source; package.json mirrors it)
 lib/index.js          plugin entry (apply/inject/Config), surface
 lib/config.js         Config schema
-lib/admin.js          operator RPC (config, grants, requeue)
+lib/admin.js          operator RPC (config, grants, requeue, review)
 lib/update.js         plugin self-update (Git remote HEAD / npm registry version vs lockfile, dsh plugin update / add)
 lib/store/            storage domain (zod) + repo access
 lib/im/               IM contract + DingTalk Stream and WeChat iLink adapters

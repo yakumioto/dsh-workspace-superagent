@@ -612,6 +612,39 @@ test('admin requeue refuses a ticket that is not waiting and reports a missing t
   assert.equal((await admin.handle('requeue', {})).error.code, 'superagent/invalid-request')
 })
 
+test('admin review asks the service to start a read-only review and reports the new Run', async () => {
+  const calls = []
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: { allBindings: () => [], activeRuns: () => [], queuedRuns: () => [], ticketsOfState: () => [] },
+      reviewTicket: async (ticketId) => {
+        calls.push(ticketId)
+        return { admit: true, reason: 'review-scheduled', ticketId, runId: 'run-11', workspaceId: 'w1' }
+      },
+    }),
+  })
+  const result = await admin.handle('review', { ticketId: 'w1|o/r|pr|119' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value, { reviewed: true, ticketId: 'w1|o/r|pr|119', runId: 'run-11' })
+  assert.deepEqual(calls, ['w1|o/r|pr|119'])
+})
+
+test('admin review refuses a ticket without a reviewable external PR and reports a missing ticket', async () => {
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: { allBindings: () => [], activeRuns: () => [], queuedRuns: () => [], ticketsOfState: () => [] },
+      reviewTicket: async () => ({ admit: false, reason: 'not-external-pr' }),
+    }),
+  })
+  const refused = await admin.handle('review', { ticketId: 'w1|o/r|pr|9' })
+  assert.equal(refused.ok, false)
+  assert.equal(refused.error.code, 'superagent/review-refused')
+  assert.equal(refused.error.details.reason, 'not-external-pr')
+  assert.equal((await admin.handle('review', {})).error.code, 'superagent/invalid-request')
+})
+
 test('admin status lists waiting tickets that an operator can requeue', async () => {
   const waiting = {
     ticketId: 'w1|o/r|issue|2', workspaceId: 'w1', objectType: 'issue', number: 2, repository: 'o/r',
