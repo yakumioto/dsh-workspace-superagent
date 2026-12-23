@@ -54,13 +54,13 @@ plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
 重新安装不等于更新：插件已安装时，DSH 会把同一个 spec 当作 `already-installed` 拒绝。任选一种方式更新：
 
 - **DSH 插件管理器**：npm 安装可以直接使用插件页的更新动作（registry 包）；也可以先 `remove_bundle` 包 `@yakumioto/dsh-workspace-superagent`，再用同一 spec `install_bundle`。
-- **CLI（npm 安装）**：`dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 更新到 npm 上的最新版本，然后重启 DSH 或触发 profile 重组。
+- **CLI（npm 安装）**：`dsh plugin --profile <profile> add @yakumioto/dsh-workspace-superagent@latest --save-exact` 更新到 npm 上的最新版本，然后重启 DSH 或触发 profile 重组。
 - **CLI（GitHub 安装）**：`dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent`（或 `add github:yakumioto/dsh-workspace-superagent`）重新解析到默认分支最新提交，然后重启 DSH 或触发 profile 重组。同一 GitHub 来源的另一种写法（完整 URL 与已保存的 `github:owner/repo`）会让 pnpm 把写法归一化回已保存的形式，DSH 无法判断安装了哪个包，会报 `ambiguous-install`（“无法从依赖变更中确定安装了哪一个包”）；此时没有删除任何东西，插件继续可用。证据见 [docs/research/dsh-plugin-update.md](docs/research/dsh-plugin-update.md)。
 - **本地 `link:` 安装**：更新源码检出即可；文件改动会在下一次 profile 重组时生效（例如对该 bundle 行执行 `plugin_manager set_plugin` 并设 `enabled: true`），或重启 DSH。若安装路径变化，删除 bundle 后从新路径重新安装。
 
 DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副本；像本插件这样的浮动 `github:` 依赖没有更新按钮。
 
-插件自身也提供更新：配置页的 **插件更新** 区块每 30 分钟检查安装来源，发现更新时 **立即更新** 会运行 `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 并通过 HMR 重新加载插件。浮动的 Git 安装（`github:owner/repo` 或 https Git 地址）用 `git ls-remote` HEAD 与 profile 的 `pnpm-lock.yaml` 记录的 commit 比较，页面显示当前与最新 commit；npm 安装（依赖写的是 `^0.16.2`、`0.16.2`、`latest` 这类版本范围）从 npm registry 的 `dist-tags.latest` 取最新版本，与 `pnpm-lock.yaml`（缺失时退回已安装包 `package.json` 的 version）中的当前版本做 semver 比较，页面显示当前与最新**版本**，更新内容尽量取对应版本区间的 GitHub Release notes。本地 `link:`、`file:` 或 commit 固定的安装显示“不支持”。页面还显示最近检查时间与失败信息；配置表单有未保存改动时更新按钮不可用。
+插件自身也提供更新：配置页的 **插件更新** 区块每 30 分钟检查安装来源，发现更新时 **立即更新** 会通过 HMR 重新加载插件：浮动的 Git 安装运行 `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` 重新解析，npm 安装运行 `dsh plugin --profile <profile> add @yakumioto/dsh-workspace-superagent@<目标版本> --save-exact` 直接安装检测到的目标版本（旧依赖即使写成精确版本或无法覆盖新版本的范围也能升级）。浮动的 Git 安装（`github:owner/repo` 或 https Git 地址）用 `git ls-remote` HEAD 与 profile 的 `pnpm-lock.yaml` 记录的 commit 比较，页面显示当前与最新 commit；npm 安装（依赖写的是 `^0.16.2`、`0.16.2`、`latest` 这类版本范围）从 npm registry 的 `dist-tags.latest` 取最新版本，与 `pnpm-lock.yaml`（缺失时退回已安装包 `package.json` 的 version）中的当前版本做 semver 比较，页面显示当前与最新**版本**，更新内容尽量取对应版本区间的 GitHub Release notes。本地 `link:`、`file:` 或 commit 固定的安装显示“不支持”。页面还显示最近检查时间与失败信息；配置表单有未保存改动时更新按钮不可用。
 
 #### 从 `@local/dsh-workspace-superagent` 迁移
 
@@ -285,7 +285,7 @@ VERSION               发布版本（v0.0.0 规则的来源；package.json 与�
 lib/index.js          插件入口（apply/inject/Config）、surface
 lib/config.js         Config schema
 lib/admin.js          操作者 RPC（config、grants、requeue）
-lib/update.js         插件自更新（Git 远程 HEAD / npm registry 版本与 lockfile 比较、dsh plugin update）
+lib/update.js         插件自更新（Git 远程 HEAD / npm registry 版本与 lockfile 比较，dsh plugin update / add）
 lib/store/            存储域（zod）+ 仓库访问
 lib/im/               IM 契约 + DingTalk Stream 与微信 iLink 适配器
 lib/forge/            GitHub/Gitea/GitLab ForgePort + 轮询事件合成
