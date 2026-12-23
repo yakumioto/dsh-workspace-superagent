@@ -343,7 +343,7 @@ RunRunner：
 - **不再做技术限制（2026-12-20）**：所有临时 Session（Worker、Review、IM 触发）都以 `danger-full-access` 运行并使用完整工具集；`tools.restrict`、`tools/pre-execute` guard、`REVIEW_DENY`、`MAIN_DENY`、`agent-instructions` 替换、`superagent_push`/`superagent_create_pr` 的 base 分支拒绝全部删除。合并由人在流程上决定，不由代码阻止。
 - **提示词是配置**：`Config.prompts = { worker, review, im }` 按触发条件覆盖内置说明文本（旧 `prompts.main` 在 `prompts.im` 未设置时兼容读取），配置页可编辑，留空回退默认；`{repository}`、`{worktreePath}`、`{runId}`、`{replyTargetRef}` 等占位符由运行上下文的动态内容渲染。详见 ADR 0006、ADR 0016。
 - **沙箱**：Worker（work / review / release 三种 purpose）在 `setup` 中显式写入 `sandbox/mode = danger-full-access` 并（可用时）`permissionPresets.set(session, 'danger-full-access')`，不依赖宿主 `defaultPreset` 自动生效；`approval/policy = never` 保持不变，避免无人值守时阻塞。
-- **凭据**：Bot ClientSecret 直接存 bot 配置（页面密码框），Git token 存 `tokenRef`，都不进模型上下文、票据摘要、普通日志（需求 §7.3）；向平台发布内容前过滤私聊敏感细节。
+- **凭据**：Bot ClientSecret 直接存 bot 配置（页面密码框），Git token 存 `tokenRef`（凭据引用名或直接令牌值，直接值在页面与 describe 响应中仅返回脱敏预览），都不进模型上下文、票据摘要、普通日志（需求 §7.3）；向平台发布内容前过滤私聊敏感细节。
 - **沙箱**：Worker 的 `workspaceRoot` 随 `workingDirectory.set` 变为 worktree；插件自定义工具（JS 在 Host 内运行）不在沙箱内，需要受限时通过 `ctx.subprocess`/`ctx.sandbox` 并传入 `sandboxPolicy.resolve()` 结果（宿主调研 §5.1）。
 
 ---
