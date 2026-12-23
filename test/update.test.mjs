@@ -72,14 +72,20 @@ test('registry helpers read the latest npm version', () => {
 })
 
 function makeNpmUpdater(overrides = {}) {
+  const {
+    latest = '0.17.0',
+    specifier = '^0.16.2',
+    initialVersion = '0.16.2',
+  } = overrides
   const calls = []
   let lock = NPM_LOCK
+    .replace('specifier: ^0.16.2', `specifier: ${specifier}`)
+    .replace('version: 0.16.2', `version: ${initialVersion}`)
   let installed = ''
   let reloads = 0
-  const latest = '0.17.0'
   const updater = createPluginUpdater({
     name: '@yakumioto/dsh-workspace-superagent',
-    source: '^0.16.2',
+    source: specifier,
     profileDir: '/home/mioto/.dsh/profiles/web',
     profileName: 'web',
     dshCommand: ['node', '/opt/dsh/lib/bin.js'],
@@ -91,8 +97,8 @@ function makeNpmUpdater(overrides = {}) {
       if (argv[0] === 'gh') return { code: 0, stdout: JSON.stringify([
         { tag_name: 'v0.17.0', name: 'v0.17.0', body: '## v0.17.0\n\n- npm support' },
       ]), stderr: '' }
-      if (argv.includes('update')) {
-        lock = NPM_LOCK.replace('version: 0.16.2', `version: ${latest}`)
+      if (argv.includes('add')) {
+        lock = lock.replace(`version: ${initialVersion}`, `version: ${latest}`)
         installed = JSON.stringify({ version: latest })
         return { code: 0, stdout: 'done', stderr: '' }
       }
@@ -132,13 +138,17 @@ test('npm source: a dist-tag dependency checks that dist-tag, and a prerelease l
 })
 
 test('npm source: update reports unchanged when the version moves but not to the target', async () => {
+  let lock = NPM_LOCK
   const { updater, reloads } = makeNpmUpdater({
     run: async (argv) => {
       if (argv[0] === 'npm') return { code: 0, stdout: JSON.stringify('0.17.0'), stderr: '' }
-      if (argv.includes('update')) return { code: 0, stdout: 'done', stderr: '' }
+      if (argv.includes('add')) {
+        lock = NPM_LOCK.replace('version: 0.16.2', 'version: 0.18.0')
+        return { code: 0, stdout: 'done', stderr: '' }
+      }
       return { code: 0, stdout: '[]', stderr: '' }
     },
-    readLock: () => NPM_LOCK.replace('version: 0.16.2', 'version: 0.16.2'),
+    readLock: () => lock,
   })
   const result = await updater.update()
   assert.equal(result.reason, 'unchanged')
@@ -184,7 +194,7 @@ test('npm source: check reports a registry failure and update keeps the check-er
   assert.equal(npmCalls, 2)
 })
 
-test('npm source: update runs dsh plugin update, verifies the new version and reloads', async () => {
+test('npm source: update installs the target version with the exact spec and reloads', async () => {
   const { updater, calls, lock, reloads } = makeNpmUpdater()
   const result = await updater.update()
   assert.equal(result.updated, true)
@@ -192,11 +202,29 @@ test('npm source: update runs dsh plugin update, verifies the new version and re
   assert.equal(reloads(), 1)
   assert.equal(lock(), NPM_LOCK.replace('version: 0.16.2', 'version: 0.17.0'))
   const command = calls.find(call => call.argv[0] === 'node')
-  assert.deepEqual(command.argv, ['node', '/opt/dsh/lib/bin.js', 'plugin', '--profile', 'web', 'update', '@yakumioto/dsh-workspace-superagent'])
+  assert.deepEqual(command.argv, [
+    'node', '/opt/dsh/lib/bin.js', 'plugin', '--profile', 'web',
+    'add', '@yakumioto/dsh-workspace-superagent@0.17.0', '--save-exact',
+  ])
   assert.equal(command.options.env.CI, 'true')
   const status = updater.status()
   assert.equal(status.available, false)
   assert.equal(status.current, '0.17.0')
+})
+
+test('npm source: update installs the target version across a version range that cannot reach it', async () => {
+  for (const specifier of ['0.20.0', '^0.20.0']) {
+    const { updater, calls, lock } = makeNpmUpdater({ specifier, initialVersion: '0.20.0', latest: '0.21.0' })
+    const result = await updater.update()
+    assert.equal(result.updated, true, specifier)
+    assert.equal(result.current, '0.21.0', specifier)
+    assert.match(lock(), /version: 0\.21\.0/)
+    const command = calls.find(call => call.argv[0] === 'node')
+    assert.deepEqual(command.argv, [
+      'node', '/opt/dsh/lib/bin.js', 'plugin', '--profile', 'web',
+      'add', '@yakumioto/dsh-workspace-superagent@0.21.0', '--save-exact',
+    ], specifier)
+  }
 })
 
 test('npm source: update reports unchanged when the installed version stays the same', async () => {
