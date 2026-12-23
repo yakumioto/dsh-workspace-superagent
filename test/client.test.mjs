@@ -199,7 +199,7 @@ test('page loads config, edits it and saves a complete draft with its revision',
     writable: true,
     options: { workspaces: [{ id: 'w1', path: '/tmp/w1' }], presets: [{ id: 'standard' }] },
     credentials: {},
-    status: { ready: true, bindings: [{ workspaceId: 'w1', repository: 'o/r', workspacePath: '/tmp/w1', mainSessionId: 's1' }], activeRuns: 0, queuedRuns: 0, bots: [] },
+    status: { ready: true, bindings: [{ workspaceId: 'w1', repository: 'o/r', workspacePath: '/tmp/w1' }], activeRuns: 0, queuedRuns: 0, bots: [] },
   }
   const ctx = makeCtx(async (channel, endpoint, payload) => {
     calls.push({ channel, endpoint, payload })
@@ -248,6 +248,38 @@ test('page loads config, edits it and saves a complete draft with its revision',
   assert.equal(saveCall.payload.config.pollIntervalMs, '60000')
   assert.ok(calls.filter(call => call.endpoint === 'describe').length >= 2, 're-reads after save')
   assert.ok(findAll(tree, node => node.props?.role === 'status' && textOf(node.props.children).includes('save.saved')).length > 0)
+})
+
+test('configuration page shows one Session timeout field with a 24-hour default and saves a custom value', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const saves = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') { saves.push(payload); return { ok: true, value: { saved: true } } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  const timeoutFields = findAll(tree, node => typeof node.props?.id === 'string' && /-w-0-.*timeoutMs$/i.test(node.props.id))
+  assert.equal(timeoutFields.length, 1, 'exactly one Session timeout field is shown')
+  const fieldNode = field(tree, 0, 'sessionTimeoutMs')
+  assert.ok(fieldNode)
+  assert.equal(fieldNode.props.value, '86400000')
+  fieldNode.props.onChange({ currentTarget: { value: '7200000' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  assert.equal(saves.at(-1).config.workspaces[0].sessionTimeoutMs, '7200000')
 })
 
 test('page surfaces load failure, recovers on retry, and shows save issues', async () => {
@@ -357,7 +389,7 @@ test('main panel shows overview and configuration tabs; settings section shows e
           credentials: {},
           status: {
             ready: true,
-            bindings: [{ workspaceId: 'w1', repository: 'o/r', workspacePath: '/tmp/w1', mainSessionId: null, enabled: true }],
+            bindings: [{ workspaceId: 'w1', repository: 'o/r', workspacePath: '/tmp/w1', enabled: true }],
             bots: [{ botId: 'b1', status: 'running' }],
             activeRuns: 1,
             queuedRuns: 2,
@@ -690,26 +722,6 @@ test('configuration page shows built-in default prompts, saves overrides and res
   await settle()
   const save2 = calls.filter(call => call.endpoint === 'save').at(-1)
   assert.equal('im' in (save2.payload.config.prompts ?? {}), false)
-})
-
-test('configuration page shows a legacy prompts.main in the IM prompt editor', async () => {
-  const react = makeReact()
-  const mod = makeModule(react)
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', im: 'DEFAULT I' }
-  const state = {
-    config: { workspaces: [], prompts: { main: 'LEGACY M' } },
-    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
-    defaultPrompts,
-  }
-  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
-  mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
-  const promptOf = role => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-prompt-${role}`))[0]
-  assert.equal(promptOf('im').props.value, 'LEGACY M')
 })
 
 test('saving prompts that still equal the defaults stores no custom override', async () => {
@@ -1589,7 +1601,7 @@ test('workspace path is chosen from DSH workspaces and named by their titles', a
     credentials: {},
     status: {
       ready: true,
-      bindings: [{ workspaceId: 'w1', workspacePath: '/tmp/w1', repository: 'o/r1', mainSessionId: 's1' }],
+      bindings: [{ workspaceId: 'w1', workspacePath: '/tmp/w1', repository: 'o/r1' }],
       activeRuns: 0,
       queuedRuns: 0,
       bots: [],

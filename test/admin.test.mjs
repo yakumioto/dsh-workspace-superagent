@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createAdmin, createAdminRpc, normalizeDraft, registerAdminChannel, revisionOf } from '../lib/admin.js'
+import { Config } from '../lib/config.js'
 import { DEFAULT_PROMPTS } from '../lib/core/worker-prompt.js'
+import { DEFAULT_SESSION_TIMEOUT_MS } from '../lib/core/session-lifecycle.js'
 
 const baseConfig = {
   pollIntervalMs: 60000,
@@ -55,7 +57,6 @@ test('admin describe returns the effective config, revision, options and credent
   assert.equal(result.value.status.ready, true)
   assert.equal(result.value.status.activeRuns, 1)
   assert.equal(result.value.status.queuedRuns, 2)
-  assert.equal(Object.hasOwn(result.value.status.bindings[0], 'mainSessionId'), false)
   assert.deepEqual(result.value.defaultPrompts, DEFAULT_PROMPTS)
   assert.equal(typeof result.value.defaultPrompts.worker, 'string')
   assert.ok(result.value.defaultPrompts.worker.length > 0)
@@ -170,6 +171,13 @@ test('admin status without a running service is a not-ready snapshot', async () 
   assert.equal(result.value.ready, false)
 })
 
+test('Config defaults the workspace Session timeout to 24 hours', () => {
+  const resolved = Config({ workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] })
+  assert.equal(resolved.workspaces[0].sessionTimeoutMs, 24 * 60 * 60 * 1000)
+  assert.equal(DEFAULT_SESSION_TIMEOUT_MS, 86400000)
+  assert.equal(Object.hasOwn(Config({}), 'sessionTimeoutMs'), false)
+})
+
 test('normalizeDraft keeps unknown top-level fields and reports a missing directory', () => {
   const current = { ...baseConfig, custom: { keep: true } }
   const next = normalizeDraft({
@@ -184,37 +192,34 @@ test('normalizeDraft keeps unknown top-level fields and reports a missing direct
   )
 })
 
-test('normalizeDraft migrates legacy prompts.main and mainTimeoutMs to the trigger model', () => {
-  const current = { ...baseConfig, mainTimeoutMs: 1234, prompts: { main: 'LEGACY M', worker: 'W' } }
+test('normalizeDraft validates the workspace Session timeout and keeps only prompt roles', () => {
+  const current = { ...baseConfig }
   const next = normalizeDraft({
-    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
-    prompts: { main: 'LEGACY M', worker: 'W', im: 'IM' },
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: '9999' }],
+    prompts: { worker: 'W', review: 'R', im: 'IM', other: 'ignored' },
   }, current, { directoryExists: () => true })
-  assert.deepEqual(next.prompts, { worker: 'W', im: 'IM' })
-  assert.equal(next.sessionTimeoutMs, 1234)
-  assert.equal('mainTimeoutMs' in next, false)
+  assert.deepEqual(next.prompts, { worker: 'W', review: 'R', im: 'IM' })
+  assert.equal(next.workspaces[0].sessionTimeoutMs, 9999)
 
-  const migrated = normalizeDraft({
-    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
-    prompts: { main: 'LEGACY M' },
-  }, baseConfig, { directoryExists: () => true })
-  assert.deepEqual(migrated.prompts, { im: 'LEGACY M' })
-
-  // Saving a draft without prompts still migrates the current legacy key.
-  const untouched = normalizeDraft({
-    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+  // The 24-hour default is omitted; an explicit custom value is kept.
+  const defaults = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: 86400000 }],
   }, current, { directoryExists: () => true })
-  assert.deepEqual(untouched.prompts, { worker: 'W', im: 'LEGACY M' })
+  assert.equal('sessionTimeoutMs' in defaults.workspaces[0], false)
 
-  const timeout = normalizeDraft({
+  // A top-level timeout is not part of the schema and is dropped on save.
+  const dropped = normalizeDraft({
     sessionTimeoutMs: 9999,
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
   }, current, { directoryExists: () => true })
-  assert.equal(timeout.sessionTimeoutMs, 9999)
-  assert.equal('mainTimeoutMs' in timeout, false)
+  assert.equal('sessionTimeoutMs' in dropped, false)
+
   assert.throws(
-    () => normalizeDraft({ sessionTimeoutMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] }, current, { directoryExists: () => true }),
-    (error) => error.code === 'superagent/invalid-config' && error.details.issues.some(issue => issue.path === 'sessionTimeoutMs'),
+    () => normalizeDraft({
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: 0 }],
+    }, current, { directoryExists: () => true }),
+    (error) => error.code === 'superagent/invalid-config'
+      && error.details.issues.some(issue => issue.path === 'workspaces.0.sessionTimeoutMs'),
   )
 })
 
@@ -232,11 +237,14 @@ test('normalizeDraft saves and clears the optional automatic-archive switch', ()
   )
 })
 
-test('admin describe presents legacy prompts.main and mainTimeoutMs under the new keys', async () => {
-  const legacy = { ...baseConfig, mainTimeoutMs: 1234, prompts: { main: 'LEGACY M' } }
+test('admin describe returns the configured workspace Session timeout', async () => {
+  const configured = {
+    ...baseConfig,
+    workspaces: [{ ...baseConfig.workspaces[0], sessionTimeoutMs: 1234 }],
+  }
   const admin = createAdmin({
-    config: legacy,
-    revision: () => revisionOf(legacy),
+    config: configured,
+    revision: () => revisionOf(configured),
     isWritable: () => true,
     service: () => undefined,
     workspaces: () => [],
@@ -245,10 +253,7 @@ test('admin describe presents legacy prompts.main and mainTimeoutMs under the ne
   })
   const result = await admin.handle('describe', {})
   assert.equal(result.ok, true)
-  assert.equal(result.value.config.prompts.im, 'LEGACY M')
-  assert.equal('main' in result.value.config.prompts, false)
-  assert.equal(result.value.config.sessionTimeoutMs, 1234)
-  assert.equal('mainTimeoutMs' in result.value.config, false)
+  assert.equal(result.value.config.workspaces[0].sessionTimeoutMs, 1234)
 })
 
 test('revisionOf changes when the raw config changes', () => {

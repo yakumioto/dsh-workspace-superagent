@@ -28,7 +28,7 @@ async function waitFor(predicate, timeoutMs = 1000) {
   return false
 }
 
-async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false, prompts } = {}) {
+async function makeService({ sessionTimeoutMs, holdCancel = false, prompts } = {}) {
   const domain = memoryDomain()
   const titles = new Map()
   const workspace = {
@@ -120,11 +120,10 @@ async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false
   }
   const config = {
     pollIntervalMs: 0, readinessPollMs: 0,
-    ...(sessionTimeoutMs === undefined ? {} : { sessionTimeoutMs }),
-    ...(mainTimeoutMs === undefined ? {} : { mainTimeoutMs }),
     ...(prompts === undefined ? {} : { prompts }),
     workspaces: [{
       workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github',
+      ...(sessionTimeoutMs === undefined ? {} : { sessionTimeoutMs }),
       bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', enabled: true },
     }],
   }
@@ -155,8 +154,6 @@ test('an IM message runs in a fresh temporary Session and is disposed after its 
   assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'dispatched')
   turnStart(session)
   assert.ok(await waitFor(() => workspace.sessionIds.includes(session.id)))
-  assert.equal(Object.hasOwn(service.repo.bindingOf('w1'), 'mainSessionId'), false)
-  assert.equal(service.workspaceOfSession(session.id)?.trigger, 'im')
   assert.equal(service.workspaceOfSession(session.id)?.inboundKey, 'dingtalk|b1|m1')
 
   const reply = await service.tool.reply('dingtalk|b1|m1', '收到', { agent: { id: session.id } })
@@ -209,12 +206,12 @@ test('IM Session titles distinguish messages and stay within the host byte budge
   assert.ok(await waitFor(() => created.every(session => session.disposed)))
 })
 
-test('IM trigger selects prompts.im and has no Run-owned tools', async () => {
+test('an IM message Session uses prompts.im and has no Run-owned tools', async () => {
   const { service, created, send } = await makeService({ prompts: { im: 'IM CUSTOM {text}', worker: 'W', review: 'R' } })
   await send('m1', 'hello')
   const session = created[0]
   assert.match(session.prompt, /IM CUSTOM hello/)
-  assert.equal(service.workspaceOfSession(session.id)?.trigger, 'im')
+  assert.equal(service.workspaceOfSession(session.id)?.inboundKey, 'dingtalk|b1|m1')
   await assert.rejects(
     () => service.tool.report({ status: 'succeeded', summary: 'x' }, { agent: { id: session.id } }),
     /no active Run owns this Session/,
@@ -223,12 +220,6 @@ test('IM trigger selects prompts.im and has no Run-owned tools', async () => {
     () => service.tool.push({ agent: { id: session.id } }),
     /no active Run owns this Session/,
   )
-})
-
-test('legacy prompts.main still drives the IM trigger when prompts.im is unset', async () => {
-  const { created, send } = await makeService({ prompts: { main: 'LEGACY IM {text}' } })
-  await send('m1', 'hello')
-  assert.match(created[0].prompt, /LEGACY IM hello/)
 })
 
 test('messages of the same conversation are processed serially in arrival order', async () => {
@@ -293,6 +284,15 @@ test('a turn that ends without a reply marks the message dead instead of leaving
   assert.match(record.lastError, /without superagent_reply/)
 })
 
+test('every Session uses the workspace sessionTimeoutMs, defaulting to 24 hours', async () => {
+  const { service, created, send, turnEnd } = await makeService()
+  assert.equal(service.repo.bindingOf('w1').policy.sessionTimeoutMs, 24 * 60 * 60 * 1000)
+  const custom = await makeService({ sessionTimeoutMs: 45000 })
+  assert.equal(custom.service.repo.bindingOf('w1').policy.sessionTimeoutMs, 45000)
+  await send('m1', 'hello')
+  turnEnd(created[0])
+})
+
 test('a timed-out turn is returned to pending and the Session is disposed', async () => {
   const { service, created, cancelCauses, send } = await makeService({ sessionTimeoutMs: 20 })
   await send('m1', 'slow')
@@ -313,7 +313,7 @@ test('stopping the service cancels active Sessions with a legal DSH cause', asyn
 })
 
 test('a cancelled timed-out turn holds the conversation queue until the host ends its turn', async () => {
-  const { service, created, send, emit } = await makeService({ mainTimeoutMs: 20, holdCancel: true })
+  const { service, created, send, emit } = await makeService({ sessionTimeoutMs: 20, holdCancel: true })
   await send('m1', 'slow')
   await send('m2', 'next')
   await new Promise(resolve => setTimeout(resolve, 60))
@@ -341,15 +341,6 @@ test('a session creation failure releases the queue and keeps the message retrya
   assert.equal(created.length, 1)
   assert.match(created[0].prompt, /next/)
   assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'pending')
-})
-
-test('the legacy mainTimeoutMs key still configures the IM Session timeout', async () => {
-  const { service, created, send } = await makeService({ mainTimeoutMs: 20 })
-  await send('m1', 'slow')
-  assert.ok(await waitFor(() => created[0].disposed, 1000))
-  const record = service.repo.inbound.get('dingtalk|b1|m1')
-  assert.equal(record.state, 'pending')
-  assert.match(record.lastError, /timed out/)
 })
 
 test('a restart returns orphaned dispatched messages to pending and re-dispatches them', async () => {

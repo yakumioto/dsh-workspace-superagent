@@ -113,7 +113,7 @@ const labelCalls = calls => calls
 test('superagent_create_issue labels a feature Issue enhancement and a bug Issue bug', async () => {
   const { service, calls, sessionId } = await makeService()
   const exec = { agent: { id: sessionId } }
-  assert.equal(service.workspaceOfSession(sessionId)?.trigger, 'im')
+  assert.equal(service.workspaceOfSession(sessionId)?.inboundKey, 'dingtalk|b1|m1')
   const feature = await service.tool.createIssue({ kind: 'feature', title: '支持折叠', body: '目标' }, exec)
   const bug = await service.tool.createIssue({ kind: 'bug', title: '点击失效', body: '复现步骤' }, exec)
   assert.equal(feature.number, 1)

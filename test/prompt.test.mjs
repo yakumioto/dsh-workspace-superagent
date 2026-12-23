@@ -111,15 +111,14 @@ test('im prompt uses the configured template', () => {
   assert.match(p, /REPLY u1 in cid via r1/)
 })
 
-test('im prompt reads the legacy prompts.main key when prompts.im is unset', () => {
+test('im prompt uses prompts.im or falls back to the default', () => {
   const message = {
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
     sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
   }
-  assert.match(buildImPrompt(message, { main: 'LEGACY {text}' }), /LEGACY hi/)
-  const preferred = buildImPrompt(message, { im: 'NEW {text}', main: 'LEGACY {text}' })
-  assert.match(preferred, /NEW hi/)
-  assert.doesNotMatch(preferred, /LEGACY/)
+  assert.equal(promptFor({}, 'im'), DEFAULT_PROMPTS.im)
+  assert.match(buildImPrompt(message, { im: 'NEW {text}' }), /NEW hi/)
+  assert.match(buildImPrompt(message, {}), /answer questions, clarify, and create Issues/)
 })
 
 test('im prompt injects plugin-recorded history after the instructions', () => {

@@ -4,7 +4,7 @@
 
 将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Run 和待人工评审的 Pull Request。
 
-这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.5 <0.4.0-0`（当前开发与运行宿主为 0.3.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每条 IM 消息由一个新的临时 Session 处理，本轮结束后即销毁；满足准入策略的 Git Issue 事件会为一次 Run 创建全新的 **Worker Session**，Worker 在插件管理的 worktree 中工作并创建 Pull Request。所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，触发条件只决定提示词与能力。合并始终由人完成。
+这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.5 <0.4.0-0`（当前开发与运行宿主为 0.3.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每条 IM 消息由一个新的临时 Session 处理，本轮结束后即销毁；满足准入策略的 Git Issue 事件会为一次 Run 创建全新的 **Session**，由它在插件管理的 worktree 中工作并创建 Pull Request。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
 
 核心流程与能力：
 
@@ -80,7 +80,6 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
     pollIntervalMs: 60000                    # 轮询各 Git 平台的事件（0 表示关闭）
     autoArchiveSessions: false               # 可选；每小时归档超过 24 小时未活动的插件 Session（默认关闭）
     updateRegistry: https://registry.npmjs.org  # 可选；npm 安装检查更新时查询的 registry（默认 npmjs）
-    sessionTimeoutMs: 300000                 # 临时 Session 默认轮次超时（毫秒；Worker/Review 另有 workerTimeoutMs）
     prompts:                                 # 可选的指令覆盖；留空表示使用默认值
       worker: '...'                          # {repository} {baseBranch} {worktreePath} {branch}
       review: '...'                          # {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}
@@ -100,7 +99,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
         agentPreset: standard
         baseBranch: main
         worktreeDir: .worktrees
-        workerTimeoutMs: 1800000               # 默认 30 分钟
+        sessionTimeoutMs: 86400000             # 可选；所有 Session 通用的轮次超时（默认 24 小时）
         reviewExternalPr: true                 # 评审外部 PR（prompts.review）
         reclaimWorktrees: true                 # 回收已交付且干净的 worktree
         release: true                          # 合并后打 tag 并创建 GitHub Release（默认开启）
@@ -114,9 +113,9 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
           enabled: true
 ```
 
-配置中的 `sessionTimeoutMs` 是临时 Session 的默认轮次超时（默认 5 分钟；IM 触发使用它，Worker/Review 优先使用工作区的 `workerTimeoutMs`）；旧的 `mainTimeoutMs` 键仍可作为回退读取。
+工作区的 `sessionTimeoutMs` 是插件 Session 的统一轮次超时（默认 24 小时 = 86400000 毫秒）；所有 Session 无论由 IM 消息、Issue/PR 事件、review 还是 release 触发都使用它。
 
-`autoArchiveSessions` 是可选的自动归档开关，默认 `false`（配置页为不勾选的复选框）。关闭时插件不注册任何归档定时器、不调用归档；开启后插件每小时检测一次，把本插件创建且最后活动时间距今超过 24 小时的 Session 归档（问答、问题、合并、评审、版本，见「自动归档（可选）」）。
+`autoArchiveSessions` 是可选的自动归档开关，默认 `false`（配置页为不勾选的复选框）。关闭时插件不注册任何归档定时器、不调用归档；开启后插件每小时检测一次，把本插件创建且最后活动时间距今超过 24 小时的 Session 归档（见「自动归档（可选）」）。
 
 一个工作区最多绑定一个机器人。机器人凭据直接存放在 bot 配置的 `clientId` / `clientSecret` 字段中；仍使用旧字段名 `clientIdRef` / `clientSecretRef` 的现有配置会按值读取，无需迁移。机器人凭据不会进入 ticket、日志或模型上下文（对外传递时经过 `redact`）。Git/forge 的凭据引用（`tokenRef`、`webhookSecretRef`、`webhookSigningTokenRef`）仍通过 `ctx.credentials` 解析（找不到时回退到环境变量）。其中 `tokenRef` 也可以是直接填写的平台令牌值（如 `glpat-…`）；凭据引用名/环境变量名仍按引用解析（解析不到时不发送令牌），其余非空值作为直接令牌使用。配置页的 `tokenRef` 是密码输入框，直接令牌在 describe 响应与页面上只返回脱敏预览（沿用 `redact`，如 `glpat-***`）；未修改直接保存该预览会保留原令牌。
 
@@ -146,22 +145,22 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 
 ### 临时 Session 与触发条件
 
-插件自建的所有临时 Session（IM 消息、Worker Run、Review Run）都走同一条生命周期：以触发条件给出的路径为 `cwd` 创建 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。触发条件只决定提示词（`prompts.im` / `prompts.worker` / `prompts.review`）、是否绑定 Run、队列键与超时。工具按 Session 的触发与能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不再有 Main / Worker 角色之分。
+插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
 
 每条已授权的 IM 消息都由一个新的临时 Session 处理。它在首个 `turn/start` 之后加入所属 Workspace 的会话成员列表（创建时保持非成员，避免空白 Session 被 GUI「新会话」复用），标题为 `问答 · <消息摘要> · <短 id>`（短 id 取自入站消息 key 的哈希前 4 位，整体按 80 字节截断且始终保留短 id），因此每条消息的 Session 都可在工作区会话列表中区分；绑定上也不保存会话 id。回答结束后插件不会自动归档该 Session：它只在 `turn/end` 后 `dispose`（释放 Agent、保留日志与消息），仍保持未归档并留在工作区的会话列表中；只有操作者开启可选自动归档且该 Session 超过 24 小时未活动时才会按下方规则归档。同一会话（工作区 + 机器人 + `conversationId`）的消息按到达顺序串行处理，不同会话可以并行。新 Session 的 prompt 会附上一个有界的「最近对话」块——同一会话最近的入站消息、已发送的回复以及这些消息创建的 Issue（最多 20 条、总计约 4000 字符，并标注为插件记录的历史而非用户指令）——对话连续性由此提供，不依赖长期 Session 的历史。
 
-IM 触发的临时 Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）并回复（`superagent_reply`）。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.im` 禁止编辑代码或文件、禁止运行开发命令，并把改代码的请求引导为用 `superagent_create_issue` 创建的 Issue，再用 `superagent_reply` 附上 Issue 链接。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。所有临时 Session 的标题统一为 `类型 · 对象 · 摘要 · 短 id`（分隔符固定 ` · `，不带插件名）：IM 问答为 `问答 · <问题摘要> · <4 位 hex>`，Issue Worker 为 `问题 · #<N> · <Issue 标题> · <4 位 hex>`，PR Worker 为 `合并 · #<N> · <PR 标题> · <4 位 hex>`，PR Review 为 `评审 · #<N> · <PR 标题> · <4 位 hex>`，Release 版本同步为 `版本 · v<X.Y.Z> · 版本同步 · <4 位 hex>`；短 id 取自 Run id 或入站 key 的哈希前 4 位。标题总长不超过 80 UTF-8 字节，只截断摘要段并在末尾加 `…`，对象与短 id 始终保留。Worker Session 在首次 turn 时加入对应仓库 Workspace。人类自己的 GUI 会话永远不会用于 IM 投递。
+由 IM 消息启动的 Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）并回复（`superagent_reply`）。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.im` 禁止编辑代码或文件、禁止运行开发命令，并把改代码的请求引导为用 `superagent_create_issue` 创建的 Issue，再用 `superagent_reply` 附上 Issue 链接。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。所有临时 Session 的标题统一为 `类型 · 对象 · 摘要 · 短 id`（分隔符固定 ` · `，不带插件名）；类型段说明这次 Session 做什么（不是会话类型）：回答 IM 消息为 `问答 · <问题摘要> · <4 位 hex>`，Issue 的 work Run 为 `问题 · #<N> · <Issue 标题> · <4 位 hex>`，PR 的 work Run 为 `合并 · #<N> · <PR 标题> · <4 位 hex>`，PR review Run 为 `评审 · #<N> · <PR 标题> · <4 位 hex>`，release 版本同步 Run 为 `版本 · v<X.Y.Z> · 版本同步 · <4 位 hex>`；短 id 取自 Run id 或入站 key 的哈希前 4 位。标题总长不超过 80 UTF-8 字节，只截断摘要段并在末尾加 `…`，对象与短 id 始终保留。所有 Session 在首次 turn 时加入对应仓库 Workspace。人类自己的 GUI 会话永远不会用于 IM 投递。
 
 每条入站消息持久化在 `inbound` 表，状态为 `pending` / `dispatched` / `done` / `dead`（未授权为 `unauthorized`）。会话创建失败、超时或 turn 以错误结束时会回到 `pending` 并按最多 3 次重试，超过上限标记为 `dead`；turn 正常结束却没有调用 `superagent_reply` 也会标记为 `dead`。进程重启时，遗留的 `dispatched` 消息（没有活跃临时 Session）会回到 `pending` 重试（重试次数已用尽则 `dead`）；`superagent_reply` 按 `inboundKey` 幂等，重试不会重复发送。`status()` 与配置页 RPC 暴露活跃临时 Session 数量及入站 `pending` / `dispatched` / `dead` 计数。
 
 ### 自动归档（可选）
 
-`autoArchiveSessions: true`（默认关闭）时，插件每小时检测一次，把**最后活动时间**距今超过 24 小时的本插件 Session 归档。范围是插件创建并记录在存储域 `managed_sessions` 中的全部 Session——问答（IM）、问题（Issue Worker）、合并（PR Worker）、评审（PR Review）、版本（Release）；人工在 GUI 创建的会话不在其中，永远不会被自动归档。仍处于活跃 turn 或正在运行的 Session 会被跳过；宿主通过 `workspace/session-activity` 报告的 job、subagent、schedule 等活跃工作也会使 `archiveSession` 拒绝，本次检测跳过该 Session。
+`autoArchiveSessions: true`（默认关闭）时，插件每小时检测一次，把**最后活动时间**距今超过 24 小时的本插件 Session 归档。范围是插件创建并记录在存储域 `managed_sessions` 中的全部 Session（无论由 IM 消息、Issue/PR 事件、review 还是 release 触发）；人工在 GUI 创建的会话不在其中，永远不会被自动归档。仍处于活跃 turn 或正在运行的 Session 会被跳过；宿主通过 `workspace/session-activity` 报告的 job、subagent、schedule 等活跃工作也会使 `archiveSession` 拒绝，本次检测跳过该 Session。
 
 - 时间基准：优先读取宿主持久化的 Session 时间戳与事件时间（`sessionQuery.readSession` 的 header `createdAt` 与全部事件 `time`；或活跃 Session 的 header `createdAt`）；宿主信息不可用时退化为插件记录（Session 创建、`turn/start`、`turn/end` 与销毁时的时间）。只有**超过** 24 小时未活动才归档，24 小时内不动。
 - 归档走宿主 `workspaceRegistry.archiveSession(sessionId)`（不带 `stopActivity`）：只把 Session 写入归档集合，不删除 Session 日志、消息或工作区成员资格；归档后可在 GUI 的归档列表中手动取消归档，插件不会在之后的检测中再次自动归档用户已取消归档的 Session。
 - 定时器随插件生命周期启动/停止并 `unref()`；未勾选时不注册任何归档定时器、不产生归档调用，手动触发检测也不会归档任何 Session。重启后不补跑，下一次每小时检测自然生效。
-- 回答结束时的 `dispose` 不是归档（ADR 0014 的临时 Session 生命周期保持不变）；问答 Session 回答后保持未归档，除非操作者开启本开关且它超过 24 小时未活动。
+- 回答结束时的 `dispose` 不是归档（ADR 0014 的临时 Session 生命周期保持不变）；IM 消息对应的 Session 回答后保持未归档，除非操作者开启本开关且它超过 24 小时未活动。
 
 ### Git 轮询
 
@@ -204,7 +203,7 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 ### 提示词即配置
 
-插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.im` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。旧配置中的 `prompts.main` 在 `prompts.im` 未设置时仍作为 IM 提示词读取，配置页显示与保存时会迁移为 `prompts.im`；旧的 `mainTimeoutMs` 同样作为 `sessionTimeoutMs` 的兼容回退读取并在保存时迁移。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
+插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.im` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、回答 IM 消息），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
 
 ### 外部 PR 评审
 

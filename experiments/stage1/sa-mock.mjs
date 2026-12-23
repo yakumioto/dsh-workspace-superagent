@@ -69,7 +69,7 @@ class MockAdapter {
       yield { type: 'finish', reason: { kind: 'stop' } }
     })()
 
-    // Main Session (IM message)
+    // Session started by an IM message
     if (text.startsWith('[IM ')) {
       const ref = /replyTargetRef="([^"]+)"/.exec(text)?.[1] ?? ''
       const plan = [

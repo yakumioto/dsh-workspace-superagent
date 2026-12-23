@@ -54,10 +54,10 @@ GitHub「Creating a label」与 `issues.addLabels` 的 422 行为。
 
 ## 5. IM 回复如何找到原来的对话
 
-`dispatchInbound` 把每条入站消息作为 `superagent-im` 来源交给 Main Session，source 里带
-`inboundKey`（即入站记录 key，`dingtalk|botId|messageId`）。创建 Issue 的
-`superagent_create_issue` 在 Main Session 中执行时，从 Session 日志里找**最近一条**
-`source.kind === 'superagent-im'` 的 user 消息，取其 `inboundKey` 记到
+`dispatchInbound` 把每条入站消息作为带 `inboundKey`（即入站记录 key，`dingtalk|botId|messageId`）
+的 user 消息交给一个新 Session；所有插件 Session 使用同一个 `source.kind`。创建 Issue 的
+`superagent_create_issue` 在 Session 中执行时，从 Session 日志里找**最近一条** user 消息，
+若它带 `inboundKey` 就记到
 `superagent_create_issue` 的 CallIntent 上。Ticket 创建时从 CallIntent 推出
 `source = { kind: 'im', inboundKey }`（开发者直接在平台创建的 Issue 无此 CallIntent，记
 `external`）。若平台的 `issue_opened` webhook 先于 CallIntent 落库，Ticket 仍是 `external`，

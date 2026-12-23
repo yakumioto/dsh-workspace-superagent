@@ -77,7 +77,7 @@ const at = ms => new Date(ms).toISOString()
 test('automatic archiving is off by default: no timer and no archive calls', async () => {
   let current = Date.parse('2026-12-23T00:00:00.000Z')
   const harness = makeHarness({ config: {}, now: () => current })
-  await harness.archive.record({ sessionId: 's-old', workspaceId: 'w1', trigger: 'im' })
+  await harness.archive.record({ sessionId: 's-old', workspaceId: 'w1' })
   current += 48 * HOUR
 
   assert.deepEqual(await harness.archive.tick(), [])
@@ -89,13 +89,13 @@ test('automatic archiving is off by default: no timer and no archive calls', asy
 test('enabled archiving archives plugin Sessions idle for more than 24 hours and leaves recent ones alone', async () => {
   let current = Date.parse('2026-12-23T00:00:00.000Z')
   const harness = makeHarness({ now: () => current })
-  for (const [sessionId, trigger] of [['s-im', 'im'], ['s-worker', 'worker'], ['s-review', 'review']]) {
+  for (const sessionId of ['s-im', 's-worker', 's-review']) {
     harness.hostSessions.set(sessionId, { createdAt: current })
-    await harness.archive.record({ sessionId, workspaceId: 'w1', trigger })
+    await harness.archive.record({ sessionId, workspaceId: 'w1' })
   }
   current += 2 * HOUR
   harness.hostSessions.set('s-new', { createdAt: current })
-  await harness.archive.record({ sessionId: 's-new', workspaceId: 'w1', trigger: 'worker' })
+  await harness.archive.record({ sessionId: 's-new', workspaceId: 'w1' })
 
   // 25 hours after the old Sessions and 23 hours after the recent one.
   current += 23 * HOUR
@@ -118,7 +118,7 @@ test('last activity decides the age, and the host Session log is authoritative w
   const harness = makeHarness({ now: () => current, hostTimes: {} })
 
   // Plugin-recorded activity: created 30 hours ago, last active 20 hours ago.
-  await harness.archive.record({ sessionId: 's-touched', workspaceId: 'w1', trigger: 'worker' })
+  await harness.archive.record({ sessionId: 's-touched', workspaceId: 'w1' })
   current += 10 * HOUR
   await harness.archive.touch('s-touched')
   current += 20 * HOUR
@@ -127,7 +127,7 @@ test('last activity decides the age, and the host Session log is authoritative w
 
   // The host log reports recent activity for a 25-hour-old plugin record.
   const hostRecent = current - 2 * HOUR
-  await harness.archive.record({ sessionId: 's-host-recent', workspaceId: 'w1', trigger: 'im' })
+  await harness.archive.record({ sessionId: 's-host-recent', workspaceId: 'w1' })
   harness.records.set('s-host-recent', {
     ...harness.records.get('s-host-recent'),
     createdAt: at(current - 25 * HOUR),
@@ -142,7 +142,7 @@ test('last activity decides the age, and the host Session log is authoritative w
   assert.deepEqual(await harness.archive.tick(), ['s-host-recent'])
 
   // The plugin record is recent but the host log says otherwise: the host wins.
-  await harness.archive.record({ sessionId: 's-host-old', workspaceId: 'w1', trigger: 'worker' })
+  await harness.archive.record({ sessionId: 's-host-old', workspaceId: 'w1' })
   harness.hostSessions.set('s-host-old', { createdAt: current - 25 * HOUR })
   harness.hostTimes['s-host-old'] = current - 25 * HOUR
   assert.deepEqual(await harness.archive.tick(), ['s-host-old'])
@@ -154,9 +154,9 @@ test('active Sessions and host-rejected archive attempts are skipped', async () 
   const busy = Object.assign(new Error('active'), { name: 'WorkspaceActiveSessionError' })
   const missing = Object.assign(new Error('missing'), { name: 'WorkspaceUnknownSessionError' })
   const harness = makeHarness({ now: () => current, active, archiveErrors: { 's-busy': busy, 's-missing': missing } })
-  await harness.archive.record({ sessionId: 's-active', workspaceId: 'w1', trigger: 'worker' })
-  await harness.archive.record({ sessionId: 's-busy', workspaceId: 'w1', trigger: 'im' })
-  await harness.archive.record({ sessionId: 's-missing', workspaceId: 'w1', trigger: 'review' })
+  await harness.archive.record({ sessionId: 's-active', workspaceId: 'w1' })
+  await harness.archive.record({ sessionId: 's-busy', workspaceId: 'w1' })
+  await harness.archive.record({ sessionId: 's-missing', workspaceId: 'w1' })
   current += 25 * HOUR
 
   assert.deepEqual(await harness.archive.tick(), [])
@@ -170,7 +170,7 @@ test('only plugin-managed Sessions are archived; human Sessions are untouched', 
   let current = Date.parse('2026-12-23T00:00:00.000Z')
   const harness = makeHarness({ now: () => current })
   harness.hostSessions.set('human-session', { createdAt: current })
-  await harness.archive.record({ sessionId: 'plugin-session', workspaceId: 'w1', trigger: 'im' })
+  await harness.archive.record({ sessionId: 'plugin-session', workspaceId: 'w1' })
   current += 25 * HOUR
 
   assert.deepEqual(await harness.archive.tick(), ['plugin-session'])
@@ -182,7 +182,7 @@ test('only plugin-managed Sessions are archived; human Sessions are untouched', 
 test('the check runs once an hour through an unref timer and stops with the plugin', async () => {
   let current = Date.parse('2026-12-23T00:00:00.000Z')
   const harness = makeHarness({ now: () => current })
-  await harness.archive.record({ sessionId: 's-old', workspaceId: 'w1', trigger: 'im' })
+  await harness.archive.record({ sessionId: 's-old', workspaceId: 'w1' })
   current += 25 * HOUR
 
   assert.equal(harness.archive.schedule(), true)
@@ -207,7 +207,7 @@ test('the check runs once an hour through an unref timer and stops with the plug
 test('an archived Session that the user unarchives is not archived again', async () => {
   let current = Date.parse('2026-12-23T00:00:00.000Z')
   const harness = makeHarness({ now: () => current })
-  await harness.archive.record({ sessionId: 's-old', workspaceId: 'w1', trigger: 'im' })
+  await harness.archive.record({ sessionId: 's-old', workspaceId: 'w1' })
   current += 25 * HOUR
   assert.deepEqual(await harness.archive.tick(), ['s-old'])
 

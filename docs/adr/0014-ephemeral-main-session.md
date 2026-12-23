@@ -3,7 +3,9 @@
 Date: 2026-12-22 · Status: accepted (naming and prompt parts superseded by ADR 0016; membership and title amended by issue #80) · Stage: Main Session lifecycle
 Supersedes: ADR 0008 and the Main Session parts of ADR 0010 (issue #71)
 
-> **Update (2026-12-22, issue #77):** the temporary Session lifecycle is shared by all triggers and the IM prompt key is now `prompts.im` (a legacy `prompts.main` is read as a fallback); the Main Session concept and `role: 'main'` branch are removed. See ADR 0016. The per-message temporary Session behaviour below remains.
+> **Update (2026-12-22, issue #77):** the temporary Session lifecycle is shared by all triggers and the IM prompt key is now `prompts.im`; the Main Session concept and `role: 'main'` branch are removed. See ADR 0016. The per-message temporary Session behaviour below remains.
+>
+> **Update (2026-12-23, issue #107):** there is one Session concept: the trigger type names, Main Session legacy and the legacy prompt/timeout keys are removed; every Session uses the workspace `sessionTimeoutMs` (default 24 hours).
 >
 > **Update (2026-12-22, issue #80):** an IM-triggered temporary Session now joins its binding's Workspace membership after its first `turn/start` (never while blank, see ADR 0010), and its title carries the message summary so per-message Sessions are distinguishable in the Workspace list.
 >
@@ -24,7 +26,7 @@ in the outbox, and creation CallIntents. The Session log is not a business recor
 
 1. **Every IM message gets a fresh temporary Main Session.** `dispatchInbound` creates a
    Session with the workspace path as `cwd`, the binding's preset and model, delivers the
-   prompt (source `superagent-im` with the `inboundKey`), waits for `turn/end` (with a
+   prompt (source carries the `inboundKey`), waits for `turn/end` (with a
    timeout that cancels the turn) and disposes the Session. It joins the binding's
    Workspace membership after its first `turn/start`; until then it stays detached so a
    blank Session is never a GUI "New Session" reuse target (ADR 0010). Its title is
@@ -38,7 +40,7 @@ in the outbox, and creation CallIntents. The Session log is not a business recor
    sent outbox replies and confirmed issue-creation calls, and renders a bounded "Recent
    conversation" block after the instructions. It is labelled as plugin-recorded history,
    not user instructions; the per-message cap and the 4000-character total cap are bounded.
-   The default `prompts.main` states that the Session is temporary.
+   The default IM prompt states that the Session is temporary.
 3. **One conversation is serialized.** An in-memory queue keyed by
    `workspace|platform|botId|conversationType|conversationId` starts the next message only after the
    previous turn ends and its Session is disposed. Different conversations may run in
@@ -63,8 +65,8 @@ in the outbox, and creation CallIntents. The Session log is not a business recor
   title's message summary distinguishes them. There is no automatic archive or cleanup of
   those Sessions, and none is recorded on the binding.
 - The resident create/resume/archive/takeover repair code and `mainSessionId` field are
-  removed. Worker Sessions still join their Workspace after their first turn (ADR 0010)
-  and are titled and disposed as before.
+  removed. Every Session still joins its Workspace after its first turn (ADR 0010)
+  and is titled and disposed as before.
 - Conversation state lives only in plugin records; the temporary Session log is discarded
   with its Session. Retrying a reply is safe because replies are idempotent by
   `outboxId` hash.

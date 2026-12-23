@@ -24,7 +24,7 @@ window.__ModuleLoader__.load({
     const zh = {
       'nav': '工作区 SuperAgent',
       'title': '工作区 SuperAgent',
-      'intro': '把 DSH 工作区绑定到 Git 仓库与 IM 机器人。Git 事件触发 Worker 打开 PR，合并始终由人完成。',
+      'intro': '把 DSH 工作区绑定到 Git 仓库与 IM 机器人。Git 事件触发新的 Session 打开 PR，合并始终由人完成。',
       'status.title': '运行状态',
       'status.ready': '服务已就绪',
       'status.notReady': '服务尚未就绪',
@@ -73,10 +73,10 @@ window.__ModuleLoader__.load({
       'poll.interval': '轮询间隔（毫秒）',
       'poll.intervalInvalid': '请填写不小于 0 的整数。',
       'autoArchive.title': '自动归档',
-      'autoArchive.hint': '默认关闭。勾选后每小时检测一次，把最近活动时间超过 24 小时的本插件 Session（问答、问题、合并、评审、版本）归档。不会归档人工在 GUI 创建的会话，也不会归档仍有活跃 turn 的 Session；归档只写入 DSH 的归档集合，不删除日志与消息，可在归档列表中手动取消归档。问答 Session 在回答结束后保持未归档。',
+      'autoArchive.hint': '默认关闭。勾选后每小时检测一次，把最近活动时间超过 24 小时的本插件 Session 归档。不会归档人工在 GUI 创建的会话，也不会归档仍有活跃 turn 的 Session；归档只写入 DSH 的归档集合，不删除日志与消息，可在归档列表中手动取消归档。回答结束后的 dispose 不是归档，Session 保持未归档。',
       'autoArchive.enable': '自动归档超过 24 小时未活动的 Session（每小时检测一次）',
       'prompts.title': '提示词',
-      'prompts.hint': '页面显示当前生效的提示词（未配置时填入插件内置默认）。保存后生效；清空则回退到内置默认。按触发条件选择：IM 消息、Worker、Review。可用占位符：{repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}；IM 另有 {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}。',
+      'prompts.hint': '页面显示当前生效的提示词（未配置时填入插件内置默认）。保存后生效；清空则回退到内置默认。按这次 Session 做什么选择：回答 IM 消息、完成 Run 的工作或评审 PR。可用占位符：{repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}；IM 另有 {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}。',
       'prompts.worker': 'Worker 提示词',
       'prompts.workerHint': '工作 Run（Issue / 内部 PR）的指令部分。',
       'prompts.review': 'Review 提示词',
@@ -123,7 +123,8 @@ window.__ModuleLoader__.load({
       'field.agentPreset': 'Agent 预设',
       'field.baseBranch': '基础分支',
       'field.worktreeDir': 'Worktree 目录',
-      'field.workerTimeoutMs': 'Worker 超时（毫秒）',
+      'field.sessionTimeoutMs': 'Session 超时（毫秒）',
+      'field.sessionTimeoutMsHint': '所有 Session 通用的轮次超时，默认 24 小时（86400000 毫秒）。',
       'field.reviewExternalPr': '只读审查外部 PR',
       'field.reclaimWorktrees': '自动回收 worktree',
       'field.release': '合并后打 tag 并发布 Release',
@@ -206,7 +207,7 @@ window.__ModuleLoader__.load({
     const en = {
       'nav': 'Workspace superagent',
       'title': 'Workspace superagent',
-      'intro': 'Bind DSH workspaces to Git repositories and IM bots. Git events start Workers that open pull requests; merging stays with a human.',
+      'intro': 'Bind DSH workspaces to Git repositories and IM bots. Git events start a new Session that opens a pull request; merging stays with a human.',
       'status.title': 'Status',
       'status.ready': 'Service ready',
       'status.notReady': 'Service not ready',
@@ -255,10 +256,10 @@ window.__ModuleLoader__.load({
       'poll.interval': 'Poll interval (ms)',
       'poll.intervalInvalid': 'Enter a whole number >= 0.',
       'autoArchive.title': 'Automatic archiving',
-      'autoArchive.hint': 'Off by default. When checked, the plugin checks once an hour and archives its Sessions (Q&A, issue, merge, review, release) whose last activity is more than 24 hours ago. Sessions created by a human in the GUI and Sessions with an active turn are never archived. Archiving only writes the DSH archive marker; logs and messages stay, and the Session can be unarchived manually from the archive list. A Q&A Session stays unarchived after it answers.',
+      'autoArchive.hint': 'Off by default. When checked, the plugin checks once an hour and archives its Sessions whose last activity is more than 24 hours ago. Sessions created by a human in the GUI and Sessions with an active turn are never archived. Archiving only writes the DSH archive marker; logs and messages stay, and the Session can be unarchived manually from the archive list. Disposing a Session after its turn is not archiving; it stays unarchived.',
       'autoArchive.enable': 'Archive Sessions idle for more than 24 hours (checked hourly)',
       'prompts.title': 'Prompts',
-      'prompts.hint': 'The page shows the effective prompt (the built-in default is filled in when unset). Changes take effect on save; clearing it falls back to the built-in default. The trigger selects the prompt: IM message, worker or review. Placeholders: {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}; IM also has {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}.',
+      'prompts.hint': 'The page shows the effective prompt (the built-in default is filled in when unset). Changes take effect on save; clearing it falls back to the built-in default. The prompt follows what this Session is asked to do: answer an IM message, do a Run\'s work or review a PR. Placeholders: {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}; IM also has {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}.',
       'prompts.worker': 'Worker prompt',
       'prompts.workerHint': 'The instruction part for a work Run (Issue or internal PR).',
       'prompts.review': 'Review prompt',
@@ -305,7 +306,8 @@ window.__ModuleLoader__.load({
       'field.agentPreset': 'Agent preset',
       'field.baseBranch': 'Base branch',
       'field.worktreeDir': 'Worktree directory',
-      'field.workerTimeoutMs': 'Worker timeout (ms)',
+      'field.sessionTimeoutMs': 'Session timeout (ms)',
+      'field.sessionTimeoutMsHint': 'Turn timeout used by every Session; default 24 hours (86400000 ms).',
       'field.reviewExternalPr': 'Read-only review of external PRs',
       'field.reclaimWorktrees': 'Reclaim worktrees automatically',
       'field.release': 'Tag and release after merge',
@@ -513,8 +515,7 @@ window.__ModuleLoader__.load({
     function fromConfig(config, defaultPrompts) {
       const rows = Array.isArray(config?.workspaces) ? config.workspaces : []
       const promptOf = role => {
-        let value = config?.prompts?.[role]
-        if ((typeof value !== 'string' || value.trim() === '') && role === 'im') value = config?.prompts?.main
+        const value = config?.prompts?.[role]
         if (typeof value === 'string' && value.trim() !== '') return value
         return typeof defaultPrompts?.[role] === 'string' ? defaultPrompts[role] : ''
       }
@@ -549,7 +550,7 @@ window.__ModuleLoader__.load({
         agentPreset: row.agentPreset ?? 'standard',
         baseBranch: row.baseBranch ?? 'main',
         worktreeDir: row.worktreeDir ?? '.worktrees',
-        workerTimeoutMs: String(row.workerTimeoutMs ?? 1800000),
+        sessionTimeoutMs: String(row.sessionTimeoutMs ?? 86400000),
         reviewExternalPr: row.reviewExternalPr !== false,
         reclaimWorktrees: row.reclaimWorktrees !== false,
         release: row.release !== false,
@@ -595,7 +596,7 @@ window.__ModuleLoader__.load({
             agentPreset: row.agentPreset.trim(),
             baseBranch: row.baseBranch.trim(),
             worktreeDir: row.worktreeDir.trim(),
-            workerTimeoutMs: row.workerTimeoutMs.trim() === '' ? undefined : row.workerTimeoutMs.trim(),
+            sessionTimeoutMs: row.sessionTimeoutMs.trim() === '' ? undefined : row.sessionTimeoutMs.trim(),
             reviewExternalPr: row.reviewExternalPr,
             reclaimWorktrees: row.reclaimWorktrees,
             release: row.release,
@@ -1524,7 +1525,7 @@ window.__ModuleLoader__.load({
                   field('agentPreset', t('field.agentPreset'), { kind: 'select', options: presetChoices.map(id => ({ value: id, label: id })) }),
                   field('baseBranch', t('field.baseBranch'), {}),
                   field('worktreeDir', t('field.worktreeDir'), {}),
-                  field('workerTimeoutMs', t('field.workerTimeoutMs'), {}),
+                  field('sessionTimeoutMs', t('field.sessionTimeoutMs'), { hint: t('field.sessionTimeoutMsHint') }),
                   field('releaseWindowMs', t('field.releaseWindowMs'), {}),
                 ),
                 h('div', { className: 'wsa-grid' },

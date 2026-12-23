@@ -1,7 +1,9 @@
 # ADR 0016 — One temporary Session lifecycle selected by trigger
 
-Date: 2026-12-22 · Status: accepted · Stage: Session lifecycle and prompts (issue #77)
+Date: 2026-12-22 · Status: accepted (trigger naming, per-task timeouts and legacy key compatibility superseded by issue #107) · Stage: Session lifecycle and prompts (issue #77)
 Amends: ADR 0014; supersedes the prompt-key and Main-Session naming parts of ADR 0006 and ADR 0014
+
+> **Update (2026-12-23, issue #107):** there is one Session concept only. The trigger type names (`im` / `worker` / `review`) are no longer Session types, the separate per-task timeouts and legacy prompt/timeout key reading and migration were removed, and every Session uses the workspace `sessionTimeoutMs` (default 24 hours). `prompts.worker` / `prompts.review` / `prompts.im` remain task instructions.
 
 ## Context
 
@@ -28,24 +30,25 @@ than by what had started it.
    parameterizes prompt, source kind, timeout and
    trigger hooks; no caller implements its own create/wait/dispose sequence.
 2. **Triggers are `im`, `worker` and `review`.** They select `prompts.im`, `prompts.worker`
-   and `prompts.review` respectively. The IM-triggered Session is still one fresh Session per
+   and `prompts.review` respectively. A Session answering an IM message is still one fresh Session per
    IM message with plugin-recorded conversation history; ticket and PR triggers still own a
    Run, Ticket and worktree. The IM trigger does not put messages into the Run model.
-3. **One Session registry.** `sessionId → { binding, trigger, inboundKey?, run?, agent, done }`
+3. **One Session registry.** `sessionId → { binding, inboundKey?, run?, agent, done }`
    replaces the separate `activeMains` map and `runner.runOfSession` lookup. Tools resolve the
-   calling Session from the registry and decide by trigger/capability: an IM trigger carries
-   the `inboundKey` used for issue attribution, while `superagent_report`, `superagent_push`,
-   `superagent_create_pr` and `superagent_comment` require the active Run of a worker or review
-   Session. There is no `role: 'main'` branch.
-4. **Existing configuration is not lost.** `prompts.main` is still read as the IM prompt when
-   `prompts.im` is unset, and the configuration page shows it under the IM prompt and migrates
-   it to `prompts.im` on save. The top-level timeout key is now `sessionTimeoutMs` (default
-   5 minutes; IM uses it, and worker/review use the workspace's `workerTimeoutMs`
-   when set, otherwise this default); a legacy `mainTimeoutMs` is read as a
-   fallback and migrated on save.
+   calling Session from the registry and decide by capability: a Session answering an IM
+   message carries the `inboundKey` used for issue attribution, while `superagent_report`,
+   `superagent_push`, `superagent_create_pr` and `superagent_comment` require the active Run
+   of a work or review Run's Session. There is no `role: 'main'` branch.
+4. **Existing configuration was migrated at the time (later removed).** At this ADR's time
+   the legacy IM prompt key was shown under the IM prompt and migrated to `prompts.im` on
+   save, and a legacy timeout key was read as a fallback for the top-level
+   `sessionTimeoutMs`. Issue #107 removed all of that compatibility reading and migration,
+   the top-level timeout and the workspace per-task timeout; the single Session timeout is
+   now the workspace `sessionTimeoutMs` (default 24 hours) and the legacy keys are no
+   longer read.
 5. **Queues and membership keep their meaning.** Messages of one IM conversation still run
    serially in fresh Sessions; ticket and branch locks remain unchanged. An IM-triggered Session
-   joins its Workspace after its first `turn/start` like a worker or review Session, so it is
+   joins its Workspace after its first `turn/start` like a work or review Run's Session, so it is
    listed in the Workspace but is never a blank "New Session" reuse target (ADR 0010).
 
 ## Consequences
@@ -55,6 +58,6 @@ than by what had started it.
 - Retrying or disposing any Session is uniform: derived subagents are drained, the Session is
   registered for the whole turn, and its registry entry disappears after disposal.
 - The `Main Session` concept and `activeMainSessions` status no longer exist; the status count
-  is `activeSessions` (IM, worker and review Sessions together).
-- Operators keeping `prompts.main` or `mainTimeoutMs` are unaffected until they edit the
-  configuration, at which point the new keys are written.
+  is `activeSessions` (all plugin Sessions together).
+- The legacy prompt/timeout keys were later removed by issue #107 and are no longer read;
+  operators keeping them get no effect from them.

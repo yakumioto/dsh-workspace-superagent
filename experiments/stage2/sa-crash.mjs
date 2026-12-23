@@ -4,7 +4,7 @@
 //   SA2_PHASE=recover  restart: the old Run must be `interrupted` (not
 //                      succeeded/restarted), its ticket needs_human, and a
 //                      pending InboundQueueItem injected into storage must be
-//                      redelivered to the Main Session.
+//                      redelivered to a fresh Session.
 import { writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { createHmac, randomUUID } from 'node:crypto'
 

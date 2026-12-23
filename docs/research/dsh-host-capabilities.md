@@ -48,7 +48,7 @@
 - `$PKG/dsh-workspace/src/entity.ts:123` `attachSession(sessionId)`：校验 `cwd !== this.record.path` 抛 `cannot attach session '...' to workspace '...': its cwd resolves to '...'`
 - `$PKG/dsh-workspace/lib/index.js:427` `candidateMatches: (id, path) => this.sessionPaths.get(id) === path || this.missingSessionPaths.has(id)`；:1011-1018 `indexHeader` 用 header cwd 建 `sessionPaths`；:1038 过滤告警 `canonical cwd '${path}' differs from workspace path '${record.path}'`
 
-**结论**：Workspace 就是「规范目录 + 标题 + 会话账本」的持久记录。它本身不产生模型上下文、工具、提示词或会话事件（`docs/subsystems/workspace.zh.md` 的描述），所以为 worktree 目录额外登记 Workspace **不会**额外启动主会话、Bot 或监听。
+**结论**：Workspace 就是「规范目录 + 标题 + 会话账本」的持久记录。它本身不产生模型上下文、工具、提示词或会话事件（`docs/subsystems/workspace.zh.md` 的描述），所以为 worktree 目录额外登记 Workspace **不会**额外启动会话、Bot 或监听。
 
 ### 1.2 插件如何枚举 / 操作 Workspace
 
@@ -88,7 +88,7 @@
 **恢复**：
 - Host：`ctx.agents.resume(options)`（`index.ts:473`）。
 - SDK/JSON-RPC：`session/resume { sessionId }` 用 `agents.resume()` 加载历史并修复被中断轮次，保留起始和当前有效目录，不发新输入；子代理会话被拒（`$PKG/dsh-sdk-jsonrpc-server/README.zh.md:32`）。
-- 注意：`sessionController.create` 的 `sessionId` 若指向「空白 + 未归档 + 已是成员」的会话会**复用**它；要保证「全新 Worker Session」需生成新 id（`types.ts:216-217` 注释）。
+- 注意：`sessionController.create` 的 `sessionId` 若指向「空白 + 未归档 + 已是成员」的会话会**复用**它；要保证「全新 Session」需生成新 id（`types.ts:216-217` 注释）。
 
 **关闭 / 释放**（**【未找到】** 公开入口）：
 - `sessionController` 无 delete/close/release 方法；`dsh-session-store` 无 deleteSession/archive（源码检索无）。
@@ -296,7 +296,7 @@ interface Agent {
 ### 5.3 单 Session 工具集 / Agent 预设 / 插件级限制
 
 - **Agent 预设**：`$PKG/dsh-agent-preset/README.zh.md`——在 Cordis YAML 里定义 Agent 子插件列表（`config: { id, plugins }`），由会话选择；修改只影响之后创建的 Agent。`sessionController.create({ agentPreset })`（`types.ts:219`）。
-- **工具限制**：`ToolRestriction`（`allow`/`deny`）作用于 scope（`contracts.ts:502-507`）；`$PKG/dsh-tools/src/index.ts:273` `restrict(filter: ToolRestriction): () => void`——**必须**在 scoped 上下文（`agent.ctx`）调用，返回清理函数（运行期可增删）；上下文全局调用抛错（:276）、空过滤器是 no-op（:281）、不能改名保留的 PTC 程序入口（:288）、未知名字抛错并列出已知工具（:293）。插件可以给 Worker Session 设一个受限 `agent.ctx`。
+- **工具限制**：`ToolRestriction`（`allow`/`deny`）作用于 scope（`contracts.ts:502-507`）；`$PKG/dsh-tools/src/index.ts:273` `restrict(filter: ToolRestriction): () => void`——**必须**在 scoped 上下文（`agent.ctx`）调用，返回清理函数（运行期可增删）；上下文全局调用抛错（:276）、空过滤器是 no-op（:281）、不能改名保留的 PTC 程序入口（:288）、未知名字抛错并列出已知工具（:293）。插件可以给 Session 设一个受限 `agent.ctx`。
 - **权限预设**：`docs/subsystems/permission-presets.zh.md`（`dsh-client-ui-permission-presets`）；`sandbox/mode` 事件。
 - 另有 `dsh-plan-mode`、`dsh-goal` 等可选插件，与本项目无直接关系。
 
@@ -384,10 +384,10 @@ interface Agent {
 3. `git worktree add` 或用 `ctx.worktrees.create` 建两个目录（配置 `directory: '.worktrees'`，`retainOnArchive: true`）；对两个 agent `workingDirectory.set(agent, dir1/dir2)`。
 4. 分别让 S1/S2 修改同名文件 `same.txt`（写入不同内容），在各自 `bash` 里 `pwd`、读 `AGENTS.md`；观察 `docs` 沙箱 `workspaceRoot` 是否为对应目录。
 5. 验证主目录 `same.txt` 不变；`git status` 沙箱内可写；S1/S2 的 `SessionHeader.cwd` 仍是 Workspace 路径；Workspace 会话列表含两 Session。
-6. 另外登记 worktree 目录为 Workspace B，确认**不会**出现新的 Main/Worker Session 或额外监听器（`agents.list()` 数量不变）。
+6. 另外登记 worktree 目录为 Workspace B，确认**不会**出现新的插件 Session 或额外监听器（`agents.list()` 数量不变）。
 
 **E2 · 一轮完成的可靠信号与结果获取（对应 §10 ②）**
-1. 建 Worker 会话 W1，`followup("...")`；订阅 `ctx.on('session/event')` 与 `agent/status`；记录 `turn/start`、`turn/end.reason`、`tool/call`/`tool/result`。
+1. 建 Session W1，`followup("...")`；订阅 `ctx.on('session/event')` 与 `agent/status`；记录 `turn/start`、`turn/end.reason`、`tool/call`/`tool/result`。
 2. 对同一 run 比较：`turn/end` 的 kind 与 `sessionController.wait()` 的 `reason`、`whenIdle()` 的时机先后；确认 `running` 跨多轮现象（连续两次 followup）。
 3. 结束 W1（`handle.dispose()`）；确认日志是否保留、`sessionController.events` 是否可读。
 4. 建 W2，`workingDirectory.set(agent, W1 的目录)`，注入「上轮结论摘要」作首条消息（**不复用 W1 对话**）；验证 W2 成功在原分支继续并改文件；验证 `tool/call` 的 `callId` 与 `tool/result` 能配对出本轮实际修改。
