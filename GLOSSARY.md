@@ -4,6 +4,8 @@
 
 **WorkspaceBinding** — The durable record binding a workspace to its project (`forge`, `repository`) and its `policy` (trigger labels, allowed identities, concurrency, retry limit, agent preset, base branch, worktree directory, the Session timeout, workspace proxy).
 
+**Platform token (`tokenRef`)** — A GitLab/Gitea API token for one workspace, configured as either a credential reference/environment variable name or a direct token value. A direct token is stored in the workspace config and never shown in plaintext on configuration surfaces; only its masked preview is returned (ADR 0021).
+
 **Workspace proxy** — An optional outbound HTTP or SOCKS5 proxy configured per workspace (`proxy: http://…` / `socks5://…`, or `{ url, noProxy? }`). It carries that workspace's Git platform requests and its plugin-run `git`/`gh` subprocesses (polling, readiness, release, fetch, push, ls-remote); hosts in `noProxy` stay direct. It is scoped to the workspace and never changes another workspace's routing or the process environment; without one, routing is unchanged.
 
 **BotBinding** — One IM bot bound to exactly one workspace; a workspace has at most one bot. A bot serves one workspace; binding the same platform + botId to another workspace is refused. Its platform is `dingtalk` (DingTalk Stream) or `ilink` (WeChat iLink Bot, direct messages only). Its credentials are the actual AppKey/AppSecret values (`clientId`/`clientSecret`; for `ilink`, the `ilink_bot_id` and `bot_token`). An `ilink` bot can be bound by scanning a QR code on the configuration page; the scan fills those two credentials. A botId rename replaces the record and keeps the workspace's grants. Removing the bot deletes the record and its grants.

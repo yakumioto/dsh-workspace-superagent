@@ -281,6 +281,125 @@ test('credential references named by a config are reported; bot credentials are 
   assert.equal(result.ok, true)
   assert.deepEqual(Object.keys(result.value.credentials).sort(), ['GH_TOKEN'])
   assert.deepEqual([...new Set(seen)].sort(), ['GH_TOKEN'])
+  assert.equal(result.value.config.workspaces[0].tokenRef, 'GH_TOKEN')
+})
+
+test('direct platform tokens are masked in describe and preserved or replaced on save', async () => {
+  const token = 'glpat-abcdefghijklmnopqrstuvwxyz'
+  const workspace = {
+    workspacePath: '/tmp/w1',
+    repository: 'group/proj',
+    forge: 'gitlab',
+    host: 'git.example',
+    triggerLabels: ['ready-for-agent'],
+  }
+  let stored = { ...baseConfig, workspaces: [{ ...workspace, tokenRef: token }] }
+  const seen = []
+  const make = () => createAdmin({
+    config: stored,
+    revision: () => revisionOf(stored),
+    isWritable: () => true,
+    service: () => undefined,
+    saveConfig: async (change) => { stored = change(stored) },
+    workspaces: () => [],
+    presets: async () => [],
+    credentials: async (ref) => { seen.push(ref); return { configured: false } },
+    directoryExists: () => true,
+  })
+  let admin = make()
+
+  const first = await admin.handle('describe', {})
+  assert.equal(first.ok, true)
+  const masked = first.value.config.workspaces[0].tokenRef
+  assert.equal(masked, 'glpat-***')
+  assert.equal(first.value.credentials[masked].configured, true)
+  assert.equal(JSON.stringify(first.value).includes(token), false)
+  assert.deepEqual(seen, [], 'a direct token is not sent to the credential lookup')
+
+  // Saving the masked preview back unchanged keeps the stored token.
+  const unchanged = await admin.handle('save', { revision: revisionOf(stored), config: first.value.config })
+  assert.equal(unchanged.ok, true)
+  assert.equal(stored.workspaces[0].tokenRef, token)
+
+  // A newly typed direct token replaces the stored one.
+  const next = 'glpat-newdirecttoken1234567890'
+  const draft = { ...first.value.config, workspaces: [{ ...first.value.config.workspaces[0], tokenRef: next }] }
+  const replaced = await admin.handle('save', { revision: revisionOf(stored), config: draft })
+  assert.equal(replaced.ok, true)
+  assert.equal(stored.workspaces[0].tokenRef, next)
+
+  // Describe reports the replacement configured and still masks it.
+  admin = make()
+  const second = await admin.handle('describe', {})
+  const remasked = second.value.config.workspaces[0].tokenRef
+  assert.equal(remasked, 'glpat-***')
+  assert.equal(second.value.credentials[remasked].configured, true)
+  assert.equal(JSON.stringify(second.value).includes(next), false)
+
+  // Moving the row to another workspace keeps the stored token too.
+  const moved = {
+    ...second.value.config,
+    workspaces: [{ ...second.value.config.workspaces[0], workspacePath: '/tmp/w2' }],
+  }
+  const movedResult = await admin.handle('save', { revision: second.value.revision, config: moved })
+  assert.equal(movedResult.ok, true)
+  assert.equal(stored.workspaces[0].workspacePath, '/tmp/w2')
+  assert.equal(stored.workspaces[0].tokenRef, next)
+
+  // Clearing the field removes the stored token.
+  const cleared = {
+    ...second.value.config,
+    workspaces: [{ ...second.value.config.workspaces[0], workspacePath: '/tmp/w2', tokenRef: '' }],
+  }
+  const removed = await admin.handle('save', { revision: revisionOf(stored), config: cleared })
+  assert.equal(removed.ok, true)
+  assert.equal(stored.workspaces[0].tokenRef, undefined)
+})
+
+test('a direct token without a known shape is fully masked in describe', async () => {
+  const token = 'opaque-token-value-12345'
+  const config = {
+    ...baseConfig,
+    workspaces: [{ ...baseConfig.workspaces[0], forge: 'gitea', host: 'gitea.example', tokenRef: token }],
+  }
+  const admin = createAdmin({
+    config,
+    revision: () => revisionOf(config),
+    isWritable: () => true,
+    service: () => undefined,
+    workspaces: () => [],
+    presets: async () => [],
+    credentials: async () => undefined,
+    directoryExists: () => true,
+  })
+  const result = await admin.handle('describe', {})
+  assert.equal(result.ok, true)
+  const masked = result.value.config.workspaces[0].tokenRef
+  assert.notEqual(masked, token)
+  assert.equal(result.value.credentials[masked].configured, true)
+  assert.equal(JSON.stringify(result.value).includes(token), false)
+})
+
+test('an unresolved credential reference stays visible and unconfigured', async () => {
+  const config = {
+    ...baseConfig,
+    workspaces: [{ ...baseConfig.workspaces[0], tokenRef: 'GIT_TOKEN' }],
+  }
+  const admin = createAdmin({
+    config,
+    revision: () => revisionOf(config),
+    isWritable: () => true,
+    service: () => undefined,
+    workspaces: () => [],
+    presets: async () => [],
+    credentials: async (ref) => ({ configured: ref === 'GH_TOKEN', source: 'file' }),
+    directoryExists: () => true,
+  })
+  const result = await admin.handle('describe', {})
+  assert.equal(result.ok, true)
+  assert.equal(result.value.config.workspaces[0].tokenRef, 'GIT_TOKEN')
+  assert.equal(result.value.credentials.GIT_TOKEN.configured, false)
+  assert.equal(result.value.credentials.GIT_TOKEN.source, 'file')
 })
 
 

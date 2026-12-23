@@ -91,7 +91,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
         apiUrl: https://git.example/api/v4     # 可选；默认 https://<host>/api/v4 或 /api/v1
         proxy: http://127.0.0.1:7890           # 可选；该工作区经此代理访问 Git 平台（http:// 或 socks5://），也可写 { url, noProxy }
         repository: owner/name                 # 仓库路径（GitLab 为 namespace/project）
-        tokenRef: GIT_TOKEN                    # gitlab/gitea 的 API token 凭据引用（github 使用 gh 登录）
+        tokenRef: GIT_TOKEN                    # gitlab/gitea 的 API token：凭据引用/环境变量名或直接令牌值（github 使用 gh 登录）
         triggerLabels: []                      # 留空 = 打开的 Issue 即启动 Run
         allowedIdentities: []                  # 留空 = 任意操作者
         maxConcurrency: 2
@@ -117,7 +117,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
 
 `autoArchiveSessions` 是可选的自动归档开关，默认 `false`（配置页为不勾选的复选框）。关闭时插件不注册任何归档定时器、不调用归档；开启后插件每小时检测一次，把本插件创建且最后活动时间距今超过 24 小时的 Session 归档（见「自动归档（可选）」）。
 
-一个工作区最多绑定一个机器人。机器人凭据直接存放在 bot 配置的 `clientId` / `clientSecret` 字段中；仍使用旧字段名 `clientIdRef` / `clientSecretRef` 的现有配置会按值读取，无需迁移。机器人凭据不会进入 ticket、日志或模型上下文（对外传递时经过 `redact`）。Git/forge 的凭据引用（`tokenRef`、`webhookSecretRef`、`webhookSigningTokenRef`）仍通过 `ctx.credentials` 解析（找不到时回退到环境变量）。
+一个工作区最多绑定一个机器人。机器人凭据直接存放在 bot 配置的 `clientId` / `clientSecret` 字段中；仍使用旧字段名 `clientIdRef` / `clientSecretRef` 的现有配置会按值读取，无需迁移。机器人凭据不会进入 ticket、日志或模型上下文（对外传递时经过 `redact`）。Git/forge 的凭据引用（`tokenRef`、`webhookSecretRef`、`webhookSigningTokenRef`）仍通过 `ctx.credentials` 解析（找不到时回退到环境变量）。其中 `tokenRef` 也可以是直接填写的平台令牌值（如 `glpat-…`）；凭据引用名/环境变量名仍按引用解析（解析不到时不发送令牌），其余非空值作为直接令牌使用。配置页的 `tokenRef` 是密码输入框，直接令牌在 describe 响应与页面上只返回脱敏预览（沿用 `redact`，如 `glpat-***`）；未修改直接保存该预览会保留原令牌。
 
 每个工作区可以配置可选代理 `proxy`（`http://` 或 `socks5://`，也可写成 `{ url, noProxy? }`；`noProxy` 是逗号分隔的主机名/域名后缀，命中的目标直连）。该工作区的 Git 平台 API（GitLab/Gitea REST、GitHub 的 `gh`）、polling/readiness/release、以及插件为该工作区执行的 `git`/`gh` 子进程（fetch、push、ls-remote 等）都会走这个代理；未配置时行为不变（沿用环境变量或直连）。代理只注入到该工作区的请求和子进程，不会泄漏到其他工作区；配置页对应的工作区卡片可以填写代理地址和不走代理的地址。
 
@@ -240,8 +240,8 @@ bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它�
 页面功能：
 
 - 通过需要认证的 Connection RPC 通道 `/workspace-superagent-admin` 读取生效配置和已注册的工作区；
-- 显示服务状态（绑定、运行中与排队中的 Run、已配置的 IM 机器人）以及每个凭据引用是否能解析（绝不显示密钥值）；
-- 把轮询间隔、**自动归档**复选框（默认不勾选；勾选后每小时归档超过 24 小时未活动的插件 Session）、三个可编辑提示词（worker / review / im）和工作区行（forge、repository、token 引用、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
+- 显示服务状态（绑定、运行中与排队中的 Run、已配置的 IM 机器人）以及每个凭据引用/直接令牌是否已配置（绝不显示密钥值）；
+- 把轮询间隔、**自动归档**复选框（默认不勾选；勾选后每小时归档超过 24 小时未活动的插件 Session）、三个可编辑提示词（worker / review / im）和工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
 - 每个工作区行可以从已注册 DSH Workspace 下拉列表中选择 DSH 工作区，选项以 DSH 标题标注；已保存但不再注册的路径仍保留为可选项，不会被悄悄清空；
 - 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；
 - 从 DSH 模型目录（`ctx.remote.models.catalog()`，与 DSH 自己的模型选择器相同）选择模型覆盖：一个按 provider 分组的单项下拉列表，含「跟随宿主默认」空选项（移除 `model` 键），所选模型提供推理强度时还有推理强度下拉；选择“默认”会清除 `reasoningEffort` 以使用模型默认值。已保存但不在目录中的 provider/model 仍保持选中并在保存时保留，同时给出警告；目录或某个 provider 的部分无法读取时页面会提示并保留已保存的值；

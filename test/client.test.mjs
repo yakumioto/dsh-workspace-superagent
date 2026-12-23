@@ -971,6 +971,49 @@ test('authorization locale strings exist in both languages', () => {
   assert.notEqual(zh['auth.expand'], en['auth.expand'])
 })
 
+test('tokenRef is a password input in both languages and shows the configured badge', async () => {
+  const preview = 'glpat-***'
+  for (const lang of ['zh', 'en']) {
+    const react = makeReact()
+    const mod = makeModule(react)
+    const state = {
+      config: {
+        workspaces: [{
+          workspacePath: '/tmp/w1', repository: 'group/proj', forge: 'gitlab', host: 'git.example',
+          tokenRef: preview, triggerLabels: [],
+        }],
+      },
+      revision: 'rev-1',
+      writable: true,
+      options: { workspaces: [{ id: 'w1', path: '/tmp/w1', title: 'w1' }], presets: [{ id: 'standard' }] },
+      credentials: { [preview]: { configured: true } },
+      status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+    }
+    const ctx = makeCtx(async (_channel, endpoint) => {
+      if (endpoint === 'describe') return { ok: true, value: state }
+      return { ok: true, value: {} }
+    })
+    mod.apply(ctx)
+    const dict = ctx.locale.dicts[0].dict[lang]
+    const Page = ctx.slots.find('settings.section').comp
+    const element = react.React.createElement(Page, { t: key => dict[key] ?? key })
+    let tree = await react.render(element)
+    await settle()
+    tree = await react.render(element)
+    const input = field(tree, 0, 'tokenRef')
+    assert.equal(input.props.type, 'password', `${lang}: tokenRef is a password input`)
+    assert.equal(input.props.value, preview)
+    assert.ok(
+      findAll(tree, node => Array.isArray(node.props?.children) && node.props.children.includes(dict['field.tokenRef'])).length > 0,
+      `${lang}: tokenRef label is shown`,
+    )
+    assert.ok(
+      findAll(tree, node => Array.isArray(node.props?.children) && node.props.children.includes(dict['credential.configured'])).length > 0,
+      `${lang}: configured badge is shown`,
+    )
+  }
+})
+
 test('removing the bot from a workspace row drops its bot block from the saved draft', async () => {
   const react = makeReact()
   const mod = makeModule(react)
