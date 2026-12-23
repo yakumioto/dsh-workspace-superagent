@@ -218,6 +218,20 @@ test('normalizeDraft migrates legacy prompts.main and mainTimeoutMs to the trigg
   )
 })
 
+test('normalizeDraft saves and clears the optional automatic-archive switch', () => {
+  const config = { ...baseConfig }
+  const on = normalizeDraft({ ...config, autoArchiveSessions: true }, config)
+  assert.equal(on.autoArchiveSessions, true)
+  const off = normalizeDraft({ ...config, autoArchiveSessions: false }, on)
+  assert.equal(Object.hasOwn(off, 'autoArchiveSessions'), false)
+  assert.equal(Object.hasOwn(normalizeDraft({ ...config, autoArchiveSessions: false }, config), 'autoArchiveSessions'), false)
+  assert.throws(
+    () => normalizeDraft({ ...config, autoArchiveSessions: 'yes' }, config),
+    (error) => error.code === 'superagent/invalid-config'
+      && error.details.issues.some(issue => issue.path === 'autoArchiveSessions'),
+  )
+})
+
 test('admin describe presents legacy prompts.main and mainTimeoutMs under the new keys', async () => {
   const legacy = { ...baseConfig, mainTimeoutMs: 1234, prompts: { main: 'LEGACY M' } }
   const admin = createAdmin({

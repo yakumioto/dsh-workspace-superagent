@@ -72,6 +72,9 @@ window.__ModuleLoader__.load({
       'poll.hint': '插件主动轮询 Git 平台 API，不需要入站回调；间隔单位为毫秒，0 表示关闭。',
       'poll.interval': '轮询间隔（毫秒）',
       'poll.intervalInvalid': '请填写不小于 0 的整数。',
+      'autoArchive.title': '自动归档',
+      'autoArchive.hint': '默认关闭。勾选后每小时检测一次，把最近活动时间超过 24 小时的本插件 Session（问答、问题、合并、评审、版本）归档。不会归档人工在 GUI 创建的会话，也不会归档仍有活跃 turn 的 Session；归档只写入 DSH 的归档集合，不删除日志与消息，可在归档列表中手动取消归档。问答 Session 在回答结束后保持未归档。',
+      'autoArchive.enable': '自动归档超过 24 小时未活动的 Session（每小时检测一次）',
       'prompts.title': '提示词',
       'prompts.hint': '页面显示当前生效的提示词（未配置时填入插件内置默认）。保存后生效；清空则回退到内置默认。按触发条件选择：IM 消息、Worker、Review。可用占位符：{repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}；IM 另有 {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}。',
       'prompts.worker': 'Worker 提示词',
@@ -251,6 +254,9 @@ window.__ModuleLoader__.load({
       'poll.hint': 'The plugin polls the Git platform API itself; no inbound callback is needed. Interval is in milliseconds; 0 disables polling.',
       'poll.interval': 'Poll interval (ms)',
       'poll.intervalInvalid': 'Enter a whole number >= 0.',
+      'autoArchive.title': 'Automatic archiving',
+      'autoArchive.hint': 'Off by default. When checked, the plugin checks once an hour and archives its Sessions (Q&A, issue, merge, review, release) whose last activity is more than 24 hours ago. Sessions created by a human in the GUI and Sessions with an active turn are never archived. Archiving only writes the DSH archive marker; logs and messages stay, and the Session can be unarchived manually from the archive list. A Q&A Session stays unarchived after it answers.',
+      'autoArchive.enable': 'Archive Sessions idle for more than 24 hours (checked hourly)',
       'prompts.title': 'Prompts',
       'prompts.hint': 'The page shows the effective prompt (the built-in default is filled in when unset). Changes take effect on save; clearing it falls back to the built-in default. The trigger selects the prompt: IM message, worker or review. Placeholders: {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}; IM also has {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}.',
       'prompts.worker': 'Worker prompt',
@@ -514,6 +520,7 @@ window.__ModuleLoader__.load({
       }
       return {
         pollIntervalMs: String(config?.pollIntervalMs ?? 60000),
+        autoArchiveSessions: config?.autoArchiveSessions === true,
         prompts: {
           worker: promptOf('worker'),
           review: promptOf('review'),
@@ -571,6 +578,7 @@ window.__ModuleLoader__.load({
       }
       const out = {
         pollIntervalMs: form.pollIntervalMs.trim() === '' ? undefined : form.pollIntervalMs.trim(),
+        autoArchiveSessions: form.autoArchiveSessions === true,
         ...(Object.keys(prompts).length > 0 ? { prompts } : {}),
         workspaces: form.workspaces.map(row => {
           const next = {
@@ -1289,6 +1297,13 @@ window.__ModuleLoader__.load({
               })(),
             )),
           ))
+        const autoArchiveSection = (          h('section', { className: 'wsa-section' },
+            h('h3', { className: 'wsa-heading' }, t('autoArchive.title')),
+            h('p', { className: 'wsa-hint' }, t('autoArchive.hint')),
+            h('div', { className: 'wsa-card' },
+              h('div', { className: 'wsa-field wsa-field-wide' },
+                checkboxInput(makeId(prefix, 'autoArchiveSessions'), form.autoArchiveSessions, v => updateGlobal('autoArchiveSessions', v), t('autoArchive.enable')))),
+          ))
         const updateSection = (          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('update.title')),
             h('p', { className: 'wsa-hint' }, t('update.hint')),
@@ -1588,8 +1603,8 @@ window.__ModuleLoader__.load({
           ) : null,
           tabBar,
           props.tabs === true && tab === 'overview' ? h(React.Fragment, null, statusSection, updateSection) : null,
-          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, promptsSection, workspacesSection) : null,
-          props.tabs === true ? null : h(React.Fragment, null, statusSection, updateSection, pollSection, promptsSection, workspacesSection),
+          props.tabs === true && tab === 'config' ? h(React.Fragment, null, pollSection, autoArchiveSection, promptsSection, workspacesSection) : null,
+          props.tabs === true ? null : h(React.Fragment, null, statusSection, updateSection, pollSection, autoArchiveSection, promptsSection, workspacesSection),
           h('div', { className: 'wsa-savebar' },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
             h('button', { type: 'button', className: 'wsa-btn', disabled: !dirty || saving, onClick: discard }, t('save.discard')),

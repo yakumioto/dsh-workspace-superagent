@@ -35,9 +35,12 @@ async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false
     id: 'w1',
     path: '/tmp/w1',
     sessionIds: [],
+    archivedSessionIds: [],
     async attachSession(sessionId) { if (!this.sessionIds.includes(sessionId)) this.sessionIds.unshift(sessionId) },
     async detachSession(sessionId) { this.sessionIds = this.sessionIds.filter(id => id !== sessionId) },
+    async archiveSession(sessionId) { archiveCalls.push(sessionId); this.archivedSessionIds.push(sessionId) },
   }
+  const archiveCalls = []
   const created = []
   const cancelCauses = []
   const live = new Map()
@@ -138,7 +141,7 @@ async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false
   const send = async (id, text, conversation) => await service.handleInbound(inbound(id, text, conversation))
   const turnStart = (record) => emit('session/event', record.agent.session, { type: 'turn/start' })
   const turnEnd = (record, kind = 'completed') => emit('session/event', record.agent.session, { type: 'turn/end', data: { reason: { kind } } })
-  return { service, workspace, created, cancelCauses, live, titles, emit, send, turnStart, turnEnd, setFailCreate: value => { failCreate = value } }
+  return { service, workspace, created, cancelCauses, live, titles, emit, send, turnStart, turnEnd, archiveCalls, setFailCreate: value => { failCreate = value } }
 }
 
 test('an IM message runs in a fresh temporary Session and is disposed after its turn', async () => {
@@ -164,6 +167,22 @@ test('an IM message runs in a fresh temporary Session and is disposed after its 
   assert.ok(await waitFor(() => session.disposed))
   assert.equal(service.workspaceOfSession(session.id), null)
   assert.equal(service.status().activeSessions, 0)
+})
+
+test('an answered IM Session is not archived and stays in the workspace list', async () => {
+  const { service, workspace, created, send, turnStart, turnEnd, archiveCalls } = await makeService()
+  await send('m1', '你好')
+  const session = created[0]
+  turnStart(session)
+  assert.ok(await waitFor(() => workspace.sessionIds.includes(session.id)))
+  await service.tool.reply('dingtalk|b1|m1', '收到', { agent: { id: session.id } })
+  turnEnd(session)
+  assert.ok(await waitFor(() => session.disposed))
+
+  assert.deepEqual(archiveCalls, [])
+  assert.equal(workspace.archivedSessionIds.includes(session.id), false)
+  assert.equal(workspace.sessionIds.includes(session.id), true)
+  assert.ok(service.repo.managedSessions.get(session.id)?.lastActivityAt)
 })
 
 test('IM Session titles distinguish messages and stay within the host byte budget', async () => {
