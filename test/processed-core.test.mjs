@@ -629,14 +629,14 @@ import { latestInboundKey, inboundKeyFromEvents } from '../lib/core/inbound-key.
 
 test('inbound key: the latest IM message the IM-triggered Session is answering is used', () => {
   assert.equal(latestInboundKey([
-    { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k1' } },
+    { role: 'user', source: { kind: 'superagent', inboundKey: 'k1' } },
     { role: 'assistant', source: { kind: 'model' } },
-    { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k2' } },
+    { role: 'user', source: { kind: 'superagent', inboundKey: 'k2' } },
   ]), 'k2')
   assert.equal(latestInboundKey([{ role: 'user', source: { kind: 'user' } }]), null)
   assert.equal(latestInboundKey([]), null)
   assert.equal(inboundKeyFromEvents([
-    { type: 'user/message', data: { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k3' } } },
+    { type: 'user/message', data: { role: 'user', source: { kind: 'superagent', inboundKey: 'k3' } } },
     { type: 'assistant/message', data: {} },
   ]), 'k3')
 })
@@ -691,11 +691,11 @@ test('processed marker: an Issue whose creation CallIntent arrived late still fi
 
 test('inbound key: only the message currently being answered counts', () => {
   assert.equal(latestInboundKey([
-    { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k1' } },
+    { role: 'user', source: { kind: 'superagent', inboundKey: 'k1' } },
     { role: 'user', source: { kind: 'user' } },
   ]), null)
   assert.equal(inboundKeyFromEvents([
-    { type: 'user/message', data: { role: 'user', source: { kind: 'superagent-im', inboundKey: 'k1' } } },
+    { type: 'user/message', data: { role: 'user', source: { kind: 'superagent', inboundKey: 'k1' } } },
     { type: 'user/message', data: { role: 'user', source: { kind: 'user' } } },
   ]), null)
 })

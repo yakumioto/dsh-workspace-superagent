@@ -3,17 +3,19 @@
 Date: 2026-12-21 · Status: accepted (Main Session parts superseded by ADR 0014 and ADR 0016) · Stage: Session grouping and naming
 Supersedes: ADR 0008
 
-> **Main Session update (2026-12-22, issue #71):** the Main Session is now temporary per IM message and is disposed after its turn; the Main Session parts of this ADR are superseded by ADR 0014. (Its "not attached to Workspace membership" and `SuperAgent IM · <repository>` title are superseded by the issue #80 note below.) Worker Sessions still follow the rules below.
+> **Main Session update (2026-12-22, issue #71):** the Main Session is now temporary per IM message and is disposed after its turn; the Main Session parts of this ADR are superseded by ADR 0014. (Its "not attached to Workspace membership" and `SuperAgent IM · <repository>` title are superseded by the issue #80 note below.) The rules below now apply to every plugin-created Session.
 >
-> **Trigger update (2026-12-22, issue #77):** the Main Session concept was removed; an IM-triggered temporary Session uses `prompts.im`. Worker and review Session rules below still apply.
+> **Trigger update (2026-12-22, issue #77):** the Main Session concept was removed; an IM-triggered temporary Session uses `prompts.im`. The Session rules below still apply.
+>
+> **Session concept update (2026-12-23, issue #107):** there is one Session concept; the trigger type names and per-task timeout configuration were removed. Titles stay as task labels only.
 >
 > **Membership update (2026-12-22, issue #80):** every temporary Session, including an IM-triggered one, now follows the deferred membership rule below and joins its Workspace after its first `turn/start`. An IM-triggered Session is titled `问答 · <message summary> · <short id>` (the short id is the first 4 hex characters of a hash of the inbound key; capped at 80 bytes with the id always kept) so per-message Sessions are distinguishable in the Workspace list.
 >
-> **Title update (2026-12-22, issue #95):** every plugin Session title is now `类型 · 对象 · 摘要 · 短 id`, with no plugin name: `问答 · <message summary> · <short id>` for IM, `问题 · #<n> · <issue title> · <short id>` for an Issue Worker, `合并 · #<n> · <PR title> · <short id>` for a PR Worker, `评审 · #<n> · <PR title> · <short id>` for a review and `版本 · v<X.Y.Z> · 版本同步 · <short id>` for a release version sync. The short id is the first 4 hex characters of a hash of the Run id (inbound key for IM); only the summary is truncated to fit 80 UTF-8 bytes, ending in `…`.
+> **Title update (2026-12-22, issue #95):** every plugin Session title is now `类型 · 对象 · 摘要 · 短 id`, with no plugin name: `问答 · <message summary> · <short id>` for IM, `问题 · #<n> · <issue title> · <short id>` for a work Run on an Issue, `合并 · #<n> · <PR title> · <short id>` for a work Run on a PR, `评审 · #<n> · <PR title> · <short id>` for a review and `版本 · v<X.Y.Z> · 版本同步 · <short id>` for a release version sync. The short id is the first 4 hex characters of a hash of the Run id (inbound key for IM); only the summary is truncated to fit 80 UTF-8 bytes, ending in `…`.
 
 ## Context
 
-The plugin's temporary Sessions (IM-triggered, Worker and review) were never Workspace members (ADR 0008),
+The plugin's temporary Sessions (for IM messages and Runs) were never Workspace members (ADR 0008),
 so the GUI showed every one of them under "未分组" with an "未命名" title. A human
 looking at a repository's Workspace could not see the plugin's conversations, and
 could not tell which Issue or PR a Session belonged to.

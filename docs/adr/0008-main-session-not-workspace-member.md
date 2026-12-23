@@ -29,7 +29,7 @@ that human's GUI conversation (issue #9, workspace `85eedfff-…`, Main Session
    ungrouped Session after it has a turn, never as a "New Session" blank.
 4. **A bound Main Session taken over by a human is replaced.** On resume, if the bound Session
    log holds a `user/message` with `source.kind === 'user'` (a GUI prompt; IM and plugin
-   injections use `superagent-im` / plugin kinds), that Session is left to the human and
+   injections share the plugin's source kind), that Session is left to the human and
    `ensureMain` creates a fresh dedicated Main Session and rebinds. This is the repair for a
    profile already hit by #9 (e.g. workspace `85eedfff-…`), and it also heals a Main Session a
    human somehow opened by id.

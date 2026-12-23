@@ -88,7 +88,7 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 
 **实现含义**：
 
-- 插件若自己 `ctx.agents.resume()` 恢复 Main Session / Worker，必须在 `setup` 里调用 `agentPresets.mount(agentCtx, presetId)`（或直接用 `sessionController.resolveAgent`），否则恢复出的 Agent 没有任何工具。`agentPresets.presetForSession` 只是日志里的记录，不会自动挂载。
+- 插件若自己 `ctx.agents.resume()` 恢复 Session，必须在 `setup` 里调用 `agentPresets.mount(agentCtx, presetId)`（或直接用 `sessionController.resolveAgent`），否则恢复出的 Agent 没有任何工具。`agentPresets.presetForSession` 只是日志里的记录，不会自动挂载。
 - 恢复后执行目录会自动回到持久化的 `workspace-root/change` 位置；Worktree 被清理后应靠 `workingDirectory.ensure` 的回退行为另行防呆（设计 §9-7）。
 - 重启后 Run 的 `running` 状态与「是否还有活 Session」要分开：进程已退出 → `agents.get` 全是 `undefined`，`state().running=false`；是否「中断」应由插件在恢复时核对（设计 §6.4）。
 

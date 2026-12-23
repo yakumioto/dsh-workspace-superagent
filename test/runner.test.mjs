@@ -34,7 +34,7 @@ const binding = {
 
 /** A runner wired to a fake host, a fake sandbox policy and a fake git. */
 async function harness({
-  purpose = 'work', proxy, workerTimeoutMs, sessionTimeoutMs, cancelGraceMs,
+  purpose = 'work', proxy, sessionTimeoutMs, cancelGraceMs,
   holdTurn = false, cancelEmits = false, disposeOnDeliver = false, baseSync = null,
 } = {}) {
   const repo = createRepo(memoryDomain())
@@ -43,7 +43,7 @@ async function harness({
     policy: {
       ...binding.policy,
       ...(proxy === undefined ? {} : { proxy }),
-      ...(workerTimeoutMs === undefined ? {} : { workerTimeoutMs }),
+      ...(sessionTimeoutMs === undefined ? {} : { sessionTimeoutMs }),
     },
   }
   await repo.bindings.put('w1', bound)
@@ -195,7 +195,6 @@ async function harness({
     log: (message) => log(message),
     finishRun: async (_runId, outcome) => { events.push(`finish:${outcome.status}`) },
     sessions, launcher,
-    sessionTimeoutMs: () => sessionTimeoutMs ?? null,
   })
   return {
     runner, repo, run, ticket, sessions, sessionEntries, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
@@ -352,25 +351,24 @@ test('runner: a workspace proxy reaches its git subprocesses and stays absent wh
   assert.ok(plain.runCalls.every(call => call.env === undefined))
 })
 
-test('runner: a worker Session is registered with the worker trigger and its Run', async () => {
+test('runner: a work Run registers its Session and its Run', async () => {
   const h = await harness({ purpose: 'work' })
   await h.runner.execute(h.run.runId)
   assert.equal(h.sessionEntries.length, 1)
-  assert.equal(h.sessionEntries[0].trigger, 'worker')
   assert.equal(h.sessionEntries[0].run.runId, 'run-1')
+  assert.equal(h.sessionEntries[0].inboundKey, undefined)
   assert.equal(h.sessions.get(h.sessionEntries[0].agent.id), null)
 })
 
-test('runner: a review Session is registered with the review trigger and its Run', async () => {
+test('runner: a review Run registers its Session and its Run', async () => {
   const h = await harness({ purpose: 'review' })
   await h.runner.execute(h.run.runId)
   assert.equal(h.sessionEntries.length, 1)
-  assert.equal(h.sessionEntries[0].trigger, 'review')
   assert.equal(h.sessionEntries[0].run.runId, 'run-1')
 })
 
-test('runner: a timed-out worker Session is cancelled and disposed', async () => {
-  const h = await harness({ purpose: 'work', workerTimeoutMs: 20, holdTurn: true, cancelEmits: true })
+test('runner: the workspace sessionTimeoutMs times out a work Session and disposes it', async () => {
+  const h = await harness({ purpose: 'work', sessionTimeoutMs: 20, holdTurn: true, cancelEmits: true })
   const status = await h.runner.execute(h.run.runId)
   assert.equal(status, 'cancelled')
   assert.ok(h.events.includes('dispose'))
@@ -378,15 +376,15 @@ test('runner: a timed-out worker Session is cancelled and disposed', async () =>
   assert.deepEqual(h.cancelCauses, [{ kind: 'user' }])
 })
 
-test('runner: sessionTimeoutMs is the fallback timeout when workerTimeoutMs is unset', async () => {
-  const h = await harness({ purpose: 'work', sessionTimeoutMs: 20, holdTurn: true, cancelEmits: true })
+test('runner: a review Run\'s Session uses the same workspace sessionTimeoutMs', async () => {
+  const h = await harness({ purpose: 'review', sessionTimeoutMs: 20, holdTurn: true, cancelEmits: true })
   const status = await h.runner.execute(h.run.runId)
   assert.equal(status, 'cancelled')
   assert.ok(h.events.includes('dispose'))
 })
 
 test('runner: a timed-out Session that never ends is disposed after the cancel grace', async () => {
-  const h = await harness({ purpose: 'work', workerTimeoutMs: 20, holdTurn: true, cancelGraceMs: 20 })
+  const h = await harness({ purpose: 'work', sessionTimeoutMs: 20, holdTurn: true, cancelGraceMs: 20 })
   const status = await h.runner.execute(h.run.runId)
   assert.equal(status, 'cancelled')
   assert.ok(h.events.includes('dispose'))
@@ -394,7 +392,7 @@ test('runner: a timed-out Session that never ends is disposed after the cancel g
 })
 
 test('runner: a timed-out Session cancels with a DSH-legal cause and its evidence never records kind timeout', async () => {
-  const h = await harness({ purpose: 'work', workerTimeoutMs: 20, holdTurn: true, cancelEmits: true })
+  const h = await harness({ purpose: 'work', sessionTimeoutMs: 20, holdTurn: true, cancelEmits: true })
   const status = await h.runner.execute(h.run.runId)
   assert.equal(status, 'cancelled')
   assert.deepEqual(h.cancelCauses, [{ kind: 'user' }])
@@ -433,7 +431,7 @@ test('session lifecycle: the cancel-grace fallback turnEnd is an aborted user ca
   }
   const launcher = createSessionLauncher({ ctx, host, sessions: createSessionRegistry(), cancelGraceMs: 10 })
   const run = launcher.start({
-    sessionId: 's-timeout', binding: { workspaceId: 'w1' }, trigger: 'worker',
+    sessionId: 's-timeout', binding: { workspaceId: 'w1' },
     workspacePath: '/repo', prompt: 'p', source: { kind: 'test' }, timeoutMs: 10,
   })
   const outcome = await run.done
