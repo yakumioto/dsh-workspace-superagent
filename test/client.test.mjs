@@ -301,6 +301,47 @@ test('page surfaces load failure, recovers on retry, and shows save issues', asy
   assert.ok(findAll(tree, node => textOf(node.props?.children) === 'repository is required').length > 0, 'issue message is shown')
 })
 
+test('the optional automatic-archive checkbox defaults off and saves when checked', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r1',
+    writable: true,
+    options: {},
+    credentials: {},
+    status: { ready: true },
+  }
+  const saves = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') {
+      saves.push(payload)
+      return { ok: true, value: { saved: true } }
+    }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const Page = ctx.slots.find('settings.section').comp
+  const element = react.React.createElement(Page, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  const checkbox = () => findAll(tree, node =>
+    node.props?.type === 'checkbox' && String(node.props?.id).endsWith('-autoArchiveSessions'))[0]
+  assert.ok(checkbox(), 'the auto-archive checkbox is shown')
+  assert.equal(checkbox().props.checked, false)
+  checkbox().props.onChange({ currentTarget: { checked: true } })
+  tree = await react.render(element)
+  assert.equal(checkbox().props.checked, true)
+
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].config.autoArchiveSessions, true)
+})
+
 test('main panel shows overview and configuration tabs; settings section shows everything without tabs', async () => {
   const react = makeReact()
   const mod = makeModule(react)

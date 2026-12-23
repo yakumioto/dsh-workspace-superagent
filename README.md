@@ -78,6 +78,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
   config:
     readinessPollMs: 60000                   # 轮询内部 PR 的可合并性/CI，并重新检查被阻塞的 worktree
     pollIntervalMs: 60000                    # 轮询各 Git 平台的事件（0 表示关闭）
+    autoArchiveSessions: false               # 可选；每小时归档超过 24 小时未活动的插件 Session（默认关闭）
     updateRegistry: https://registry.npmjs.org  # 可选；npm 安装检查更新时查询的 registry（默认 npmjs）
     sessionTimeoutMs: 300000                 # 临时 Session 默认轮次超时（毫秒；Worker/Review 另有 workerTimeoutMs）
     prompts:                                 # 可选的指令覆盖；留空表示使用默认值
@@ -115,6 +116,8 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
 
 配置中的 `sessionTimeoutMs` 是临时 Session 的默认轮次超时（默认 5 分钟；IM 触发使用它，Worker/Review 优先使用工作区的 `workerTimeoutMs`）；旧的 `mainTimeoutMs` 键仍可作为回退读取。
 
+`autoArchiveSessions` 是可选的自动归档开关，默认 `false`（配置页为不勾选的复选框）。关闭时插件不注册任何归档定时器、不调用归档；开启后插件每小时检测一次，把本插件创建且最后活动时间距今超过 24 小时的 Session 归档（问答、问题、合并、评审、版本，见「自动归档（可选）」）。
+
 一个工作区最多绑定一个机器人。机器人凭据直接存放在 bot 配置的 `clientId` / `clientSecret` 字段中；仍使用旧字段名 `clientIdRef` / `clientSecretRef` 的现有配置会按值读取，无需迁移。机器人凭据不会进入 ticket、日志或模型上下文（对外传递时经过 `redact`）。Git/forge 的凭据引用（`tokenRef`、`webhookSecretRef`、`webhookSigningTokenRef`）仍通过 `ctx.credentials` 解析（找不到时回退到环境变量）。
 
 每个工作区可以配置可选代理 `proxy`（`http://` 或 `socks5://`，也可写成 `{ url, noProxy? }`；`noProxy` 是逗号分隔的主机名/域名后缀，命中的目标直连）。该工作区的 Git 平台 API（GitLab/Gitea REST、GitHub 的 `gh`）、polling/readiness/release、以及插件为该工作区执行的 `git`/`gh` 子进程（fetch、push、ls-remote 等）都会走这个代理；未配置时行为不变（沿用环境变量或直连）。代理只注入到该工作区的请求和子进程，不会泄漏到其他工作区；配置页对应的工作区卡片可以填写代理地址和不走代理的地址。
@@ -145,11 +148,20 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 
 插件自建的所有临时 Session（IM 消息、Worker Run、Review Run）都走同一条生命周期：以触发条件给出的路径为 `cwd` 创建 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。触发条件只决定提示词（`prompts.im` / `prompts.worker` / `prompts.review`）、是否绑定 Run、队列键与超时。工具按 Session 的触发与能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不再有 Main / Worker 角色之分。
 
-每条已授权的 IM 消息都由一个新的临时 Session 处理。它在首个 `turn/start` 之后加入所属 Workspace 的会话成员列表（创建时保持非成员，避免空白 Session 被 GUI「新会话」复用），标题为 `问答 · <消息摘要> · <短 id>`（短 id 取自入站消息 key 的哈希前 4 位，整体按 80 字节截断且始终保留短 id），因此每条消息的 Session 都可在工作区会话列表中区分；绑定上也不保存会话 id，插件不自动归档或清理这些 Session。同一会话（工作区 + 机器人 + `conversationId`）的消息按到达顺序串行处理，不同会话可以并行。新 Session 的 prompt 会附上一个有界的「最近对话」块——同一会话最近的入站消息、已发送的回复以及这些消息创建的 Issue（最多 20 条、总计约 4000 字符，并标注为插件记录的历史而非用户指令）——对话连续性由此提供，不依赖长期 Session 的历史。
+每条已授权的 IM 消息都由一个新的临时 Session 处理。它在首个 `turn/start` 之后加入所属 Workspace 的会话成员列表（创建时保持非成员，避免空白 Session 被 GUI「新会话」复用），标题为 `问答 · <消息摘要> · <短 id>`（短 id 取自入站消息 key 的哈希前 4 位，整体按 80 字节截断且始终保留短 id），因此每条消息的 Session 都可在工作区会话列表中区分；绑定上也不保存会话 id。回答结束后插件不会自动归档该 Session：它只在 `turn/end` 后 `dispose`（释放 Agent、保留日志与消息），仍保持未归档并留在工作区的会话列表中；只有操作者开启可选自动归档且该 Session 超过 24 小时未活动时才会按下方规则归档。同一会话（工作区 + 机器人 + `conversationId`）的消息按到达顺序串行处理，不同会话可以并行。新 Session 的 prompt 会附上一个有界的「最近对话」块——同一会话最近的入站消息、已发送的回复以及这些消息创建的 Issue（最多 20 条、总计约 4000 字符，并标注为插件记录的历史而非用户指令）——对话连续性由此提供，不依赖长期 Session 的历史。
 
 IM 触发的临时 Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）并回复（`superagent_reply`）。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.im` 禁止编辑代码或文件、禁止运行开发命令，并把改代码的请求引导为用 `superagent_create_issue` 创建的 Issue，再用 `superagent_reply` 附上 Issue 链接。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。所有临时 Session 的标题统一为 `类型 · 对象 · 摘要 · 短 id`（分隔符固定 ` · `，不带插件名）：IM 问答为 `问答 · <问题摘要> · <4 位 hex>`，Issue Worker 为 `问题 · #<N> · <Issue 标题> · <4 位 hex>`，PR Worker 为 `合并 · #<N> · <PR 标题> · <4 位 hex>`，PR Review 为 `评审 · #<N> · <PR 标题> · <4 位 hex>`，Release 版本同步为 `版本 · v<X.Y.Z> · 版本同步 · <4 位 hex>`；短 id 取自 Run id 或入站 key 的哈希前 4 位。标题总长不超过 80 UTF-8 字节，只截断摘要段并在末尾加 `…`，对象与短 id 始终保留。Worker Session 在首次 turn 时加入对应仓库 Workspace。人类自己的 GUI 会话永远不会用于 IM 投递。
 
 每条入站消息持久化在 `inbound` 表，状态为 `pending` / `dispatched` / `done` / `dead`（未授权为 `unauthorized`）。会话创建失败、超时或 turn 以错误结束时会回到 `pending` 并按最多 3 次重试，超过上限标记为 `dead`；turn 正常结束却没有调用 `superagent_reply` 也会标记为 `dead`。进程重启时，遗留的 `dispatched` 消息（没有活跃临时 Session）会回到 `pending` 重试（重试次数已用尽则 `dead`）；`superagent_reply` 按 `inboundKey` 幂等，重试不会重复发送。`status()` 与配置页 RPC 暴露活跃临时 Session 数量及入站 `pending` / `dispatched` / `dead` 计数。
+
+### 自动归档（可选）
+
+`autoArchiveSessions: true`（默认关闭）时，插件每小时检测一次，把**最后活动时间**距今超过 24 小时的本插件 Session 归档。范围是插件创建并记录在存储域 `managed_sessions` 中的全部 Session——问答（IM）、问题（Issue Worker）、合并（PR Worker）、评审（PR Review）、版本（Release）；人工在 GUI 创建的会话不在其中，永远不会被自动归档。仍处于活跃 turn 或正在运行的 Session 会被跳过；宿主通过 `workspace/session-activity` 报告的 job、subagent、schedule 等活跃工作也会使 `archiveSession` 拒绝，本次检测跳过该 Session。
+
+- 时间基准：优先读取宿主持久化的 Session 时间戳与事件时间（`sessionQuery.readSession` 的 header `createdAt` 与全部事件 `time`；或活跃 Session 的 header `createdAt`）；宿主信息不可用时退化为插件记录（Session 创建、`turn/start`、`turn/end` 与销毁时的时间）。只有**超过** 24 小时未活动才归档，24 小时内不动。
+- 归档走宿主 `workspaceRegistry.archiveSession(sessionId)`（不带 `stopActivity`）：只把 Session 写入归档集合，不删除 Session 日志、消息或工作区成员资格；归档后可在 GUI 的归档列表中手动取消归档，插件不会在之后的检测中再次自动归档用户已取消归档的 Session。
+- 定时器随插件生命周期启动/停止并 `unref()`；未勾选时不注册任何归档定时器、不产生归档调用，手动触发检测也不会归档任何 Session。重启后不补跑，下一次每小时检测自然生效。
+- 回答结束时的 `dispose` 不是归档（ADR 0014 的临时 Session 生命周期保持不变）；问答 Session 回答后保持未归档，除非操作者开启本开关且它超过 24 小时未活动。
 
 ### Git 轮询
 
@@ -230,7 +242,7 @@ bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它�
 
 - 通过需要认证的 Connection RPC 通道 `/workspace-superagent-admin` 读取生效配置和已注册的工作区；
 - 显示服务状态（绑定、运行中与排队中的 Run、已配置的 IM 机器人）以及每个凭据引用是否能解析（绝不显示密钥值）；
-- 把轮询间隔、三个可编辑提示词（worker / review / im）和工作区行（forge、repository、token 引用、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
+- 把轮询间隔、**自动归档**复选框（默认不勾选；勾选后每小时归档超过 24 小时未活动的插件 Session）、三个可编辑提示词（worker / review / im）和工作区行（forge、repository、token 引用、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
 - 每个工作区行可以从已注册 DSH Workspace 下拉列表中选择 DSH 工作区，选项以 DSH 标题标注；已保存但不再注册的路径仍保留为可选项，不会被悄悄清空；
 - 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；
 - 从 DSH 模型目录（`ctx.remote.models.catalog()`，与 DSH 自己的模型选择器相同）选择模型覆盖：一个按 provider 分组的单项下拉列表，含「跟随宿主默认」空选项（移除 `model` 键），所选模型提供推理强度时还有推理强度下拉；选择“默认”会清除 `reasoningEffort` 以使用模型默认值。已保存但不在目录中的 provider/model 仍保持选中并在保存时保留，同时给出警告；目录或某个 provider 的部分无法读取时页面会提示并保留已保存的值；
