@@ -39,6 +39,7 @@ async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false
     async detachSession(sessionId) { this.sessionIds = this.sessionIds.filter(id => id !== sessionId) },
   }
   const created = []
+  const cancelCauses = []
   const live = new Map()
   const listeners = new Map()
   const emit = (type, ...args) => { for (const fn of [...(listeners.get(type) ?? [])]) fn(...args) }
@@ -55,8 +56,9 @@ async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false
         if (entry) entry.prompt = message.content.map(part => part.text ?? '').join('\n')
       },
       cancel: reason => {
+        cancelCauses.push(reason)
         if (holdCancel) return
-        emit('session/event', agent.session, { type: 'turn/end', data: { reason: reason ?? { kind: 'cancelled' } } })
+        emit('session/event', agent.session, { type: 'turn/end', data: { reason: { kind: 'aborted', reason: reason ?? { kind: 'cancelled' } } } })
       },
     }
     return agent
@@ -136,7 +138,7 @@ async function makeService({ sessionTimeoutMs, mainTimeoutMs, holdCancel = false
   const send = async (id, text, conversation) => await service.handleInbound(inbound(id, text, conversation))
   const turnStart = (record) => emit('session/event', record.agent.session, { type: 'turn/start' })
   const turnEnd = (record, kind = 'completed') => emit('session/event', record.agent.session, { type: 'turn/end', data: { reason: { kind } } })
-  return { service, workspace, created, live, titles, emit, send, turnStart, turnEnd, setFailCreate: value => { failCreate = value } }
+  return { service, workspace, created, cancelCauses, live, titles, emit, send, turnStart, turnEnd, setFailCreate: value => { failCreate = value } }
 }
 
 test('an IM message runs in a fresh temporary Session and is disposed after its turn', async () => {
@@ -273,13 +275,22 @@ test('a turn that ends without a reply marks the message dead instead of leaving
 })
 
 test('a timed-out turn is returned to pending and the Session is disposed', async () => {
-  const { service, created, send } = await makeService({ sessionTimeoutMs: 20 })
+  const { service, created, cancelCauses, send } = await makeService({ sessionTimeoutMs: 20 })
   await send('m1', 'slow')
   assert.ok(await waitFor(() => created[0].disposed, 1000))
   const record = service.repo.inbound.get('dingtalk|b1|m1')
   assert.equal(record.state, 'pending')
   assert.equal(record.attempts, 1)
   assert.match(record.lastError, /timed out/)
+  assert.deepEqual(cancelCauses, [{ kind: 'user' }])
+})
+
+test('stopping the service cancels active Sessions with a legal DSH cause', async () => {
+  const { service, created, cancelCauses, send } = await makeService()
+  await send('m1', 'slow')
+  assert.equal(created.length, 1)
+  await service.stop()
+  assert.deepEqual(cancelCauses, [{ kind: 'disposed' }])
 })
 
 test('a cancelled timed-out turn holds the conversation queue until the host ends its turn', async () => {

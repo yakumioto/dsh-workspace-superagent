@@ -80,6 +80,7 @@ async function harness({
   await repo.runs.put(run.runId, run)
 
   const events = []
+  const turnEnds = []
   const listeners = new Map()
   const registered = []
   const released = []
@@ -118,6 +119,7 @@ async function harness({
       return undefined
     },
     emit(type, ...args) {
+      if (type === 'session/event' && args[1]?.type === 'turn/end') turnEnds.push(args[1])
       for (const fn of [...(listeners.get(type) ?? [])]) fn(...args)
     },
   }
@@ -141,6 +143,7 @@ async function harness({
   let log = () => {}
   let runner
   const delivered = []
+  const cancelCauses = []
   const deliveredPrompts = []
   const sessionEntries = []
   const workerTitles = []
@@ -152,7 +155,8 @@ async function harness({
         id: sessionId,
         session: { id: sessionId, append: (type, data) => appended.push({ type, data }) },
         cancel(reason) {
-          if (cancelEmits) ctx.emit('session/event', agent.session, { type: 'turn/end', data: { reason: reason ?? { kind: 'cancelled' } } })
+          cancelCauses.push(reason)
+          if (cancelEmits) ctx.emit('session/event', agent.session, { type: 'turn/end', data: { reason: { kind: 'aborted', reason: reason ?? { kind: 'cancelled' } } } })
         },
       }
       const agentCtx = { tools: { restrict: filter => { restricted = filter; return () => {} } } }
@@ -195,6 +199,7 @@ async function harness({
   })
   return {
     runner, repo, run, ticket, sessions, sessionEntries, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
+    cancelCauses, turnEnds,
     workerTitles, memberCalls, drains,
     restricted: () => restricted,
     setRunCommand(next) { runCommand = next },
@@ -370,6 +375,7 @@ test('runner: a timed-out worker Session is cancelled and disposed', async () =>
   assert.equal(status, 'cancelled')
   assert.ok(h.events.includes('dispose'))
   assert.equal(h.sessions.size, 0)
+  assert.deepEqual(h.cancelCauses, [{ kind: 'user' }])
 })
 
 test('runner: sessionTimeoutMs is the fallback timeout when workerTimeoutMs is unset', async () => {
@@ -384,6 +390,58 @@ test('runner: a timed-out Session that never ends is disposed after the cancel g
   const status = await h.runner.execute(h.run.runId)
   assert.equal(status, 'cancelled')
   assert.ok(h.events.includes('dispose'))
+  assert.deepEqual(h.cancelCauses, [{ kind: 'user' }])
+})
+
+test('runner: a timed-out Session cancels with a DSH-legal cause and its evidence never records kind timeout', async () => {
+  const h = await harness({ purpose: 'work', workerTimeoutMs: 20, holdTurn: true, cancelEmits: true })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'cancelled')
+  assert.deepEqual(h.cancelCauses, [{ kind: 'user' }])
+  const saved = h.repo.runOf('run-1')
+  assert.equal(saved.evidence.turnEnd, 'aborted')
+  assert.doesNotMatch(JSON.stringify(saved.evidence), /timeout/)
+  assert.deepEqual(h.turnEnds.map(event => event.data.reason), [{ kind: 'aborted', reason: { kind: 'user' } }])
+  assert.doesNotMatch(JSON.stringify(h.turnEnds), /"timeout"/)
+})
+
+test('session lifecycle: the cancel-grace fallback turnEnd is an aborted user cancellation, not kind timeout', async () => {
+  const listeners = new Map()
+  const cancelCauses = []
+  const ctx = {
+    on(type, fn) {
+      const list = listeners.get(type) ?? []
+      list.push(fn)
+      listeners.set(type, list)
+      return () => listeners.set(type, list.filter(f => f !== fn))
+    },
+    get() { return undefined },
+  }
+  const host = {
+    async createOwnedSession({ sessionId }) {
+      return {
+        agent: {
+          id: sessionId,
+          session: { id: sessionId },
+          cancel(cause) { cancelCauses.push(cause) },
+        },
+        async dispose() {},
+      }
+    },
+    async ensureMember() {},
+    deliver() {},
+  }
+  const launcher = createSessionLauncher({ ctx, host, sessions: createSessionRegistry(), cancelGraceMs: 10 })
+  const run = launcher.start({
+    sessionId: 's-timeout', binding: { workspaceId: 'w1' }, trigger: 'worker',
+    workspacePath: '/repo', prompt: 'p', source: { kind: 'test' }, timeoutMs: 10,
+  })
+  const outcome = await run.done
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.timedOut, true)
+  assert.deepEqual(cancelCauses, [{ kind: 'user' }])
+  assert.deepEqual(outcome.turnEnd.data.reason, { kind: 'aborted', reason: { kind: 'user' } })
+  assert.doesNotMatch(JSON.stringify(outcome.turnEnd), /"timeout"/)
 })
 
 test('runner: a Session disposed without turn/end stays unverified', async () => {
