@@ -382,7 +382,7 @@ test('the optional automatic-archive checkbox defaults off and saves when checke
   assert.equal(saves[0].config.autoArchiveSessions, true)
 })
 
-test('main panel shows overview and configuration tabs; settings section shows everything without tabs', async () => {
+test('main panel shows overview, workspaces and settings tabs; settings section shows everything without tabs', async () => {
   const react = makeReact()
   const mod = makeModule(react)
   const ctx = makeCtx(async (_channel, endpoint) => {
@@ -415,24 +415,105 @@ test('main panel shows overview and configuration tabs; settings section shows e
   await settle()
   tree = await react.render(element)
   const tabs = findAll(tree, node => node.props?.role === 'tab')
-  assert.deepEqual(tabs.map(node => node.props['data-tab']), ['overview', 'config'])
+  assert.deepEqual(tabs.map(node => node.props['data-tab']), ['overview', 'workspaces', 'settings'])
+  assert.deepEqual(tabs.map(node => textOf(node.props.children)), ['tab.overview', 'tab.workspaces', 'tab.settings'])
+  assert.equal(tabs[0].props['aria-selected'], 'true')
+  assert.equal(tabs[1].props['aria-selected'], 'false')
   // Overview shows status, not the configuration forms.
   assert.ok(findAll(tree, node => textOf(node.props?.children) === 'status.ready').length > 0)
   assert.equal(field(tree, 0, 'workspacePath'), undefined)
+  assert.equal(button(tree, 'update.check'), undefined)
+  assert.equal(findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs')).length, 0)
   // IM bot status is listed.
   assert.ok(findAll(tree, node => textOf(node.props?.children).includes('b1')).length > 0)
+  assert.ok(button(tree, 'save.save'), 'save bar is visible on overview')
 
-  tabs.find(node => node.props['data-tab'] === 'config').props.onClick()
+  tabs.find(node => node.props['data-tab'] === 'workspaces').props.onClick()
   tree = await react.render(element)
-  assert.equal(findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === 'config').props['aria-selected'], 'true')
-  assert.ok(field(tree, 0, 'workspacePath'), 'configuration form is on the config tab')
-  assert.ok(button(tree, 'save.save'), 'save bar stays available')
+  assert.equal(findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === 'workspaces').props['aria-selected'], 'true')
+  assert.ok(field(tree, 0, 'workspacePath'), 'workspace form is on the workspaces tab')
+  assert.equal(button(tree, 'update.check'), undefined)
+  assert.equal(findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs')).length, 0)
+  assert.ok(button(tree, 'save.save'), 'save bar stays available on workspaces')
+
+  findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === 'settings').props.onClick()
+  tree = await react.render(element)
+  assert.equal(findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === 'settings').props['aria-selected'], 'true')
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.title').length > 0, 'plugin update is on the settings tab')
+  const pollInput = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs'))[0]
+  assert.ok(pollInput, 'poll interval is on the settings tab')
+  assert.equal(field(tree, 0, 'workspacePath'), undefined)
+  assert.ok(button(tree, 'save.save'), 'save bar stays available on settings')
 
   // The Settings section page shows status and forms together, without tabs.
   const Page = ctx.slots.find('settings.section').comp
   const settingsTree = await react.render(react.React.createElement(Page, { t: noopT }))
   assert.equal(findAll(settingsTree, node => node.props?.role === 'tab').length, 0)
   assert.ok(field(settingsTree, 0, 'workspacePath'))
+  assert.ok(findAll(settingsTree, node => textOf(node.props?.children) === 'update.title').length > 0)
+})
+
+test('tab labels exist in both languages', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  assert.equal(zh['tab.overview'], '总览')
+  assert.equal(zh['tab.workspaces'], '工作区')
+  assert.equal(zh['tab.settings'], '设置')
+  assert.equal(en['tab.overview'], 'Overview')
+  assert.equal(en['tab.workspaces'], 'Workspaces')
+  assert.equal(en['tab.settings'], 'Settings')
+  assert.equal(zh['tab.config'], undefined)
+  assert.equal(en['tab.config'], undefined)
+})
+
+test('the three main panel tabs share one draft and its save bar', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const saves = []
+  const state = {
+    config: { pollIntervalMs: 60000, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+  }
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') { saves.push(payload); return { ok: true, value: { saved: true } } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const Main = ctx.slots.find('main').comp
+  const element = react.React.createElement(Main, { t: noopT })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+
+  const clickTab = async key => {
+    findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === key).props.onClick()
+    tree = await react.render(element)
+  }
+  // Edit a workspace field, then a settings field; both edits survive tab switches.
+  await clickTab('workspaces')
+  field(tree, 0, 'repository').props.onChange({ currentTarget: { value: 'o/r2' } })
+  tree = await react.render(element)
+  await clickTab('settings')
+  const pollInput = () => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs'))[0]
+  pollInput().props.onChange({ currentTarget: { value: '120000' } })
+  tree = await react.render(element)
+  await clickTab('overview')
+  assert.ok(button(tree, 'save.save'), 'dirty save bar is visible on overview')
+  await clickTab('workspaces')
+  assert.equal(field(tree, 0, 'repository').props.value, 'o/r2', 'workspace edit survives tab switches')
+  await clickTab('settings')
+  assert.equal(pollInput().props.value, '120000', 'settings edit survives tab switches')
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  tree = await react.render(element)
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].config.pollIntervalMs, '120000')
+  assert.equal(saves[0].config.workspaces[0].repository, 'o/r2')
 })
 
 test('overview lists each bound workspace once with its own IM bot, and shows an unbound hint', async () => {
