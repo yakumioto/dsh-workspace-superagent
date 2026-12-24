@@ -104,8 +104,8 @@ Gitea v1.22.0 的 Swagger 模板与源码（`templates/swagger/v1_json.tmpl`、`
 
 - **发现 Issue/PR 变化**：`GET /repos/{o}/{r}/issues?state=all&since=<cursor - 120s>&sort=updated&direction=asc&per_page=100`（`sort=updated` + 升序便于翻页；但文档提示 updated 排序会重排，推荐只拉第一页以 `since` 截断，翻页时以 `updated_at` 做游标）；响应里 `pull_request` 键存在即 PR，再 `GET /pulls/{n}` 取 head/base/merged 等字段；`issue.state_reason`/`labels`/`title`/`body` 与库内上次快照比较，得出 `issue_opened/labeled/closed/reopened/edited` 等 kind。
 - **评论**：`GET /issues/comments?since=<cursor - 120s>` 与 `GET /pulls/comments?since=<cursor - 120s>`，两条独立游标，按 `id` 去重；配合本仓库的 `commentId` 抑制自身评论（`ticket-logic.js` 的 `externalIds`）。
-- **PR 审查**：无仓库级 `since`，只对**已跟踪的内部 PR** 逐条 `GET /pulls/{n}/reviews`（`submitted_at` > 游标），外部 PR 只需 `pr_opened`/`pr_synchronized`/`pr_reopened`，不用拉 review。
-- **CI**：对每个已跟踪 PR 的 `head.sha` 调 `GET /commits/{sha}/check-runs?filter=latest` 与 `GET /commits/{sha}/status`；每条 check run 用 `check_run.id + conclusion + completed_at` 去重；状态未变不发事件。已知 webhook 的 `head_sha` 语义一致，`checkName/checkId/conclusion/headSha` 字段可照旧归一化。
+- **PR 审查**：无仓库级 `since`，只对**已跟踪且未终态的内部 PR**（已合并/已关闭的 PR 不再跟踪）逐条 `GET /pulls/{n}/reviews`（`submitted_at` > 游标），外部 PR 只需 `pr_opened`/`pr_synchronized`/`pr_reopened`，不用拉 review。
+- **CI**：对每个已跟踪且未终态的 PR 的 `head.sha` 调 `GET /commits/{sha}/check-runs?filter=latest` 与 `GET /commits/{sha}/status`；每条 check run 用 `check_run.id + conclusion + completed_at` 去重；状态未变不发事件。已知 webhook 的 `head_sha` 语义一致，`checkName/checkId/conclusion/headSha` 字段可照旧归一化。
 - **轮询间隔**：基线 60s（活跃仓库可 60–120s）；收到 403/429 按 `Retry-After` 或指数退避（2× 到 15 分钟）；每个列表端点带 `If-None-Match`/`If-Modified-Since`，304 视为「无变化」且不耗额度。遵守响应 `X-Poll-Interval`（若存在）。
 - **bootstrap**：首次启动以「当前时间 - 安全窗口」为游标，**不补发**历史事件；可选回填用 Search API（`updated:>=...`、1000 条上限）一次性建 Ticket。需要产品决策：是否要把已有开放 Issue 纳入跟踪，还是只跟踪启用之后的变化。
 
@@ -229,8 +229,8 @@ Notifications **不能替代 Issue/PR discovery**。且 Gitea 通知覆盖不了
 - **统一变化发现**：用 `GET /repos/{owner}/{repo}/issues?state=all&since=<cursor-120s>&limit=50&page=N`（PR 也包含在内，`type=pulls` 可只取 PR；按 `updated_at` 升序分页直到推进游标），再按 `number` 取 `GET /repos/{repo}/pulls/{index}` 得到 head sha、merged、base/head ref。
   （`/pulls` 没有 since，避免每次全量翻页；先用 issues 的 `since` 找候选编号。）
 - **评论**：`GET /repos/{repo}/issues/comments?since=<cursor-120s>&limit=50`，按 `id` 去重；PR 对话评论与 Issue 评论都在此接口（用 `issue.pull_request` / `is_pull` 判断），diff 行评论需要按 PR 的 reviews 再取 comments。
-- **Review**：只对已跟踪 PR：`GET /repos/{repo}/pulls/{index}/reviews`（无 since，全量比对 `submitted_at`/`state`），再按需 `.../reviews/{id}/comments`。
-- **CI**：对已跟踪 PR 的 head sha `GET /repos/{repo}/commits/{sha}/status`（合并状态，现有 `giteaCiState` 已用）或 `/statuses/{sha}`（明细，含 `id`），按 `id + state + updated_at` 去重；无任何状态时 Gitea 返回 `pending` 但 `total_count=0`（本仓库 `readiness.js` 已按 `none` 处理）。
+- **Review**：只对已跟踪且未终态的 PR：`GET /repos/{repo}/pulls/{index}/reviews`（无 since，全量比对 `submitted_at`/`state`），再按需 `.../reviews/{id}/comments`。
+- **CI**：对已跟踪且未终态的 PR 的 head sha `GET /repos/{repo}/commits/{sha}/status`（合并状态，现有 `giteaCiState` 已用）或 `/statuses/{sha}`（明细，含 `id`），按 `id + state + updated_at` 去重；无任何状态时 Gitea 返回 `pending` 但 `total_count=0`（本仓库 `readiness.js` 已按 `none` 处理）。
 - **间隔**：60s；因无内置限流，按实例压力自适应，错误退避 2×→15 分钟；429/`Retry-After`（若有）遵守。自建小实例建议 60–120s 起步。
 - **bootstrap**：当前时间 - 安全窗口为游标，不补发旧事件；如需回填用 `since` 从近期时间点一次性扫描。
 
@@ -272,9 +272,9 @@ Notifications **不能替代 Issue/PR discovery**。且 Gitea 通知覆盖不了
 
 | 平台 | Issue/PR 发现（含 state/labels/closed） | 评论 | Review | CI | 游标 | 间隔 |
 |---|---|---|---|---|---|---|
-| GitHub | `GET /repos/{o}/{r}/issues?state=all&since=…`（PR 以 `pull_request` 键区分）+ `GET /pulls/{n}` 取 head/merged | `/issues/comments?since=…` + `/pulls/comments?since=…` | 仅已跟踪 PR：`/pulls/{n}/reviews` | `/commits/{sha}/check-runs?filter=latest` + `/commits/{sha}/status` | `issues_since`、`issue_comments_since`、`review_comments_since`、`pr_updated_at`（+ 事件表去重） | 60s，遵守 `X-Poll-Interval`，304 免额，指数退避 |
-| GitLab | `/projects/{id}/issues?updated_after=…`、`/projects/{id}/merge_requests?updated_after=…` | 仅已跟踪对象：`/issues/{iid}/notes`、`/merge_requests/{iid}/notes` | 仅已跟踪 MR：`/merge_requests/{iid}/approvals` 或 notes 系统消息 | `/projects/{id}/pipelines?updated_after=…&sha=<head>` 或 `/merge_requests/{iid}/pipelines` | `issues_updated_after`、`mrs_updated_after`、`pipelines_updated_after`、各对象 note 游标 | 60s，429 `Retry-After`，自建限流看响应头 |
-| Gitea | `/repos/{o}/{r}/issues?state=all&since=…`（含 PR，`pull_request` 字段/`type=pulls`）+ `/pulls/{n}` | `/repos/{o}/{r}/issues/comments?since=…` | 仅已跟踪 PR：`/pulls/{n}/reviews`（+ `/reviews/{id}/comments`） | `/commits/{sha}/status` 或 `/statuses/{sha}` | `issues_since`、`comments_since`、PR 的 `updated_at`、status 水位 | 60s，无内置限流但控制频率，退避 |
+| GitHub | `GET /repos/{o}/{r}/issues?state=all&since=…`（PR 以 `pull_request` 键区分）+ `GET /pulls/{n}` 取 head/merged | `/issues/comments?since=…` + `/pulls/comments?since=…` | 仅已跟踪且未终态的 PR：`/pulls/{n}/reviews` | `/commits/{sha}/check-runs?filter=latest` + `/commits/{sha}/status` | `issues_since`、`issue_comments_since`、`review_comments_since`、`pr_updated_at`（+ 事件表去重） | 60s，遵守 `X-Poll-Interval`，304 免额，指数退避 |
+| GitLab | `/projects/{id}/issues?updated_after=…`、`/projects/{id}/merge_requests?updated_after=…` | 仅已跟踪对象：`/issues/{iid}/notes`、`/merge_requests/{iid}/notes` | 仅已跟踪且未终态的 MR：`/merge_requests/{iid}/approvals` 或 notes 系统消息 | `/projects/{id}/pipelines?updated_after=…&sha=<head>` 或 `/merge_requests/{iid}/pipelines` | `issues_updated_after`、`mrs_updated_after`、`pipelines_updated_after`、各对象 note 游标 | 60s，429 `Retry-After`，自建限流看响应头 |
+| Gitea | `/repos/{o}/{r}/issues?state=all&since=…`（含 PR，`pull_request` 字段/`type=pulls`）+ `/pulls/{n}` | `/repos/{o}/{r}/issues/comments?since=…` | 仅已跟踪且未终态的 PR：`/pulls/{n}/reviews`（+ `/reviews/{id}/comments`） | `/commits/{sha}/status` 或 `/statuses/{sha}` | `issues_since`、`comments_since`、PR 的 `updated_at`、status 水位 | 60s，无内置限流但控制频率，退避 |
 
 **需要产品/架构决策的点**：
 1. 首次启用是否回填/纳入已有开放 Issue（以及是否为此建 Ticket）？
@@ -324,3 +324,5 @@ Notifications **不能替代 Issue/PR discovery**。且 Gitea 通知覆盖不了
   - https://github.com/go-gitea/gitea/blob/v1.22.0/models/activities/notification_list.go （通知接收者：watchers/participants）
   - https://github.com/go-gitea/gitea/blob/v1.22.0/modules/setting/api.go （分页默认值 30/50）
 - 本仓库：`lib/forge/*-events.js`、`lib/core/ticket-logic.js`、`lib/core/router.js`、`docs/research/stage3-git-platforms.md`。
+
+> 更新（2026-12-24，issue #123）：已关闭的 Issue 与已合并/已关闭的 PR 属于终态，不再进入 `tracked`，也不再请求其 reviews / approvals / checks / statuses；各工作区现在并行轮询（同一工作区不重叠）。见 ADR 0005 §7–§8。
