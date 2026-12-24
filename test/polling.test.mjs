@@ -278,9 +278,121 @@ test('poller: tracked PRs are passed to the forge for reviews/checks', async () 
   const poller = createEventPoller({ repo, forgeFor: () => forge, ingest: async () => {}, now: () => Date.parse('2026-12-19T00:06:00.000Z') })
   await poller.poll()
   assert.deepEqual(seen.tracked.prs, [
-    { number: 6, headSha: 'sha-1', internal: true },
-    { number: 7, headSha: '', internal: false },
+    { number: 6, headSha: 'sha-1', internal: true, state: 'waiting_external', externalState: 'open' },
+    { number: 7, headSha: '', internal: false, state: 'tracking', externalState: 'open' },
   ])
+})
+
+test('poller: trackedFor drops terminal Issues and PRs and keeps open and processed Issues', async () => {
+  const binding = { workspaceId: 'w1', enabled: true, project: { forge: 'github', repository: 'o/r' }, policy: {} }
+  const ticket = (objectType, number, extra) => ({
+    ticketId: `t${number}`, workspaceId: 'w1', objectType, number, repository: 'o/r', source: { kind: 'external' }, ...extra,
+  })
+  const repo = await fakeRepo(binding, {
+    tickets: {
+      'w1|o/r|issue|1': ticket('issue', 1, { state: 'closed', externalState: 'closed' }),
+      'w1|o/r|issue|2': ticket('issue', 2, { state: 'tracking', externalState: 'open' }),
+      'w1|o/r|issue|3': ticket('issue', 3, { state: 'processed', externalState: 'open' }),
+      'w1|o/r|issue|4': ticket('issue', 4, { state: 'closed', externalState: 'open' }),
+      'w1|o/r|pr|6': ticket('pr', 6, { state: 'closed', externalState: 'merged', source: { kind: 'run' } }),
+      'w1|o/r|pr|7': ticket('pr', 7, { state: 'closed', externalState: 'closed', source: { kind: 'run' } }),
+      'w1|o/r|pr|8': ticket('pr', 8, { state: 'closed', externalState: 'open', source: { kind: 'run' } }),
+      'w1|o/r|pr|9': ticket('pr', 9, { state: 'waiting_external', externalState: 'open', source: { kind: 'run' }, headSha: 'sha-9' }),
+      'w1|o/r|pr|10': ticket('pr', 10, { state: 'tracking', externalState: 'open', source: { kind: 'external' } }),
+    },
+    poll_state: [{ workspaceId: 'w1', since: '2026-12-19T00:05:00.000Z', bootstrappedAt: BASE, updatedAt: BASE }],
+  })
+  let seen
+  const forge = {
+    async pollChanges(repository, options) {
+      seen = options
+      return { objects: [], comments: [], reviews: [], checks: [] }
+    },
+  }
+  const poller = createEventPoller({ repo, forgeFor: () => forge, ingest: async () => {}, now: () => Date.parse('2026-12-19T00:06:00.000Z') })
+  await poller.poll()
+  assert.deepEqual(seen.tracked.objects, [
+    { objectType: 'issue', number: 2 },
+    { objectType: 'issue', number: 3 },
+    { objectType: 'pr', number: 9 },
+    { objectType: 'pr', number: 10 },
+  ])
+  assert.deepEqual(seen.tracked.prs, [
+    { number: 9, headSha: 'sha-9', internal: true, state: 'waiting_external', externalState: 'open' },
+    { number: 10, headSha: '', internal: false, state: 'tracking', externalState: 'open' },
+  ])
+})
+
+test('poller: Workspaces poll in parallel; a slow or failing workspace does not block another', async () => {
+  const binding = (workspaceId) => ({ workspaceId, enabled: true, project: { forge: 'github', repository: `o/${workspaceId}` }, policy: {} })
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('slow', binding('slow'))
+  await repo.bindings.put('fast', binding('fast'))
+  await repo.bindings.put('broken', binding('broken'))
+  for (const workspaceId of ['slow', 'fast', 'broken']) {
+    await repo.poll_state.put(workspaceId, { workspaceId, since: '2026-12-19T00:05:00.000Z', bootstrappedAt: BASE, updatedAt: BASE })
+  }
+  let releaseSlow
+  const slowGate = new Promise(resolve => { releaseSlow = resolve })
+  const calls = []
+  const forgeFor = (b) => ({
+    async pollChanges(repository) {
+      calls.push(repository)
+      if (repository === 'o/slow') await slowGate
+      if (repository === 'o/broken') throw new Error('boom')
+      return { objects: [], comments: [], reviews: [], checks: [] }
+    },
+  })
+  const clock = Date.parse('2026-12-19T00:06:00.000Z')
+  const poller = createEventPoller({
+    repo, forgeFor, ingest: async () => {}, now: () => clock, intervalMs: 60000,
+  })
+
+  const waitFor = async (condition) => {
+    for (let i = 0; i < 100 && !condition(); i += 1) await new Promise(resolve => setImmediate(resolve))
+    assert.ok(condition(), 'condition not reached')
+  }
+  const current = new Date(clock).toISOString()
+  const first = poller.poll()
+  // Let the fast and broken workspaces finish while the slow one is still running.
+  await waitFor(() => repo.poll_state.get('fast').since === current && repo.poll_state.get('broken').failures === 1)
+  assert.equal(repo.poll_state.get('slow').since, '2026-12-19T00:05:00.000Z')
+
+  // A second tick while the first round is still open must not overlap the
+  // slow workspace (still running) but may poll the finished ones again.
+  const second = poller.poll()
+  await waitFor(() => calls.filter(r => r === 'o/fast').length === 2)
+  assert.equal(calls.filter(r => r === 'o/slow').length, 1)
+
+  releaseSlow()
+  await Promise.all([first, second])
+  assert.equal(repo.poll_state.get('slow').since, current)
+})
+
+test('poller: a closed Issue excluded from tracked still reopens when the platform lists it as open', async () => {
+  const binding = { workspaceId: 'w1', enabled: true, project: { forge: 'github', repository: 'o/r' }, policy: {} }
+  const repo = await fakeRepo(binding, {
+    tickets: {
+      'w1|o/r|issue|1': { ticketId: 't1', workspaceId: 'w1', objectType: 'issue', number: 1, repository: 'o/r', state: 'closed', externalState: 'closed', source: { kind: 'external' } },
+    },
+    poll_state: [{ workspaceId: 'w1', since: '2026-12-19T00:05:00.000Z', bootstrappedAt: BASE, updatedAt: BASE }],
+  })
+  repo.poll_snapshots.put('w1|issue|1', { workspaceId: 'w1', objectType: 'issue', number: 1, state: 'closed', labels: [], title: 'fix', body: 'body', actor: 'alice', createdAt: '2026-12-18T00:00:00.000Z', updatedAt: '2026-12-18T01:00:00.000Z' })
+  let seen
+  const forge = {
+    async pollChanges(repository, options) {
+      seen = options
+      return {
+        objects: [issue({ number: 1, state: 'open', updatedAt: '2026-12-19T00:05:30.000Z' })],
+        comments: [], reviews: [], checks: [],
+      }
+    },
+  }
+  const events = []
+  const poller = createEventPoller({ repo, forgeFor: () => forge, ingest: async (b, e) => { events.push(e) }, now: () => Date.parse('2026-12-19T00:06:00.000Z') })
+  await poller.poll()
+  assert.deepEqual(seen.tracked.objects, [])
+  assert.deepEqual(events.map(e => e.kind), ['issue_reopened'])
 })
 
 test('poll events: label order alone is not a change; an approval in the same poll as a push is not lost', () => {
