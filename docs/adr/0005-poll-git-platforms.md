@@ -1,6 +1,7 @@
 # ADR 0005 — Stage 4: poll Git platforms instead of receiving webhooks
 
 Date: 2026-12-19 · Status: accepted · Stage: 4 (outbound-only Git event intake)
+Amended: 2026-12-24 (issue #123 — terminal Issues/PRs are no longer tracked or queried; workspaces poll in parallel with one in-flight poll per workspace)
 
 ## Context
 
@@ -37,18 +38,33 @@ the platform, not wait to be called.
 5. **Platform fetch shapes** (`lib/forge/{github,gitlab,gitea}.js`):
    - GitHub: `GET /repos/{o}/{r}/issues?state=all&since=…` (PRs flagged by `pull_request`, then
      `/pulls/{n}` for head/merge facts), `/issues/comments?since=…`, `/pulls/comments?since=…`,
-     `/pulls/{n}/reviews` and `/commits/{sha}/check-runs` + `/commits/{sha}/status` for tracked
-     internal PRs. Uses the existing `gh` login; check runs are not available to fine-grained
+     `/pulls/{n}/reviews` and `/commits/{sha}/check-runs` + `/commits/{sha}/status` for tracked,
+     non-terminal internal PRs (see §7). Uses the existing `gh` login; check runs are not available to fine-grained
      PATs.
    - GitLab: `/projects/{id}/issues|merge_requests?updated_after=…`, per-object notes (no
      project-wide notes list), `/merge_requests/{iid}/approvals` and
-     `/pipelines?sha=…&updated_after=…` for tracked PRs. `updated_after` is inclusive, hence
+     `/pipelines?sha=…&updated_after=…` for tracked, non-terminal PRs (see §7). `updated_after` is inclusive, hence
      the overlap window. Token needs `api` (writes) / `read_api` (reads).
    - Gitea: `/repos/{o}/{r}/issues?since=…` (PRs included, detail from `/pulls/{n}`),
-     `/issues/comments?since=…`, `/pulls/{n}/reviews`, `/commits/{sha}/statuses`. Token needs
+     `/issues/comments?since=…`, `/pulls/{n}/reviews`, `/commits/{sha}/statuses` for tracked,
+     non-terminal PRs (see §7). Token needs
      `read:issue` + `read:repository` plus write scopes.
 6. **Gitea CI is no longer a gap.** Because CI is read through the API on every poll, a failed
    Gitea CI now produces `pr_check_failed` and can trigger a repair Run.
+7. **Terminal objects are not queried again.** `trackedFor()` only passes non-terminal
+   objects to the ForgePort: a closed Issue (`state === 'closed'` or `externalState === 'closed'`)
+   and a merged/closed PR (`externalState` `merged` / `closed`, or `state === 'closed'`) are
+   dropped from `tracked.objects` and `tracked.prs`. A `processed` Issue is still open and stays
+   tracked. A reopened object reappears through the platform's updated-since list and is tracked
+   again, so `*_reopened` still fires. Each ForgePort's `pollChanges()` also skips the
+   per-PR reviews/approvals/checks/statuses for a terminal PR; late review/check/comment events
+   on a terminal PR could not reopen it under the existing terminal semantics.
+8. **Workspaces poll in parallel, one poll per workspace.** `poll()` starts one in-flight poll
+   per enabled workspace and does not serialize across workspaces: a slow or failing workspace
+   cannot delay the others, and each workspace keeps its own `running` guard, cursor,
+   `failures` and `skipUntil` backoff. A timer tick that arrives while a workspace's previous
+   poll is still in flight skips that workspace only. The store writes (events, snapshots,
+   `poll_state`) are keyed per workspace, so parallel polls cannot cross-contaminate.
 
 ## Consequences
 
@@ -58,8 +74,11 @@ the platform, not wait to be called.
   (`readinessPollMs`) still runs on the same cadence as before.
 - Rate-limit budget: GitHub authenticated 5,000 req/h (304s are free), GitLab.com 2,000
   req/min, self-managed GitLab and Gitea unbounded by default. Reviews/checks are only fetched
-  for tracked internal PRs, so the per-poll cost grows with open tracked PRs, not repository
-  history.
+  for tracked, non-terminal internal PRs, so the per-poll cost grows with open tracked PRs,
+  not repository history.
+- Detection latency stays at the `pollIntervalMs` order even when a workspace has a long
+  history of merged/closed PRs: those PRs no longer cost per-poll API calls, and a slow
+  workspace no longer blocks the poll round of the others.
 - Known limits: GitLab has no project-wide comment feed (comments on untracked Issues are only
   noticed when the Issue itself changes); GitHub `sort=updated` paging can drift (tolerated by
   the overlap window + stable ids); Notifications APIs are not used because none of the three

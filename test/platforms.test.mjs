@@ -178,6 +178,40 @@ test('gitea forge poll: since lists issues/comments, reviews and commit statuses
   assert.deepEqual(result.checks.map(c => [c.checkId, c.conclusion]), [['81', 'failure']])
 })
 
+test('github forge poll: a terminal internal PR is not asked for reviews/check-runs/status', async () => {
+  const calls = []
+  const run = async (argv) => {
+    const path = argv[2] ?? ''
+    calls.push(path)
+    const respond = body => ({ code: 0, stderr: '', stdout: JSON.stringify(body) })
+    if (path.startsWith('repos/o/r/issues?')) return respond([])
+    if (path.startsWith('repos/o/r/issues/comments?')) return respond([])
+    if (path.startsWith('repos/o/r/pulls/comments?')) return respond([])
+    if (path.startsWith('repos/o/r/pulls/7/reviews')) return respond([{ id: 31, state: 'APPROVED', body: 'lgtm', user: { login: 'carol' }, submitted_at: '2026-12-19T00:03:00Z' }])
+    if (path.startsWith('repos/o/r/commits/sha-7/check-runs')) return respond({ check_runs: [{ id: 71, name: 'ci', status: 'completed', conclusion: 'failure', head_sha: 'sha-7', completed_at: '2026-12-19T00:04:00Z' }] })
+    if (path.startsWith('repos/o/r/commits/sha-7/status')) return respond({ statuses: [{ id: 72, context: 'legacy', state: 'success', updated_at: '2026-12-19T00:05:00Z' }] })
+    return respond({})
+  }
+  const forge = createGithubForge(run)
+  const since = '2026-12-19T00:00:00.000Z'
+  const result = await forge.pollChanges('o/r', {
+    since,
+    tracked: {
+      prs: [
+        { number: 5, headSha: 'sha-5', internal: true, state: 'closed', externalState: 'merged' },
+        { number: 6, headSha: 'sha-6', internal: true, state: 'closed', externalState: 'closed' },
+        { number: 7, headSha: 'sha-7', internal: true, state: 'waiting_external', externalState: 'open' },
+      ],
+    },
+  })
+  assert.ok(!calls.some(path => path.includes('/pulls/5/') || path.includes('/pulls/6/') || path.includes('sha-5') || path.includes('sha-6')))
+  assert.ok(calls.some(path => path.startsWith('repos/o/r/pulls/7/reviews')))
+  assert.ok(calls.some(path => path.startsWith('repos/o/r/commits/sha-7/check-runs')))
+  assert.ok(calls.some(path => path.startsWith('repos/o/r/commits/sha-7/status')))
+  assert.deepEqual(result.reviews.map(r => r.reviewId), [31])
+  assert.deepEqual(result.checks.map(c => c.checkId), ['71', '72'])
+})
+
 test('github forge poll: issues+PR snapshots, comments, reviews and checks via gh', async () => {
   const calls = []
   const run = async (argv) => {
