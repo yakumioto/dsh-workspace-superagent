@@ -213,7 +213,7 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 外部 PR ticket 在一个固定在所评审 commit 的独立树（detached tree）上评审，拥有与普通 Worker 相同的完整权限和工具；评审应该做什么、不该做什么由 `prompts.review` 规定。评审事件永远不会授予该分支的写权限。
 
-就绪轮询同样检查启用了 `reviewExternalPr` 的工作区里的打开外部 PR：当它与其 base 分支存在冲突，或落后于 base（`behindBase`）时，插件不改动分支、也不为它启动 Run，而是以 PR 评论通知作者合入最新 base 分支并解决冲突（评论指出目标分支名称，如 `main`）。评论经 CallIntent 账本记录（`superagent_external_pr_comment`），按 `(PR, head, base)` 去重：同一 `(head, base)` 重复轮询不会再发；新的 head 或新的 base 会再次提示。评审通过后 base 前进导致冲突也会得到提示；草稿 PR 不提示。冲突解决（新 head）后已有的 `pr_synchronized` 事件会重新触发只读评审。
+就绪轮询同样检查启用了 `reviewExternalPr` 的工作区里的打开外部 PR：当它与其 base 分支存在冲突，或落后于 base（`behindBase`）时，插件不改动分支、也不为它启动 Run，而是以 PR 评论通知作者合入最新 base 分支并解决冲突（评论指出目标分支名称，如 `main`）。评论经 CallIntent 账本记录（`superagent_external_pr_comment`），只按 `(PR, head)` 去重：同一 head 上无论 base 前进多少次、或状态在冲突与落后之间切换，都只提示一次；只有 PR 有了新的 commit（head 变化）且仍然冲突或落后时才再次提示。评审通过后 base 前进导致冲突也会得到提示；草稿 PR 不提示。冲突解决（新 head）后已有的 `pr_synchronized` 事件会重新触发只读评审。
 
 评审 Run 结束时，插件根据 Run 报告自动在 PR 上发布一条评审结论评论（无需 Worker 自己调用 `superagent_comment`）：评论写明被评审的 commit、结论（通过 / 有问题 / 等待信息）、报告摘要要点，有发现时列出具体意见与后续修改指引，PR 之后又推送新 commit 时注明评审的是哪个 commit；通过时也发一条简短的通过结论。该评论经 CallIntent（`superagent_review_comment`，带 `expectedExternal` 与 `runId`）记录，同一 PR 同一 commit 且结论摘要相同的评论只发一次，再次评审新 commit 会发新的结论评论；该 CallIntent 的 `commentId` 同时用于 `self-event` 回显抑制，插件自己的评审评论不会触发新的评审 Run。评审 Run 仍然只发评论，不获得分支写权限。
 
