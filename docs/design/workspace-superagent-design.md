@@ -434,7 +434,7 @@ RunRunner：
 外部 PR 只读审查；事件去重/乱序、并发锁、重启恢复、回执丢失、失败上限、目录回收。对应 AT-04/06/07/08/10/11/12/13/14/16。
 
 > **状态（2026-12-19）**：**已实现并通过隔离集成验证**。决策见 `docs/adr/0002-stage2-review-and-recovery.md`；证据见 `experiments/stage2/README.md`（mock LLM + 假 `gh` + 本地签名 webhook，隔离 `DSH_HOME`）与 `test/stage2.test.mjs`：
-> - 外部 PR 审查：detached `.worktrees/pr-<n>` 固定待审提交；2026-12-20 起与 work Run 一样以 `danger-full-access` 运行、工具集完整，审查行为由 `prompts.review` 配置文本说明（ADR 0006）。
+> - 外部 PR 审查：detached `.worktrees/pr-<n>` 固定待审提交；2026-12-20 起与 work Run 一样以 `danger-full-access` 运行、工具集完整，审查行为由 `prompts.review` 配置文本说明（ADR 0006）。评审 Run 结束时插件依据 Run 报告自动在 PR 上发布一条评审结论评论（被评审 commit、结论、摘要与发现；`superagent_review_comment` CallIntent 去重并抑制回显），不依赖 Worker 自行调用 `superagent_comment`。
 > - 来源判定：已确认的 `superagent_create_pr` CallIntent 回执，**或** PR `headRef` 等于本工作区某个 work Run 的 `branch`（Worker 直接用 `gh pr create` 开 PR 的情形），使 PR Ticket `source.kind='run'`；事件先到、回执未落时标 `provenance-unknown` 挂起而不误开审查；回执到达后归并同一 Ticket；正文 Issue 引用只建上下文链接。
 > - 事件：delivery 重放为 duplicate；ISO 时间戳按同类比较，旧提交的 CI 失败与同 head 的 synchronize 被识别为过时；自身评论按 CallIntent `commentId` 抑制。
 > - 锁与并发：Ticket/分支锁覆盖 `queued`+`running`，`maxConcurrency` 改为排队而非拒绝（观测到 2 并发）；Run 结束时该 Ticket 的挂起事件合并为下一轮 Run。

@@ -76,9 +76,11 @@ test('admission: an external PR opened by the bot login still gets a read-only r
   assert.equal(decision.admit, true)
   // Review triggers are review-only: never a write or follow-up Run.
   assert.equal(evaluateAdmission({ ticket: external, event: { ...opened, kind: 'pr_review_submitted' }, policy, selfLogin: 'bot' }).reason, 'external-pr')
-  // An external PR is still review-only: a comment never admits a Run on it.
+  // An external PR is still review-only: a comment never admits a Run on it;
+  // the plugin's own comment (by commentId) is recognised as a self-event echo.
   const echo = { ...opened, kind: 'pr_comment', commentId: 8 }
-  assert.equal(evaluateAdmission({ ticket: external, event: echo, policy, externalIds: new Set(['comment:8']) }).reason, 'external-pr')
+  assert.equal(evaluateAdmission({ ticket: external, event: echo, policy, externalIds: new Set(['comment:8']) }).reason, 'self-event')
+  assert.equal(evaluateAdmission({ ticket: external, event: echo, policy }).reason, 'external-pr')
 })
 
 test('admission: an internal PR still suppresses the bot login as its own event', () => {
