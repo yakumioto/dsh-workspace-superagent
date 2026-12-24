@@ -1143,7 +1143,7 @@ test('service: a pending comment survives a newer label event when pending event
   assert.equal(service.repo.eventOf('w1', 'poll-c').status, 'handled')
 })
 
-test('readiness watcher: a conflicting external PR gets one comment per (head, base) and no Run', async () => {
+test('readiness watcher: a conflicting external PR gets one comment per head and no Run', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)
@@ -1178,16 +1178,16 @@ test('readiness watcher: a conflicting external PR gets one comment per (head, b
   await watcher.poll()
   assert.equal(forge.calls.comments.length, 1)
 
-  // A new base commit asks again.
+  // A new base commit while the head is unchanged does not ask again.
   facts = { ...facts, baseRefOid: 'base-2' }
   await watcher.poll()
-  assert.equal(forge.calls.comments.length, 2)
+  assert.equal(forge.calls.comments.length, 1)
 
-  // A new head while still conflicting asks again too.
+  // A new head while still conflicting asks again.
   facts = { ...facts, headRefOid: 'head-2', baseRefOid: 'base-2' }
   await repo.tickets.put(pr.ticketId, { ...repo.tickets.get(pr.ticketId), headSha: 'head-2' })
   await watcher.poll()
-  assert.equal(forge.calls.comments.length, 3)
+  assert.equal(forge.calls.comments.length, 2)
   assert.equal(ingested.length, 0)
   assert.equal(forge.calls.labels.length, 0)
 })
@@ -1226,4 +1226,56 @@ test('readiness watcher: an external PR behind its base gets a comment and revie
   })
   await watcher.poll()
   assert.equal(forge.calls.comments.length, 1)
+})
+
+test('readiness watcher: an external PR is notified once per head, not per base move or conflict/behind switch', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.source = { kind: 'external', actor: 'alice' }
+  pr.headSha = 'head-1'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  let current = {
+    number: 9, state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u',
+    headRefOid: 'head-1', baseRefOid: 'base-1', headRefName: 'docs/x', baseRefName: 'main', behindBase: true,
+  }
+  const forge = {
+    calls: { comments: [] },
+    async viewPr() { return current },
+    async comment(repoArg, number, body, opts) { this.calls.comments.push({ number, body, opts }); return { id: 2, url: 'c2' } },
+  }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker })
+
+  // Same head, base moves twice: only one comment.
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 1)
+  current = { ...current, baseRefOid: 'base-2' }
+  await watcher.poll()
+  current = { ...current, baseRefOid: 'base-3' }
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 1)
+
+  // The same head switching from behind to conflict does not comment again.
+  current = { ...current, behindBase: false, hasConflicts: true }
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 1)
+
+  // A new head that is still stale asks again.
+  await repo.tickets.put(pr.ticketId, { ...repo.tickets.get(pr.ticketId), headSha: 'head-2' })
+  current = { ...current, headRefOid: 'head-2', hasConflicts: false, behindBase: true }
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 2)
+  assert.match(forge.calls.comments[1].body, /behind/i)
+
+  // A new head that is clean is not commented on; a conflict on it comments once.
+  await repo.tickets.put(pr.ticketId, { ...repo.tickets.get(pr.ticketId), headSha: 'head-3' })
+  current = { ...current, headRefOid: 'head-3', behindBase: false, hasConflicts: false }
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 2)
+  current = { ...current, hasConflicts: true }
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 3)
+  assert.match(forge.calls.comments[2].body, /conflict/i)
 })
