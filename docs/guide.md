@@ -6,7 +6,7 @@
 
 将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Run 和待人工评审的 Pull Request。
 
-这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.1 <0.5.0-0`（当前开发与运行宿主为 0.3.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每个 IM 对话（工作区 × 机器人 × 会话）长期复用一个 Session，每条消息恢复它、本轮结束后只销毁 Agent；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
+这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.1 <0.5.0-0`（当前开发与运行宿主为 0.4.0-alpha.1）。一个 DSH 工作区对应一个 Git 项目：每个 IM 对话（工作区 × 机器人 × 会话）长期复用一个 Session，每条消息恢复它、本轮结束后只销毁 Agent；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
 
 核心流程与能力：
 
@@ -247,11 +247,7 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 
 ### 配置页
 
-bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它把同一个 **工作区 SuperAgent** 页面注册在三处，均使用 id `workspace-superagent`：
-
-- 作为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15）：页面显示标签栏：**总览**（服务状态、按工作区合并展示的 IM 机器人）、**工作区**（工作区卡片与添加工作区）和**设置**（插件更新、轮询间隔、自动归档与提示词）；各标签共用同一份草稿，底部保存/放弃栏始终可见；点击侧边栏入口打开时不会绑定 Session；
-- 作为设置区块（`settings.section`，顺序 30，带导航图标），不带标签页同时显示状态和配置；
-- 在插件页的 bundle 页面中，复用设置区块的入口。
+bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它把 **工作区 SuperAgent** 页面注册为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15，均使用 id `workspace-superagent`），这是唯一入口；DSH 设置页中不再有重复区块。页面显示标签栏：**总览**（服务状态、按工作区合并展示的 IM 机器人）、**工作区**（工作区卡片与添加工作区）和**设置**（插件更新、轮询间隔、自动归档与提示词）；各标签共用同一份草稿，底部保存/放弃栏始终可见；点击侧边栏入口打开时不会绑定 Session。
 
 页面功能：
 
@@ -262,7 +258,7 @@ bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它�
 - 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；
 - 从 DSH 模型目录（`ctx.remote.models.catalog()`，与 DSH 自己的模型选择器相同）选择模型覆盖：一个按 provider 分组的单项下拉列表，含「跟随宿主默认」空选项（移除 `model` 键），所选模型提供推理强度时还有推理强度下拉；选择“默认”会清除 `reasoningEffort` 以使用模型默认值。已保存但不在目录中的 provider/model 仍保持选中并在保存时保留，同时给出警告；目录或某个 provider 的部分无法读取时页面会提示并保留已保存的值；
 - 用 revision 哈希保护保存操作，并显示 schema/冲突错误；
-- 在设置的**插件更新**区块：Git 安装显示已安装与最新 commit，npm 安装显示当前与最新版本；还有最近检查时间，有可用更新时显示新版本和更新说明（Git 安装取已安装到最新 commit 之间的 GitHub Release notes，没有 Release 时使用 commit 摘要），以及**检查更新**和**立即更新**（见[更新](#更新)）。
+- 在**设置**标签页的**插件更新**区块：Git 安装显示已安装与最新 commit，npm 安装显示当前与最新版本；还有最近检查时间，有可用更新时显示新版本和更新说明（Git 安装取已安装到最新 commit 之间的 GitHub Release notes，没有 Release 时使用 commit 摘要），以及**检查更新**和**立即更新**（见[更新](#更新)）。
 
 IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框）用于解绑。移除工作区行会在下次启动时禁用其持久绑定（ticket 与 Run 历史保留）；移除机器人会删除其持久化机器人记录及该工作区的授权和授权码，因此它会立即从概览中消失。重命名工作区的 `botId` 会替换旧的机器人记录并保留授权。在两个工作区中绑定相同 platform + `botId` 仍会被拒绝。页面不展示的字段（`ghCommand`，以及模型的 `reasoningEffort`）会保留原始行中的值。
 
@@ -326,7 +322,7 @@ npm run check   # 语法检查、单元测试与 lint
 
 CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）在所有运行中校验顶层 `VERSION` 与 `package.json` 的 `version` 一致；在 Pull Request 上还会校验 PR 的 `VERSION` 严格高于 `origin/<baseRef>:VERSION` 与最新的 `vX.Y.Z` tag（无 tag 时按 v0.0.0），不满足时失败并输出当前版本、基线版本与最新 tag，便于 `pr_check_failed` 流程的 Worker 据此修复；`release/vX.Y.Z` 版本同步分支豁免，`publish` 的 push 运行保持只做一致性校验。为此 `test` 任务以完整历史检出 PR head，并拉取 base 分支与 tags。
 
-同一个工作流还有一个 `dsh-compat` 矩阵任务，在 Docker 中验证插件对 DSH `0.2.2-rc.1`、`0.2.2-rc.2`、`0.2.2-rc.3`、`0.2.2-rc.4`、`0.2.2-rc.5`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4` 共 9 个版本的兼容性。`smanx/deepseek-harness` 没有 0.2.2 / 0.3.0 的稳定 tag，因此使用对应的 `devtools-min-<version>` 变体（同一 DSH 版本，另带 `dsh plugin add` 所需的 pnpm）。每个版本在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
+同一个工作流还有一个 `dsh-compat` 矩阵任务，在 `ubuntu-latest` 上用 `actions/setup-node` 安装 Node 24，验证插件对 DSH `0.2.2-rc.1`、`0.2.2-rc.5`、`0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-alpha.1` 共 5 个版本的兼容性：每条版本线只测最低与最高版本，并加上当前开发与运行宿主 `0.4.0-alpha.1`。每个矩阵任务先用 `npm install -g @deepseek-ai/dsh@<version> pnpm` 从 npm 安装该精确版本的 DSH 及 `dsh plugin add` 所需的 pnpm，再通过 `DSH_COMPAT_SOURCE`、`DSH_COMPAT_LOGS` 指定检出目录与日志目录后运行 `.github/scripts/dsh-compat.sh`。该脚本校验 `dsh --version` 与矩阵版本一致，在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
 
 推送到 `main` 时，同一个工作流的 `publish` 任务在 `test` 与 `dsh-compat` 都成功后运行（Pull Request 不发布）。它先校验顶层 `VERSION` 与 `package.json` 的 `version` 一致（`npm run version:check`），再查询 npm 上是否已有同一版本：已存在则跳过，否则通过 npm Trusted Publishing（OIDC，`id-token: write`）执行 `npm publish --access public --provenance`。首次发布需要维护者完成：包在 npm 上尚不存在时无法配置 Trusted Publisher，先在本地对发布版本执行 `npm publish --access public`，再在 npmjs.com 该包的设置里登记 Trusted Publisher（仓库 `yakumioto/dsh-workspace-superagent`，工作流文件名 `ci.yml`）。之后每次合并到 `main` 且提升 `VERSION` 都会自动发布新版本；同一版本不会重复发布。插件自身的合并后发布流程照常创建 `vX.Y.Z` tag 与 GitHub Release。
 

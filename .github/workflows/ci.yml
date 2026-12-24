@@ -42,34 +42,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # smanx/deepseek-harness publishes no stable 0.2.2/0.3.0 tags; the
-        # devtools-min variants carry the same DSH version plus pnpm, which
-        # `dsh plugin add` requires.
+        # Each DSH release line is verified at its lowest and highest
+        # prerelease, plus the current development and runtime host.
+        # DSH is installed from npm on the runner, so every matrix version
+        # follows the same path.
         dsh:
           - 0.2.2-rc.1
-          - 0.2.2-rc.2
-          - 0.2.2-rc.3
-          - 0.2.2-rc.4
           - 0.2.2-rc.5
           - 0.3.0-rc.1
-          - 0.3.0-rc.2
-          - 0.3.0-rc.3
-          - 0.3.0-rc.4
+          - 0.3.0-rc.5
+          - 0.4.0-alpha.1
     steps:
       - uses: actions/checkout@v7
-      - name: Verify plugin in smanx/deepseek-harness:devtools-min-${{ matrix.dsh }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install DSH ${{ matrix.dsh }} and pnpm
+        run: npm install --global --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}" pnpm
+      - name: Verify plugin with DSH ${{ matrix.dsh }}
         env:
           DSH_VERSION: ${{ matrix.dsh }}
+          DSH_COMPAT_SOURCE: ${{ github.workspace }}
           DSH_COMPAT_LOGS: ${{ runner.temp }}/dsh-compat-${{ matrix.dsh }}
         run: |
-          mkdir -p "$DSH_COMPAT_LOGS"
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/src:ro" \
-            -v "$DSH_COMPAT_LOGS:/logs" \
-            -e DSH_VERSION \
-            --entrypoint bash \
-            "smanx/deepseek-harness:devtools-min-${DSH_VERSION}" \
-            /src/.github/scripts/dsh-compat.sh
+          bash .github/scripts/dsh-compat.sh
       - name: Upload compatibility logs on failure
         if: failure()
         uses: actions/upload-artifact@v7

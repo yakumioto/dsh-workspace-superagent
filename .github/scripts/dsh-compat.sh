@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Compatibility check run inside smanx/deepseek-harness:devtools-min-<version>.
-# Installs this checkout into a fresh web profile, starts DSH web, and verifies
-# that the plugin loaded and its configuration RPC answers.
+# Compatibility check run on the CI runner, where the matrix DSH version is
+# installed globally from npm. Installs this checkout into a fresh web profile,
+# starts DSH web, and verifies that the plugin loaded and its configuration RPC
+# answers. DSH_COMPAT_SOURCE and DSH_COMPAT_LOGS select the checkout and the
+# log directory.
 set -euo pipefail
 
 expected="${DSH_VERSION:?DSH_VERSION is required}"
-src="${DSH_COMPAT_SOURCE:-/src}"
-logs="${DSH_COMPAT_LOGS:-/logs}"
+src="${DSH_COMPAT_SOURCE:-$(cd "$(dirname "$0")/../.." && pwd)}"
+logs="${DSH_COMPAT_LOGS:-${TMPDIR:-/tmp}/dsh-compat-logs}"
 mkdir -p "$logs"
 
 export DSH_HOME="${DSH_HOME:-/tmp/dsh-home}"
@@ -22,8 +24,8 @@ fail() {
 }
 
 actual="$(dsh --version | tail -n 1 | tr -d '\r')"
-echo "DSH version in image: $actual (expected $expected)"
-[ "$actual" = "$expected" ] || fail "image DSH version $actual does not match $expected"
+echo "Installed DSH version: $actual (expected $expected)"
+[ "$actual" = "$expected" ] || fail "installed DSH version $actual does not match $expected"
 
 echo "Installing the plugin into a fresh web profile..."
 if ! dsh plugin --profile web add "file:$src" >"$install_log" 2>&1; then
