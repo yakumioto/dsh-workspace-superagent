@@ -85,6 +85,19 @@ async function makeService(config, { tables, adapters } = {}) {
           },
         }
       },
+      resume: async ({ resumeSessionId }) => {
+        const id = resumeSessionId
+        const agent = makeAgent(id)
+        live.set(id, agent)
+        return {
+          agent,
+          dispose: async () => {
+            disposed.push(id)
+            live.delete(id)
+            emit('session/disposed', agent.session)
+          },
+        }
+      },
     },
     workingDirectory: { get: () => undefined, set: async () => {} },
     agentPresets: { list: async () => [], mount: async () => {} },

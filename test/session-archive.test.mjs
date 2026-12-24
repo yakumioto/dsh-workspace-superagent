@@ -47,8 +47,10 @@ function makeHarness({
   }
   const tickets = new Map()
   const runs = new Map()
+  const imConversations = new Map()
   const repo = {
-    tickets, runs, runOf: id => runs.get(id),
+    tickets, runs, imConversations, runOf: id => runs.get(id),
+    allImConversations: () => [...imConversations.values()],
     managedSessions: {
       get: sessionId => records.get(sessionId),
       put: async (sessionId, value) => { records.set(sessionId, value) },
@@ -70,7 +72,7 @@ function makeHarness({
     },
   })
   return {
-    archive, records, archived, archiveCalls, hostSessions, hostTimes, timers, tickets, runs,
+    archive, records, archived, archiveCalls, hostSessions, hostTimes, timers, tickets, runs, imConversations,
     unrefs: () => unrefCalled, clears: () => cleared,
   }
 }
@@ -239,4 +241,20 @@ test('an open internal PR protects its current development Session until merge',
   assert.deepEqual(await h.archive.tick(), ['original'])
   pr.externalState = 'merged'
   assert.deepEqual(await h.archive.tick(), ['replacement'])
+})
+
+test('an IM conversation Session is protected until its binding is replaced', async () => {
+  let now = Date.parse('2026-12-23T00:00:00.000Z')
+  const h = makeHarness({ now: () => now })
+  await h.archive.record({ sessionId: 'im-session' })
+  h.imConversations.set('w1|dingtalk|b1|dm|c1', { conversationKey: 'w1|dingtalk|b1|dm|c1', sessionId: 'im-session' })
+  now += 25 * HOUR
+  assert.deepEqual(await h.archive.tick(), [])
+
+  // /new replaced the binding, so the old Session is idle again and archived.
+  h.imConversations.set('w1|dingtalk|b1|dm|c1', { conversationKey: 'w1|dingtalk|b1|dm|c1', sessionId: 'new-session' })
+  assert.deepEqual(await h.archive.tick(), ['im-session'])
+  await h.archive.record({ sessionId: 'new-session' })
+  now += 25 * HOUR
+  assert.deepEqual(await h.archive.tick(), [])
 })

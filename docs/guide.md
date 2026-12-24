@@ -6,7 +6,7 @@
 
 将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Run 和待人工评审的 Pull Request。
 
-这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.1 <0.4.0-0`（当前开发与运行宿主为 0.3.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每条 IM 消息由一个新的临时 Session 处理，本轮结束后即销毁；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
+这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.1 <0.4.0-0`（当前开发与运行宿主为 0.3.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每个 IM 对话（工作区 × 机器人 × 会话）长期复用一个 Session，每条消息恢复它、本轮结束后只销毁 Agent；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
 
 核心流程与能力：
 
@@ -132,14 +132,14 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 - 私聊消息（`conversationType === '1'`）授权其发送者（`senderStaffId`）。
 - 群消息（`conversationType === '2'`）授权整个群（`conversationId`，以 `conversationTitle` 标注）。
 - 授权码短期有效（10 分钟）、一次性使用、持久化在存储域中；未过期时对同一目标复用。
-- 操作者在配置页对应工作区的授权区域输入授权码（仅所有者可调用的管理 RPC `authorize`，带该工作区的 `workspaceId`）；授权按工作区保存，因此重命名机器人会保留授权，也可以逐条撤销（`revokeGrant`，带同一 `workspaceId`）。授权只作用于所属工作区：其他工作区的机器人不会放行同一用户或群。已授权的用户或群发来下一条消息时，会立即交给一个新的临时 Session 处理。
+- 操作者在配置页对应工作区的授权区域输入授权码（仅所有者可调用的管理 RPC `authorize`，带该工作区的 `workspaceId`）；授权按工作区保存，因此重命名机器人会保留授权，也可以逐条撤销（`revokeGrant`，带同一 `workspaceId`）。授权只作用于所属工作区：其他工作区的机器人不会放行同一用户或群。已授权的用户或群发来下一条消息时，会立即交给该对话的 Session 处理（首次则新建）。
 - 从配置中移除机器人（解绑或移除工作区行）会删除其持久化机器人记录及该工作区的授权和授权码；重命名 `botId` 会替换记录并保留授权。
 
 ## 功能介绍
 
 ### IM 入站（DingTalk Stream）
 
-每个启用的 DingTalk 机器人通过 `dingtalk-stream` 连接，使用帧的 `headers.messageId` 同步 ACK Stream 帧，并按该 key 持久去重；检查工作区的授权（对未授权目标签发或复用配对码），然后为每条已授权消息创建临时 Session 处理。
+每个启用的 DingTalk 机器人通过 `dingtalk-stream` 连接，使用帧的 `headers.messageId` 同步 ACK Stream 帧，并按该 key 持久去重；检查工作区的授权（对未授权目标签发或复用配对码），然后为每条已授权消息在所属对话的 Session 中处理。
 
 ### IM 入站（微信 iLink）
 
@@ -149,9 +149,9 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 
 插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建或恢复 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
 
-每条已授权的 IM 消息都由一个新的临时 Session 处理。它在首个 `turn/start` 之后加入所属 Workspace 的会话成员列表（创建时保持非成员，避免空白 Session 被 GUI「新会话」复用），标题为 `问答 · <消息摘要> · <短 id>`（短 id 取自入站消息 key 的哈希前 4 位，整体按 80 字节截断且始终保留短 id），因此每条消息的 Session 都可在工作区会话列表中区分；绑定上也不保存会话 id。回答结束后插件不会自动归档该 Session：它只在 `turn/end` 后 `dispose`（释放 Agent、保留日志与消息），仍保持未归档并留在工作区的会话列表中；只有操作者开启可选自动归档且该 Session 超过 24 小时未活动时才会按下方规则归档。同一会话（工作区 + 机器人 + `conversationId`）的消息按到达顺序串行处理，不同会话可以并行。新 Session 的 prompt 会附上一个有界的「最近对话」块——同一会话最近的入站消息、已发送的回复以及这些消息创建的 Issue（最多 20 条、总计约 4000 字符，并标注为插件记录的历史而非用户指令）——对话连续性由此提供，不依赖长期 Session 的历史。
+同一个 IM 对话（`workspaceId|platform|botId|conversationType|conversationId`）长期复用同一个 Session：首次收到授权消息时创建 Session，并把「对话 ↔ Session」绑定持久化在存储域的 `im_conversations` 表（含 Session id 与当前话题标题）；后续每条消息经 `ctx.agents.resume` 恢复它，只投递当前用户消息、发送者与会话信息、`inboundKey`、最新基础分支快照与行为约束，不再注入任何历史块。本轮 `turn/end` 后插件只 `dispose` Agent（释放内存，保留 Session 及其日志），不创建新 Session。插件重启后按该绑定继续恢复原 Session；Session 已归档、被删除或确认无法恢复时自动新建 Session 并更新绑定；仍被使用的 Session（本进程或其他进程持有）不会被替换，消息保持 `pending` 等待重试且不消耗重试次数。不同用户私聊、不同群聊之间完全隔离；同一对话的消息按到达顺序串行，不同对话可以并行。Session 在首个 `turn/start` 后加入所属 Workspace 的会话成员列表（创建时保持非成员，避免空白 Session 被 GUI「新会话」复用）。标题为 `问答 · <最新话题摘要>`，直接更新原 Session：话题变化时随之更新，「继续」「好的」「就这样做」等没有独立语义的消息保留原话题标题，不含项目名和短 id，沿用 80 字节截断规则；不为此额外发起 LLM 请求，也不覆盖人工重命名。用户在 IM 中发送 `/new` 会解除当前绑定并回复确认，下一条消息开启全新 Session，不继承旧上下文。仍在绑定的 IM 对话 Session 不会被自动归档；被替换或重置后的旧 Session 按下方规则正常归档。
 
-由 IM 消息启动的 Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）并回复（`superagent_reply`）。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.im` 禁止编辑代码或文件、禁止运行开发命令，并把改代码的请求引导为用 `superagent_create_issue` 创建的 Issue，再用 `superagent_reply` 附上 Issue 链接。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。所有临时 Session 的标题统一为 `类型 · 对象 · 摘要 · 短 id`（分隔符固定 ` · `，不带插件名）；类型段说明这次 Session 做什么（不是会话类型）：回答 IM 消息为 `问答 · <问题摘要> · <4 位 hex>`，Issue 的 work Run 为 `问题 · #<N> · <Issue 标题> · <4 位 hex>`，PR 的 work Run 为 `合并 · #<N> · <PR 标题> · <4 位 hex>`，PR review Run 为 `评审 · #<N> · <PR 标题> · <4 位 hex>`，release 版本同步 Run 为 `版本 · v<X.Y.Z> · 版本同步 · <4 位 hex>`；短 id 取自 Run id 或入站 key 的哈希前 4 位。标题总长不超过 80 UTF-8 字节，只截断摘要段并在末尾加 `…`，对象与短 id 始终保留。所有 Session 在首次 turn 时加入对应仓库 Workspace。人类自己的 GUI 会话永远不会用于 IM 投递。
+IM 对话的 Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）并回复（`superagent_reply`）。对话历史、上下文恢复与压缩完全由 DSH 原生 Session 机制管理。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.im` 禁止编辑代码或文件、禁止运行开发命令，并把改代码的请求引导为用 `superagent_create_issue` 创建的 Issue，再用 `superagent_reply` 附上 Issue 链接。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。Run 创建的 Session 标题统一为 `类型 · 对象 · 摘要 · 短 id`（分隔符固定 ` · `，不带插件名）；类型段说明这次 Session 做什么（不是会话类型）：Issue 的 work Run 为 `问题 · #<N> · <Issue 标题> · <4 位 hex>`，PR 的 work Run 为 `合并 · #<N> · <PR 标题> · <4 位 hex>`，PR review Run 为 `评审 · #<N> · <PR 标题> · <4 位 hex>`，release 版本同步 Run 为 `版本 · v<X.Y.Z> · 版本同步 · <4 位 hex>`；短 id 取自 Run id 的哈希前 4 位。IM 对话 Session 的标题为 `问答 · <最新话题摘要>`，不含对象与短 id。标题总长不超过 80 UTF-8 字节，只截断摘要段并在末尾加 `…`，Run 标题的对象与短 id 始终保留。所有 Session 在首次 turn 时加入对应仓库 Workspace。人类自己的 GUI 会话永远不会用于 IM 投递。
 
 每条入站消息持久化在 `inbound` 表，状态为 `pending` / `dispatched` / `done` / `dead`（未授权为 `unauthorized`）。会话创建失败、超时或 turn 以错误结束时会回到 `pending` 并按最多 3 次重试，超过上限标记为 `dead`；turn 正常结束却没有调用 `superagent_reply` 也会标记为 `dead`。进程重启时，遗留的 `dispatched` 消息（没有活跃临时 Session）会回到 `pending` 重试（重试次数已用尽则 `dead`）；`superagent_reply` 按 `inboundKey` 幂等，重试不会重复发送。`status()` 与配置页 RPC 暴露活跃临时 Session 数量及入站 `pending` / `dispatched` / `dead` 计数。
 
@@ -162,7 +162,7 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 - 时间基准：优先读取宿主持久化的 Session 时间戳与事件时间（`sessionQuery.readSession` 的 header `createdAt` 与全部事件 `time`；或活跃 Session 的 header `createdAt`）；宿主信息不可用时退化为插件记录（Session 创建、`turn/start`、`turn/end` 与销毁时的时间）。只有**超过** 24 小时未活动才归档，24 小时内不动。
 - 归档走宿主 `workspaceRegistry.archiveSession(sessionId)`（不带 `stopActivity`）：只把 Session 写入归档集合，不删除 Session 日志、消息或工作区成员资格；归档后可在 GUI 的归档列表中手动取消归档，插件不会在之后的检测中再次自动归档用户已取消归档的 Session。
 - 定时器随插件生命周期启动/停止并 `unref()`；未勾选时不注册任何归档定时器、不产生归档调用，手动触发检测也不会归档任何 Session。重启后不补跑，下一次每小时检测自然生效。
-- 回答结束时的 `dispose` 不是归档（ADR 0014 的临时 Session 生命周期保持不变）；IM 消息对应的 Session 回答后保持未归档，除非操作者开启本开关且它超过 24 小时未活动。
+- 回答结束时的 `dispose` 不是归档（ADR 0014 的临时 Session 生命周期保持不变）；IM 对话 Session 回答后保持未归档。仍在 `im_conversations` 中绑定的 IM 对话 Session 与打开的内部 PR 当前使用的开发 Session 一样被跳过，不会被自动归档；`/new` 或重建后不再绑定的旧 Session 按上面的规则正常归档。
 
 ### Git 轮询
 
@@ -192,14 +192,14 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 
 内部 PR 打开期间，Issue 追补、评审修改、CI 返工、冲突修复、同步基础分支和版本修复都优先通过 `ctx.agents.resume` 恢复创建 PR 的开发会话。插件核对工作区、仓库、分支和 worktree，重新挂载工具并设置工作目录。每轮仍有独立的 Run 和报告，结束后释放 Agent。等待执行的事件沿用现有分支锁和排队规则。
 
-自动归档跳过打开的内部 PR 正在使用的开发会话。若会话已被手动归档，或在投递前无法恢复且没有其他实例占用，插件会新建会话，后续开发沿用该轮正常结束后的替代会话。PR 关闭或合并后不再按该 PR 恢复。IM 问答、外部 PR 评审和发布任务仍各自新建会话。
+自动归档跳过打开的内部 PR 正在使用的开发会话。若会话已被手动归档，或在投递前无法恢复且没有其他实例占用，插件会新建会话，后续开发沿用该轮正常结束后的替代会话。PR 关闭或合并后不再按该 PR 恢复。外部 PR 评审和发布任务仍各自新建会话；IM 对话按对话复用同一个 Session（ADR 0023）。
 
 ### Base 分支同步
 
 插件从不 `pull`、`checkout` 或 `reset` 用户自己的工作区检出（它可能有未提交改动或位于其他分支）；只在需要时经工作区 `proxy` 执行 `git fetch origin <baseBranch>` 更新 `origin/<baseBranch>` 引用：
 
 - **Work Run**：准备 worktree 前总会 fetch（同一工作区的并发 fetch 合并为同一个在途请求）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交，并写入 Run 与 Worktree 记录；复用已有分支的 worktree 时同样执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base commit，便于先合并最新 base。fetch 失败不会当作成功：记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run 与 Worktree 记录及 Worker 提示词。
-- **IM 临时 Session**：启动时 fetch（同一工作区 60 秒内复用上一次结果），采用**快照 worktree** 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree。Session 的 `cwd` 仍是工作区路径，提示词给出快照路径、工作区本地 `HEAD`、`origin/<baseBranch>` 及两者的 ahead/behind 关系，会话从快照读取最新 base 的代码。快照按 commit 寻址，刷新到新 base 不会改动旧快照；同一工作区的并发快照刷新按工作区加锁串行。每个 IM Session 结束并 dispose 后释放对快照的持有，最后一个持有者释放且快照干净、没有存活 Session 指向时即被回收。fetch 失败或快照创建失败时提示词明确说明对应失败、工作区可能已过期。
+- **IM 对话 Session**：每条消息启动时 fetch（同一工作区 60 秒内复用上一次结果），采用**快照 worktree** 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree。Session 的 `cwd` 仍是工作区路径，提示词给出快照路径、工作区本地 `HEAD`、`origin/<baseBranch>` 及两者的 ahead/behind 关系，会话从快照读取最新 base 的代码；因此长期存在的 Session 每轮都基于最新 base 分析，不会引用已回收的历史快照。快照按 commit 寻址，刷新到新 base 不会改动旧快照；同一工作区的并发快照刷新按工作区加锁串行。快照的持有按本轮入站消息计（而不是按 Session），本轮结束并 dispose Agent 后释放，最后一个持有者释放且快照干净、没有存活 Session 指向时即被回收。fetch 失败或快照创建失败时提示词明确说明对应失败、工作区可能已过期。
 
 ### Worker 插件工具
 

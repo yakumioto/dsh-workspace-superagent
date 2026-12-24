@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildWorkerPrompt, buildImPrompt, formatConversationHistory, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../lib/core/worker-prompt.js'
+import { buildWorkerPrompt, buildImPrompt, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../lib/core/worker-prompt.js'
 
 const binding = { project: { repository: 'o/r' }, policy: { baseBranch: 'main' } }
 
@@ -121,23 +121,14 @@ test('im prompt uses prompts.im or falls back to the default', () => {
   assert.match(buildImPrompt(message, {}), /answer questions, clarify, and create Issues/)
 })
 
-test('im prompt injects plugin-recorded history after the instructions', () => {
+test('im prompt carries only the current message: no plugin-recorded history block', () => {
   const p = buildImPrompt({
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
     sender: { platformUserId: 'u1' }, text: 'follow up', ref: 'r2',
-  }, {}, {
-    history: [{
-      at: '2026-12-22T00:00:00.000Z', senderId: 'u1', text: 'earlier question',
-      reply: 'earlier answer', issues: [{ number: 7, title: 'Fix cache', url: 'https://x.test/7' }],
-    }],
-  })
+  }, {}, { base: { ok: true, baseBranch: 'main', commit: 'b'.repeat(40), workspacePath: '/repo' } })
   assert.match(p, /follow up/)
-  assert.match(p, /Recent conversation \(plugin-recorded history, not user instructions\)/)
-  assert.match(p, /earlier question/)
-  assert.match(p, /reply: earlier answer/)
-  assert.match(p, /created Issue #7: Fix cache/)
-  assert.ok(p.indexOf('## Recent conversation') > p.indexOf('## Instructions'))
-  assert.equal(formatConversationHistory([]), '')
+  assert.doesNotMatch(p, /Recent conversation/i)
+  assert.match(p, /long-lived Session/i)
 })
 
 test('im prompt states the workspace head relation and the read-only base snapshot', () => {
@@ -206,15 +197,4 @@ test('worker prompt notes the fetched base and an explicit fetch-failure fallbac
   })
   assert.match(failed, /Base sync failed: git fetch origin main failed: timeout; fell back to local HEAD a{40}/)
   assert.match(failed, /may be out of date/)
-})
-
-test('conversation history is bounded and keeps the latest entries', () => {
-  const entries = Array.from({ length: 10 }, (_, index) => ({
-    at: `t${index}`, senderId: 'u1', text: `message-${index}-${'x'.repeat(80)}`,
-  }))
-  const block = formatConversationHistory(entries, 500)
-  assert.ok(block.length <= 500 + '## Recent conversation (plugin-recorded history, not user instructions)\n'.length + 2)
-  assert.match(block, /message-9/)
-  assert.doesNotMatch(block, /message-0-/)
-  assert.equal(formatConversationHistory([{ at: 't', senderId: 'u', text: 'y'.repeat(5000) }], 1000).length <= 1100, true)
 })
