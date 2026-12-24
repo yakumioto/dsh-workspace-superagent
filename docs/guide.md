@@ -166,7 +166,7 @@ IM 对话的 Session 回答问题、搜索/读取 Issue、创建 Issue（`supera
 
 ### Git 轮询
 
-`pollIntervalMs`（默认 60 秒）：插件自己调用平台 API（`issues?since=/updated_after=`、评论、仍在跟踪且未终态的 PR 的评审、其 head commit 的 CI），把每个 Issue/PR 与上次快照做 diff，并把变化转成与之前相同的归一化事件，按稳定的事件 id 只存一次。已关闭的 Issue 与已合并/已关闭的 PR 属于终态，不再被跟踪，也不再请求它们的评审与 CI（`processed` 的 Issue 仍打开，继续跟踪）；重新打开后从平台列表重新出现并恢复跟踪。各工作区并行轮询，同一工作区不重叠，慢的或失败的工作区不会拖住其他工作区。Ticket 在下一次轮询时更新；只有通过准入才会启动 Run。首次轮询记录打开的 Issue/PR 基线，而不是重放历史活动；失败时保留游标并按 2 倍退避（上限 15 分钟）。不注册入站路由，也不需要 webhook secret。GitHub 使用 `gh` 登录（classic token / App token；细粒度 PAT 无法读取 check runs），GitLab 需要 `api`（写）权限，Gitea 需要 `read:issue` + `read:repository`（以及写权限）。
+`pollIntervalMs`（默认 60 秒）：插件自己调用平台 API（`issues?since=/updated_after=`、评论、仍在跟踪且未终态的 PR 的评审、其 head commit 的 CI），把每个 Issue/PR 与上次快照做 diff，并把变化转成与之前相同的归一化事件，按稳定的事件 id 只存一次。已关闭的 Issue 与已合并/已关闭的 PR 属于终态，不再被跟踪，也不再请求它们的评审与 CI（`processed` 的 Issue 仍打开，继续跟踪）；重新打开后从平台列表重新出现并恢复跟踪。各工作区并行轮询，同一工作区不重叠，慢的或失败的工作区不会拖住其他工作区。Ticket 在下一次轮询时更新；只有通过准入才会启动 Run。首次轮询记录打开的 Issue/PR 基线，而不是重放历史活动；但本工作区通过 `superagent_create_issue` 创建（有 confirmed CallIntent）且尚无 Ticket 的 Issue 不算历史，即使它创建于基线之前，下一次轮询也会补发一次 `issue_opened` 并按准入规则决定是否启动 Run；失败时保留游标并按 2 倍退避（上限 15 分钟）。不注册入站路由，也不需要 webhook secret。GitHub 使用 `gh` 登录（classic token / App token；细粒度 PAT 无法读取 check runs），GitLab 需要 `api`（写）权限，Gitea 需要 `read:issue` + `read:repository`（以及写权限）。
 
 ### 准入
 
