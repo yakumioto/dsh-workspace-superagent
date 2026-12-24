@@ -571,7 +571,7 @@ test('readiness watcher: after a base sync the version check re-runs against the
   assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external')
 })
 
-test('readiness watcher: ignores external PRs and closed Issues', async () => {
+test('readiness watcher: an up-to-date external PR gets no comment and a closed Issue is not marked', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)
@@ -579,11 +579,20 @@ test('readiness watcher: ignores external PRs and closed Issues', async () => {
   await repo.tickets.put(issue.ticketId, { ...issue, state: 'closed' })
   await repo.tickets.put(pr.ticketId, pr)
   let views = 0
-  const forge = { async viewPr() { views += 1; return { state: 'open', merged: false, hasConflicts: false, ciState: 'pass' } } }
+  const comments = []
+  const forge = {
+    async viewPr() {
+      views += 1
+      return { state: 'open', merged: false, hasConflicts: false, behindBase: false, ciState: 'pass', headRefOid: 'h', baseRefOid: 'b', baseRefName: 'main' }
+    },
+    async comment(repoArg, number, body) { comments.push({ number, body }); return { id: 1 } },
+  }
   const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
   const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker })
   await watcher.poll()
-  assert.equal(views, 0)
+  assert.equal(views, 1, 'an external PR is inspected for conflicts and staleness')
+  assert.equal(comments.length, 0, 'nothing to report while it is current')
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'closed')
 })
 
 test('admission: with no trigger labels an opened Issue starts once; its own echo and processed state never loop', async () => {
@@ -1132,4 +1141,89 @@ test('service: a pending comment survives a newer label event when pending event
   assert.equal(ticket.state, 'tracking')
   assert.deepEqual(ticket.comments.map(comment => comment.body), ['please change the behaviour'])
   assert.equal(service.repo.eventOf('w1', 'poll-c').status, 'handled')
+})
+
+test('readiness watcher: a conflicting external PR gets one comment per (head, base) and no Run', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.source = { kind: 'external', actor: 'alice' }
+  pr.headSha = 'head-1'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  let facts = {
+    number: 9, state: 'open', merged: false, draft: false, hasConflicts: true, ciState: 'pass', url: 'u',
+    headRefOid: 'head-1', baseRefOid: 'base-1', headRefName: 'docs/x', baseRefName: 'main',
+  }
+  const forge = {
+    calls: { comments: [], labels: [] },
+    async viewPr() { return { ...facts } },
+    async comment(repoArg, number, body, opts) { this.calls.comments.push({ repo: repoArg, number, body, opts }); return { id: 7, url: 'c7' } },
+    async addLabel() { this.calls.labels.push(1); return [] },
+  }
+  const ingested = []
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, ingest: async (b, e) => ingested.push(e) })
+  await watcher.poll()
+  assert.equal(ingested.length, 0, 'an external PR never starts a write Run')
+  assert.equal(forge.calls.comments.length, 1)
+  assert.equal(forge.calls.comments[0].number, 9)
+  assert.equal(forge.calls.comments[0].opts.objectType, 'pr')
+  assert.match(forge.calls.comments[0].body, /main/)
+  assert.match(forge.calls.comments[0].body, /conflict/i)
+  const callIds = [...repo.calls.entries()].map(([id]) => id)
+  assert.equal(callIds.length, 1, 'the comment is guarded by a CallIntent')
+
+  // Same (head, base) polled again: no second comment.
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 1)
+
+  // A new base commit asks again.
+  facts = { ...facts, baseRefOid: 'base-2' }
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 2)
+
+  // A new head while still conflicting asks again too.
+  facts = { ...facts, headRefOid: 'head-2', baseRefOid: 'base-2' }
+  await repo.tickets.put(pr.ticketId, { ...repo.tickets.get(pr.ticketId), headSha: 'head-2' })
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 3)
+  assert.equal(ingested.length, 0)
+  assert.equal(forge.calls.labels.length, 0)
+})
+
+test('readiness watcher: an external PR behind its base gets a comment and reviewExternalPr: false disables it', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.source = { kind: 'external', actor: 'alice' }
+  pr.headSha = 'head-1'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = {
+    calls: { comments: [] },
+    async viewPr() {
+      return {
+        number: 9, state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u',
+        headRefOid: 'head-1', baseRefOid: 'base-1', headRefName: 'docs/x', baseRefName: 'main', behindBase: true,
+      }
+    },
+    async comment(repoArg, number, body, opts) { this.calls.comments.push({ number, body, opts }); return { id: 2, url: 'c2' } },
+  }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker })
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 1)
+  assert.match(forge.calls.comments[0].body, /behind/i)
+  assert.equal(forge.calls.comments[0].opts.objectType, 'pr')
+
+  // The workspace switches external review off: no comment for a new base.
+  await repo.bindings.put('w1', { ...binding, policy: { ...policy, reviewExternalPr: false } })
+  await repo.tickets.put(pr.ticketId, { ...repo.tickets.get(pr.ticketId), headSha: 'head-2' })
+  forge.viewPr = async () => ({
+    number: 9, state: 'open', merged: false, draft: false, hasConflicts: true, ciState: 'pass', url: 'u',
+    headRefOid: 'head-2', baseRefOid: 'base-3', headRefName: 'docs/x', baseRefName: 'main',
+  })
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 1)
 })
