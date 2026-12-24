@@ -32,13 +32,16 @@ test('poller: a confirmed superagent_create_issue Issue still opens when the fir
   }
   const repo = await fakeRepo(binding)
   const created = issue({ number: 4, createdAt: '2026-12-18T23:59:00.000Z', updatedAt: '2026-12-19T00:04:00.000Z' })
+  // An object created while the baseline request is in flight is still baseline
+  // history: the baseline never replays it.
+  const inFlight = issue({ number: 5, createdAt: '2026-12-19T00:05:30.000Z', updatedAt: '2026-12-19T00:05:30.000Z' })
   await repo.calls.put('issue:c1', {
     callId: 'issue:c1', workspaceId: 'w1', runId: 'run-im', toolName: 'superagent_create_issue',
     status: 'confirmed', receipt: { issueNumber: 4 }, inboundKey: 'dingtalk|b1|m1',
     expectedExternal: { number: 4, repository: 'g/p', title: created.title },
   })
   const forge = {
-    async pollOpenObjects() { return { objects: [created] } },
+    async pollOpenObjects() { return { objects: [created, inFlight] } },
     async pollChanges() { return { objects: [created], comments: [], reviews: [], checks: [] } },
   }
   const runs = []
@@ -89,6 +92,11 @@ test('poller: a self-created Issue with a stored baseline snapshot but no Ticket
   await poller.poll()
   assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 4)?.state, 'pending')
   assert.equal(runs.length, 1)
+
+  // The stored snapshot already exists: the next poll must not open it again.
+  await poller.poll()
+  assert.equal(runs.length, 1)
+  assert.equal(repo.eventsOfWorkspace('w1').length, 1)
 })
 
 test('poll events: a new issue/PR created after the baseline is opened once', () => {
