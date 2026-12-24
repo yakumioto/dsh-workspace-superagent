@@ -6,7 +6,7 @@
 
 Binds DSH workspaces to Git repositories and IM bots; turns messages into Issues, Runs, and pull requests for human review.
 
-A development assistant per DSH Workspace for DeepSeek Harness (DSH), with the host range `>=0.2.2-rc.1 <0.4.0-0` declared in `engines.dsh` (the current development and runtime host is 0.3.0-rc.1). One DSH Workspace is one Git project: each IM conversation (workspace × bot × conversation) reuses one long-lived Session, resumed per message and disposing only the Agent after its turn; Git Issue events that meet the admission policy start work in a plugin-managed worktree. Follow-up Runs on an open internal pull request resume its development Session. The plugin keeps one Session concept only: all plugin-created temporary Sessions share one create/deliver/wait/dispose path, and what started a Session (an IM message, an Issue/PR event, a review) only selects what this Session does (its prompt and whether it is bound to a Run), not a Session type. A human always performs the merge.
+A development assistant per DSH Workspace for DeepSeek Harness (DSH), with the host range `>=0.2.2-rc.1 <0.5.0-0` declared in `engines.dsh` (the current development and runtime host is 0.3.0-rc.1). One DSH Workspace is one Git project: each IM conversation (workspace × bot × conversation) reuses one long-lived Session, resumed per message and disposing only the Agent after its turn; Git Issue events that meet the admission policy start work in a plugin-managed worktree. Follow-up Runs on an open internal pull request resume its development Session. The plugin keeps one Session concept only: all plugin-created temporary Sessions share one create/deliver/wait/dispose path, and what started a Session (an IM message, an Issue/PR event, a review) only selects what this Session does (its prompt and whether it is bound to a Run), not a Session type. A human always performs the merge.
 
 Core flow and capabilities:
 
@@ -33,7 +33,7 @@ plugin_manager install_bundle({ target: "@yakumioto/dsh-workspace-superagent" })
 
 The profile records the bundle under its package name `@yakumioto/dsh-workspace-superagent` as an npm dependency; the DSH plugin page and market show updates as semantic versions (for example `0.10.0 → 0.11.0`).
 
-`engines.dsh` in `package.json` declares the supported DSH host range as `>=0.2.2-rc.1 <0.4.0-0`. When installing and loading the plugin, DSH checks that range with prerelease-aware semantic-version comparison and refuses to load on an unsupported host. When `engines.dsh` is declared, DSH considers it alone for compatibility and ignores `@deepseek-ai/dsh-*` entries in `peerDependencies`; the `@deepseek-ai/schemastery` peer declaration is unaffected.
+`engines.dsh` in `package.json` declares the supported DSH host range as `>=0.2.2-rc.1 <0.5.0-0`. When installing and loading the plugin, DSH checks that range with prerelease-aware semantic-version comparison and refuses to load on an unsupported host. When `engines.dsh` is declared, DSH considers it alone for compatibility and ignores `@deepseek-ai/dsh-*` entries in `peerDependencies`; the `@deepseek-ai/schemastery` peer declaration is unaffected.
 
 You can also install from the GitHub source (always the latest default-branch commit; the version matches `VERSION`, but the update list shows a commit hash instead of a version):
 

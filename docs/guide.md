@@ -6,7 +6,7 @@
 
 将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Run 和待人工评审的 Pull Request。
 
-这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.1 <0.4.0-0`（当前开发与运行宿主为 0.3.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每个 IM 对话（工作区 × 机器人 × 会话）长期复用一个 Session，每条消息恢复它、本轮结束后只销毁 Agent；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
+这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.1 <0.5.0-0`（当前开发与运行宿主为 0.3.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每个 IM 对话（工作区 × 机器人 × 会话）长期复用一个 Session，每条消息恢复它、本轮结束后只销毁 Agent；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
 
 核心流程与能力：
 
@@ -33,7 +33,7 @@ plugin_manager install_bundle({ target: "@yakumioto/dsh-workspace-superagent" })
 
 profile 会以包名 `@yakumioto/dsh-workspace-superagent` 记录一个 npm 依赖；DSH 插件页和插件市场用语义化版本（如 `0.10.0 → 0.11.0`）显示更新。
 
-`package.json` 的 `engines.dsh` 声明支持的 DSH 宿主范围为 `>=0.2.2-rc.1 <0.4.0-0`。DSH 在安装和加载插件时按含预发布版本的语义化版本比较校验该范围，不满足的宿主会拒绝加载。声明了 `engines.dsh` 后，DSH 只依据该范围判断兼容性，忽略 `peerDependencies` 中的 `@deepseek-ai/dsh-*` 项；`@deepseek-ai/schemastery` 的 peer 声明不受影响。
+`package.json` 的 `engines.dsh` 声明支持的 DSH 宿主范围为 `>=0.2.2-rc.1 <0.5.0-0`。DSH 在安装和加载插件时按含预发布版本的语义化版本比较校验该范围，不满足的宿主会拒绝加载。声明了 `engines.dsh` 后，DSH 只依据该范围判断兼容性，忽略 `peerDependencies` 中的 `@deepseek-ai/dsh-*` 项；`@deepseek-ai/schemastery` 的 peer 声明不受影响。
 
 也可以从 GitHub 源码安装（始终取默认分支最新提交；版本与 `VERSION` 一致，但更新列表显示 commit hash 而不是版本号）：
 

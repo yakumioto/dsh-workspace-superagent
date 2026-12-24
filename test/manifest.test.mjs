@@ -91,5 +91,12 @@ test('engines.dsh declares the host range and covers every CI compatibility matr
   }
   assert.equal(semver.satisfies('0.2.2-rc.0', range, { includePrerelease: true }), false)
   assert.equal(semver.satisfies('0.2.1-rc.1', range, { includePrerelease: true }), false)
-  assert.equal(semver.satisfies('0.4.0-rc.1', range, { includePrerelease: true }), false)
+  for (const version of ['0.4.0-alpha.1', '0.4.0-rc.1']) {
+    assert.ok(
+      semver.satisfies(version, range, { includePrerelease: true }),
+      `DSH ${version} must satisfy engines.dsh ${range}`,
+    )
+  }
+  assert.equal(semver.satisfies('0.5.0-0', range, { includePrerelease: true }), false)
+  assert.equal(semver.satisfies('0.5.0-rc.1', range, { includePrerelease: true }), false)
 })
