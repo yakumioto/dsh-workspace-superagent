@@ -1,0 +1,57 @@
+name: Update PR branches
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-pr-branches
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Merge main into eligible PR branches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PR_SYNC_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::warning::Set PR_SYNC_TOKEN to enable automatic PR updates."
+            exit 0
+          fi
+
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api --paginate "$repo/pulls?state=open&base=main&per_page=100" |
+            jq -r '.[] | select(.draft == false and .head.repo.full_name == env.GITHUB_REPOSITORY)
+              | [.number, .head.sha] | @tsv' > candidates.tsv
+
+          failed=0
+          while read -r number head; do
+            if ! behind=$(gh api "$repo/compare/$GITHUB_SHA...$head" --jq .behind_by); then
+              failed=1
+              continue
+            fi
+            if [[ "$behind" == 0 ]]; then
+              echo "#$number is up to date."
+              continue
+            fi
+            if result=$(gh api --method PUT "$repo/pulls/$number/update-branch" \
+                -f "expected_head_sha=$head" 2>&1); then
+              echo "#$number update accepted."
+            elif [[ "$result" == *"HTTP 422"* || "$result" == *"HTTP 409"* ]]; then
+              echo "::warning::#$number update rejected. Check conflicts, head changes or branch rules."
+              printf '%s\n' "$result"
+            else
+              echo "::error::#$number update failed."
+              printf '%s\n' "$result"
+              failed=1
+            fi
+          done < candidates.tsv
+          exit "$failed"
