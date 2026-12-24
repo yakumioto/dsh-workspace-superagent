@@ -36,6 +36,7 @@ const binding = {
 async function harness({
   purpose = 'work', proxy, sessionTimeoutMs, cancelGraceMs,
   holdTurn = false, cancelEmits = false, disposeOnDeliver = false, baseSync = null,
+  report = { status: 'succeeded', summary: 'done' }, reviewHead = 'sha-1',
 } = {}) {
   const repo = createRepo(memoryDomain())
   const bound = {
@@ -62,7 +63,7 @@ async function harness({
       ? {
         ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
         state: 'tracking', title: 'PR', labels: [], links: [], createdAt: 't', updatedAt: 't',
-        source: { kind: 'external', actor: 'eve' }, headSha: 'sha-1', headRef: 'feature/x',
+        source: { kind: 'external', actor: 'eve' }, headSha: reviewHead, headRef: 'feature/x',
       }
       : {
         ticketId: 'w1|o/r|issue|1', workspaceId: 'w1', objectType: 'issue', number: 1, repository: 'o/r',
@@ -75,7 +76,7 @@ async function harness({
     ticketId: release ? `release:${releaseRecord.releaseId}` : ticket.ticketId,
     triggerEventIds: [],
     sessionId: '', status: 'queued', purpose, startedAt: 't',
-    ...(review ? { reviewedHead: 'sha-1' } : release ? { branch: 'release/v0.15.0', releaseId: releaseRecord.releaseId } : { branch: 'agent/issue-1' }),
+    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/v0.15.0', releaseId: releaseRecord.releaseId } : { branch: 'agent/issue-1' }),
   }
   await repo.runs.put(run.runId, run)
 
@@ -137,12 +138,13 @@ async function harness({
       baseCommit: baseSync?.commit ?? 'base-1',
       ...(baseSync ? { baseSync } : {}),
     }),
-    ensureReview: async () => ({ worktreeId: 'w1|pr-5@sha-1', path: '/repo/.worktrees/pr-5', baseCommit: 'sha-1' }),
+    ensureReview: async (_binding, _ticket, headSha) => ({ worktreeId: `w1|pr-5@${headSha}`, path: '/repo/.worktrees/pr-5', baseCommit: headSha }),
     retain: async () => {},
   }
   let log = () => {}
   let runner
   const delivered = []
+  let reportToSend = report
   const cancelCauses = []
   const deliveredPrompts = []
   const sessionEntries = []
@@ -173,7 +175,7 @@ async function harness({
       delivered.push(String(agent.id))
       deliveredPrompts.push(String(message ?? ''))
       sessionEntries.push(sessions.get(String(agent.id)))
-      void runner.receiveReport(String(agent.id), { status: 'succeeded', summary: 'done' })
+      void runner.receiveReport(String(agent.id), reportToSend)
       if (disposeOnDeliver) {
         ctx.emit('session/disposed', agent.session)
         return
@@ -190,15 +192,27 @@ async function harness({
     ctx, host, sessions, log: message => log(message),
     ...(cancelGraceMs === undefined ? {} : { cancelGraceMs }),
   })
+  const comments = []
+  let commentFails = false
+  const forge = {
+    async comment(repository, number, body, options) {
+      if (commentFails) throw new Error('platform refused the comment')
+      const posted = { id: 100 + comments.length, url: `https://forge.example/o/r/pull/${number}#c${100 + comments.length}` }
+      comments.push({ repository, number, body, ...(options ?? {}) })
+      return posted
+    },
+  }
   runner = createRunner({
-    ctx, repo, host, worktrees, run: (argv, options) => runCommand(argv, options),
+    ctx, repo, host, worktrees, forge, run: (argv, options) => runCommand(argv, options),
     log: (message) => log(message),
     finishRun: async (_runId, outcome) => { events.push(`finish:${outcome.status}`) },
     sessions, launcher,
   })
   return {
     runner, repo, run, ticket, sessions, sessionEntries, host, ctx, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
-    cancelCauses, turnEnds,
+    cancelCauses, turnEnds, comments, forge,
+    setCommentFails(next) { commentFails = next },
+    setReport(next) { reportToSend = next },
     workerTitles, memberCalls, drains,
     restricted: () => restricted,
     setRunCommand(next) { runCommand = next },
@@ -553,4 +567,75 @@ test('runner: never retry a delivered prompt or race another owner after a resum
     assert.equal(attempts, 1)
     assert.equal(h.sessions.size, 0)
   }
+})
+
+test('runner: a review Run posts a passing conclusion on the PR and records a confirmed review-comment CallIntent', async () => {
+  const h = await harness({ purpose: 'review', report: { status: 'succeeded', summary: 'No issues found.' } })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.equal(h.comments.length, 1)
+  assert.equal(h.comments[0].repository, 'o/r')
+  assert.equal(h.comments[0].number, 5)
+  assert.equal(h.comments[0].objectType, 'pr')
+  assert.match(h.comments[0].body, /Review passed for commit `sha-1`/)
+  assert.match(h.comments[0].body, /No issues found\./)
+  const calls = [...h.repo.calls.entries()].map(([, c]) => c).filter(c => c.toolName === 'superagent_review_comment')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].status, 'confirmed')
+  assert.equal(calls[0].runId, 'run-1')
+  assert.deepEqual(calls[0].expectedExternal, { number: 5, repository: 'o/r', headSha: 'sha-1', bodyDigest: calls[0].argumentsDigest })
+  assert.ok(calls[0].receipt.commentId)
+})
+
+test('runner: a review Run with findings posts them, and a repeated review of the same commit posts nothing new', async () => {
+  const finding = { status: 'failed', summary: 'One correctness issue.', changes: ['lib/a.js drops the error branch'], next: 'Return the error instead of ignoring it.' }
+  const h = await harness({ purpose: 'review', report: finding })
+  await h.runner.execute(h.run.runId)
+  assert.equal(h.comments.length, 1)
+  assert.match(h.comments[0].body, /Review found issues for commit `sha-1`/)
+  assert.match(h.comments[0].body, /Findings:\n- lib\/a\.js drops the error branch/)
+  assert.match(h.comments[0].body, /Next: Return the error instead of ignoring it\./)
+  // Repeat the review of the same commit: same conclusion text ⇒ no second comment.
+  await h.repo.runs.put('run-2', { ...h.run, runId: 'run-2', status: 'queued', endedAt: undefined, sessionId: '' })
+  await h.runner.execute('run-2')
+  assert.equal(h.comments.length, 1)
+  const confirmed = [...h.repo.calls.entries()].map(([, c]) => c).filter(c => c.toolName === 'superagent_review_comment' && c.status === 'confirmed')
+  assert.equal(confirmed.length, 1)
+})
+
+test('runner: a review of a new commit posts a new conclusion naming the reviewed commit', async () => {
+  const h = await harness({ purpose: 'review', report: { status: 'succeeded', summary: 'Looks good.' } })
+  await h.runner.execute(h.run.runId)
+  assert.equal(h.comments.length, 1)
+  const ticket = { ...h.repo.tickets.get(h.ticket.ticketId), headSha: 'sha-2' }
+  await h.repo.tickets.put(ticket.ticketId, ticket)
+  await h.repo.runs.put('run-2', { ...h.run, runId: 'run-2', status: 'queued', endedAt: undefined, sessionId: '', reviewedHead: 'sha-2' })
+  // A later push moves the head again while the review of sha-2 runs.
+  await h.repo.runs.put('run-2', { ...h.repo.runOf('run-2'), reviewedHead: 'sha-2' })
+  const status = await h.runner.execute('run-2')
+  assert.equal(status, 'succeeded')
+  assert.equal(h.comments.length, 2)
+  assert.match(h.comments[1].body, /Review passed for commit `sha-2`/)
+})
+
+test('runner: a review comment whose outcome is unknown is not retried', async () => {
+  const h = await harness({ purpose: 'review', report: { status: 'succeeded', summary: 'all good' } })
+  h.setCommentFails(true)
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  const calls = [...h.repo.calls.entries()].map(([, c]) => c).filter(c => c.toolName === 'superagent_review_comment')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].status, 'unknown')
+  assert.match(calls[0].lastError, /platform refused the comment/)
+  // Second attempt on the same commit: the unknown outcome stops any retry.
+  await h.repo.runs.put('run-2', { ...h.run, runId: 'run-2', status: 'queued', endedAt: undefined, sessionId: '' })
+  await h.runner.execute('run-2')
+  const again = [...h.repo.calls.entries()].map(([, c]) => c).filter(c => c.toolName === 'superagent_review_comment')
+  assert.equal(again.length, 1)
+})
+
+test('runner: a work Run does not post a review conclusion', async () => {
+  const h = await harness({ purpose: 'work', report: { status: 'succeeded', summary: 'done' } })
+  await h.runner.execute(h.run.runId)
+  assert.equal(h.comments.length, 0)
 })

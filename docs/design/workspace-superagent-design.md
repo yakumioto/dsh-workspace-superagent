@@ -189,7 +189,7 @@ export interface ImAdapter {
 
 **Base 分支同步**（ADR 0017）：插件从不 `pull` / `checkout` / `reset` 用户的工作区检出。准备 work Run 的 worktree 前总会经工作区 `proxy` 执行 `git fetch origin <baseBranch>`，同一工作区的在途 fetch 共用一个 Promise（并发 Run 不会竞争共享的 `.git`）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交并写入 Run 与 Worktree 记录；复用已有分支的 worktree 也执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base，便于合并最新 base。fetch 失败时记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run/Worktree 记录与 Worker 提示词，绝不静默当作成功。IM 对话 Session 每条消息启动时同样 fetch（同一工作区 60 秒内复用结果），并采用快照 worktree 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree；Session 的 `cwd` 仍是工作区路径（保持 Workspace 成员规则），提示词给出快照路径、工作区本地 `HEAD` 与 `origin/<baseBranch>` 的 ahead/behind 关系。快照按 commit 寻址，刷新不会改动旧快照；同一工作区的快照刷新用锁串行。快照持有按本轮入站消息计（不是按 Session），本轮结束并 dispose Agent 后释放，最后一个持有者释放且快照干净、无存活 Session 指向时自动回收（ADR 0018、ADR 0023）。
 
-**未合并 PR 自动同步与版本门禁**（ADR 0019）：就绪轮询的 `viewPr` 额外报告 `behindBase`（GitHub compare `behind_by > 0`、GitLab MR `diverged_commits_count > 0`、Gitea pull `merge_base !== base.sha`，读取失败为 `null`）；落后的内部 PR 由合成事件 `pr_base_sync`（id 绑定 head 与 base commit）启动 PR 分支上的 work Run 合并最新 base，推送后平台重新跑 CI，冲突/CI 失败分别落入 `pr_conflict_detected` / `pr_check_failed` 流程；外部 PR 与 `release/vX.Y.Z` 版本同步 PR 豁免。合并前版本检查（ADR 0011）同时比较 base 分支当前 `VERSION` 与最新 tag，二者都必须被 PR 的 `VERSION` 严格超过，否则评论并触发 `pr_version_missing`；CI 的 `check-version.mjs` 在 pull_request 上通过 `checkVersionBump` 执行同样的规则并输出当前版本、基线版本与最新 tag，`publish` 的 push 运行仍只做一致性校验。
+**未合并 PR 自动同步与版本门禁**（ADR 0019）：就绪轮询的 `viewPr` 额外报告 `behindBase`（GitHub compare `behind_by > 0`、GitLab MR `diverged_commits_count > 0`、Gitea pull `merge_base !== base.sha`，读取失败为 `null`）；落后的内部 PR 由合成事件 `pr_base_sync`（id 绑定 head 与 base commit）启动 PR 分支上的 work Run 合并最新 base，推送后平台重新跑 CI，冲突/CI 失败分别落入 `pr_conflict_detected` / `pr_check_failed` 流程；外部 PR 不改写分支、不启动 Run：就绪轮询对启用了 `reviewExternalPr` 工作区的打开外部 PR 检查冲突与落后，命中时经 CallIntent 账本在 PR 上发一条提示评论（按 `(head, base)` 去重，草稿跳过，`superagent_external_pr_comment`）。`release/vX.Y.Z` 版本同步 PR 豁免。合并前版本检查（ADR 0011）同时比较 base 分支当前 `VERSION` 与最新 tag，二者都必须被 PR 的 `VERSION` 严格超过，否则评论并触发 `pr_version_missing`；CI 的 `check-version.mjs` 在 pull_request 上通过 `checkVersionBump` 执行同样的规则并输出当前版本、基线版本与最新 tag，`publish` 的 push 运行仍只做一致性校验。
 
 **释放会话的已知缺口**（宿主调研 §9-1）：`AgentHandle.dispose()` 会「停循环、等退出、注销 agent、从 store 移除 session」。Run 的权威记录在插件自己的 storage domain 里，不依赖会话日志持久；会话日志在 dispose 之后是否仍可读由 E2 验证，不作为设计前提。
 
@@ -233,7 +233,7 @@ export interface ImAdapter {
 ### 4.3 并发与锁
 
 - 每个 Workspace 一个并发名额池，默认 `maxConcurrency = 2`（需求 §10 验收至少两个并发写入名额）。
-- **Ticket 锁**：同一 Ticket 同时最多一个 `running` Run；期间新事件只追加 `Event` 并标 `pending`，当前 Run 结束后统一重评（需求 §3.1）。
+- **Ticket 锁**：同一 Ticket 同时最多一个 `running` Run；期间的新 Issue 变更（编辑、评论、改标签，无论是平台轮询还是 IM 工具 `superagent_update_issue`）通过 `agent.steer` 插队投递到该 Run 的 Session，由 Worker 在下一步边界纳入本轮，不再标 `pending` 也不产生后续 Run；只有通过准入且本会等待 Ticket 锁的事件才插队，投递不可用（Session 不在本进程、Agent 已释放或不支持 `steer`）时退回 pending，当前 Run 结束后统一重评（需求 §3.1）。已插队成功的修改，轮询读回的同一次变更按 CallIntent 回显抑制。
 - **分支锁**：`branch` 上的写锁，关联 Ticket 共享同一分支时串行；锁表由 `Worktree.branch` 派生。
 - 队列满/超限时 Run 保持 `queued`，不创建 Worker。
 - 锁是插件内内存 + 持久记录（重启后按 `runs.status = running` 做恢复，见 §7.3）。
@@ -247,6 +247,7 @@ export interface ImAdapter {
 1. IM 消息 → 校验 → 经共享 Session 启动器恢复该对话的 Session（首次或无法恢复时创建）并投递当前消息（附会话上下文、用户身份与 `inboundKey`；历史由 Session 自身保留）。
 2. 该 Session 用**插件工具**完成外部动作，不直接持有 Git/IM 凭据：
    - `superagent_search_issues(project, query)` / `superagent_get_ticket(...)`：只读查询（经 ForgePort）。
+   - `superagent_update_issue(number, title?, body?, labels?)`：更新本工作区仓库的既有 Issue（经 ForgePort `updateIssue`），记录 CallIntent 并走统一事件路径；Issue 有活跃 Run 时插队投递到该 Session。
    - `superagent_create_issue(project, kind: 'feature'|'bug', title, body, acceptance?)`：插件做幂等（同标题/同描述重复请求返回已有 Issue 链接，需求 §2.3「已有同一需求时优先返回原链接」）、做权限校验、记录来源用户；创建后按类型自动打 label：`feature` → `enhancement`，`bug` → `bug`（与仓库 `.github/ISSUE_TEMPLATE/` 的模板 label 一致，写 label 失败只记日志，不影响已创建的 Issue）。
    - `superagent_reply(replyTargetRef, text)`：经 Outbox 发回 IM。
 3. 处理 IM 消息的 Session 自 2026-12-20 起使用完整工具集（不再 `tools.restrict`）；它做什么由可配置的 `prompts.im` 说明。默认 `prompts.im` 明确禁止修改代码或文件、执行开发命令；需要改代码的请求由它调用 `superagent_create_issue` 建单，再用 `superagent_reply` 把 Issue 链接回复给用户。
@@ -433,7 +434,7 @@ RunRunner：
 外部 PR 只读审查；事件去重/乱序、并发锁、重启恢复、回执丢失、失败上限、目录回收。对应 AT-04/06/07/08/10/11/12/13/14/16。
 
 > **状态（2026-12-19）**：**已实现并通过隔离集成验证**。决策见 `docs/adr/0002-stage2-review-and-recovery.md`；证据见 `experiments/stage2/README.md`（mock LLM + 假 `gh` + 本地签名 webhook，隔离 `DSH_HOME`）与 `test/stage2.test.mjs`：
-> - 外部 PR 审查：detached `.worktrees/pr-<n>` 固定待审提交；2026-12-20 起与 work Run 一样以 `danger-full-access` 运行、工具集完整，审查行为由 `prompts.review` 配置文本说明（ADR 0006）。
+> - 外部 PR 审查：detached `.worktrees/pr-<n>` 固定待审提交；2026-12-20 起与 work Run 一样以 `danger-full-access` 运行、工具集完整，审查行为由 `prompts.review` 配置文本说明（ADR 0006）。评审 Run 结束时插件依据 Run 报告自动在 PR 上发布一条评审结论评论（被评审 commit、结论、摘要与发现；`superagent_review_comment` CallIntent 去重并抑制回显），不依赖 Worker 自行调用 `superagent_comment`。
 > - 来源判定：已确认的 `superagent_create_pr` CallIntent 回执，**或** PR `headRef` 等于本工作区某个 work Run 的 `branch`（Worker 直接用 `gh pr create` 开 PR 的情形），使 PR Ticket `source.kind='run'`；事件先到、回执未落时标 `provenance-unknown` 挂起而不误开审查；回执到达后归并同一 Ticket；正文 Issue 引用只建上下文链接。
 > - 事件：delivery 重放为 duplicate；ISO 时间戳按同类比较，旧提交的 CI 失败与同 head 的 synchronize 被识别为过时；自身评论按 CallIntent `commentId` 抑制。
 > - 锁与并发：Ticket/分支锁覆盖 `queued`+`running`，`maxConcurrency` 改为排队而非拒绝（观测到 2 并发）；Run 结束时该 Ticket 的挂起事件合并为下一轮 Run。

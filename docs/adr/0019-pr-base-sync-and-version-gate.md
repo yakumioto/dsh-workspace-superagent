@@ -6,6 +6,9 @@ Amends: ADR 0011 (the pre-merge version check also compares the base branch `VER
 ADR 0015 §6 (the pre-merge early warning gains the base-branch baseline),
 ADR 0017 (a stale PR branch is now synced automatically, not only when a conflict is reported)
 
+Amended by issue #134 (2026-12-24): external PRs are never written on their branch;
+a conflicting or behind external PR gets a comment notice instead of a work Run.
+
 ## Context
 
 Parallel PRs cut from an old `main` stayed behind it: nothing merged the new base into
@@ -33,8 +36,11 @@ CI saw only a consistency error, if any.
    resolve surfaces as `hasConflicts === true` and goes through the existing
    `pr_conflict_detected` flow; a failing CI goes through the existing
    `pr_check_failed` flow. Once the PR is merged or closed, the poll stops tracking it.
-   Only internal PRs (`source.kind === 'run'`) are synced; external PRs are not
-   touched. Release version sync PRs (`release/vX.Y.Z`) are exempt.
+   Only internal PRs (`source.kind === 'run'`) are synced; external PRs are never
+   written on their branch — as amended by issue #134, a conflicting or behind
+   external PR instead gets one PR comment asking its author to merge the latest
+   base, deduped per `(head, base)` through the CallIntent ledger and skipped for
+   drafts. Release version sync PRs (`release/vX.Y.Z`) are exempt.
 2. **The merge is done by a Worker Run, not the platform update-branch API.** The three
    platforms differ: GitHub `PUT /pulls/{n}/update-branch` answers 422 on conflict and
    GitLab has no equivalent REST endpoint at all; both would still need a Worker to

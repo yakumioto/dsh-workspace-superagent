@@ -319,3 +319,129 @@ test('github forge release support: file raw, branches, tags, tag ref, release a
   assert.equal(await forge.getMergeCommit('o/r', 9), 'merge-sha')
   assert.ok(calls.some(argv => argv.join(' ').includes('git/refs') && argv.includes('ref=refs/tags/v0.2.0')))
 })
+
+// ---- updateIssue: one port method, three platform APIs ---------------------
+
+test('forge updateIssue: GitLab updates title/description/labels via PUT and returns the issue', async () => {
+  const { fetchImpl, calls } = recorder(() => ({
+    body: { iid: 7, title: 'New title', description: 'new body', web_url: 'http://gitlab/i/7' },
+  }))
+  const forge = createGitlabForge({ baseUrl: 'http://git.example/api/v4', token: async () => 't', fetchImpl })
+  const updated = await forge.updateIssue('g/p', 7, { title: 'New title', body: 'new body', labels: ['ready-for-agent', 'bug'] })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].method, 'PUT')
+  assert.equal(calls[0].url, 'http://git.example/api/v4/projects/g%2Fp/issues/7')
+  assert.deepEqual(calls[0].body, { title: 'New title', description: 'new body', labels: 'ready-for-agent,bug' })
+  assert.deepEqual(updated, { number: 7, title: 'New title', url: 'http://gitlab/i/7' })
+})
+
+test('forge updateIssue: Gitea PATCHes title/body and replaces labels separately; missing labels are created then retried', async () => {
+  const { fetchImpl, calls } = recorder((call) => {
+    if (call.url.endsWith('/labels') && call.method === 'PUT' && calls.filter(c => c.url.endsWith('/labels') && c.method === 'PUT').length === 1) {
+      return { status: 422, body: { message: 'label does not exist' } }
+    }
+    if (call.url.endsWith('/labels') && call.method === 'POST') return { body: { id: 1, name: 'new-label' } }
+    if (call.url.endsWith('/issues/4') && call.method === 'PATCH') {
+      return { body: { number: 4, title: 'New title', html_url: 'http://gitea/i/4' } }
+    }
+    return { body: {} }
+  })
+  const forge = createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl })
+  const updated = await forge.updateIssue('o/r', 4, { title: 'New title', body: 'new body', labels: ['new-label'] })
+  const patch = calls.find(c => c.method === 'PATCH' && c.url.endsWith('/issues/4'))
+  assert.deepEqual(patch.body, { title: 'New title', body: 'new body' })
+  const puts = calls.filter(c => c.method === 'PUT' && c.url.endsWith('/issues/4/labels'))
+  assert.equal(puts.length, 2)
+  assert.deepEqual(puts[0].body, { labels: ['new-label'] })
+  assert.ok(calls.some(c => c.method === 'POST' && c.url.endsWith('/labels') && c.body.name === 'new-label'))
+  assert.deepEqual(updated, { number: 4, title: 'New title', url: 'http://gitea/i/4' })
+})
+
+test('forge updateIssue: Gitea label-only update reads the issue back for the receipt', async () => {
+  const { fetchImpl, calls } = recorder((call) => {
+    if (call.method === 'PUT' && call.url.endsWith('/issues/4/labels')) return { body: {} }
+    if (call.method === 'GET' && call.url.endsWith('/issues/4')) {
+      return { body: { number: 4, title: 'Kept title', html_url: 'http://gitea/i/4', body: 'b', state: 'open', updated_at: '2026-12-24T00:00:00Z' } }
+    }
+    return { body: {} }
+  })
+  const forge = createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl })
+  const updated = await forge.updateIssue('o/r', 4, { labels: [] })
+  assert.equal(updated.title, 'Kept title')
+  const put = calls.find(c => c.method === 'PUT')
+  assert.deepEqual(put.body, { labels: [] })
+  assert.ok(calls.some(c => c.method === 'GET'))
+})
+
+test('forge updateIssue: GitHub PATCHes title/body and PUTs the label set via gh api; missing labels are created then retried', async () => {
+  const argvList = []
+  let labelAttempts = 0
+  const forge = createGithubForge(async (argv) => {
+    argvList.push(argv)
+    if (argv[1] === 'label') return { code: 0, stderr: '', stdout: '{}' }
+    if (argv[2] === 'repos/o/r/issues/3' && argv.includes('PATCH')) {
+      return { code: 0, stderr: '', stdout: JSON.stringify({ number: 3, title: 'New title', html_url: 'https://github/i/3' }) }
+    }
+    if (argv[2] === 'repos/o/r/issues/3/labels' && argv.includes('PUT')) {
+      labelAttempts += 1
+      if (labelAttempts === 1) return { code: 1, stderr: 'label does not exist', stdout: '' }
+      return { code: 0, stderr: '', stdout: '[]' }
+    }
+    return { code: 0, stderr: '', stdout: '{}' }
+  })
+  const updated = await forge.updateIssue('o/r', 3, { title: 'New title', body: 'new body', labels: ['enhancement'] })
+  const patch = argvList.find(argv => argv[2] === 'repos/o/r/issues/3' && argv.includes('PATCH'))
+  assert.deepEqual(patch, ['gh', 'api', 'repos/o/r/issues/3', '-X', 'PATCH', '-f', 'title=New title', '-f', 'body=new body'])
+  const puts = argvList.filter(argv => argv[2] === 'repos/o/r/issues/3/labels' && argv.includes('PUT'))
+  assert.equal(puts.length, 2)
+  assert.deepEqual(puts[0], ['gh', 'api', 'repos/o/r/issues/3/labels', '-X', 'PUT', '-f', 'labels[]=enhancement'])
+  assert.ok(argvList.some(argv => argv[1] === 'label' && argv[2] === 'create' && argv[3] === 'enhancement'))
+  assert.deepEqual(updated, { number: 3, title: 'New title', url: 'https://github/i/3' })
+})
+
+test('forge updateIssue: GitHub clears labels with DELETE and reads the issue back for a label-only update', async () => {
+  const argvList = []
+  const forge = createGithubForge(async (argv) => {
+    argvList.push(argv)
+    if (argv[1] === 'issue' && argv[2] === 'view') {
+      return { code: 0, stderr: '', stdout: JSON.stringify({ number: 3, title: 'Kept', url: 'https://github/i/3', body: 'b', state: 'OPEN', labels: [], updatedAt: '2026-12-24T00:00:00Z' }) }
+    }
+    return { code: 0, stderr: '', stdout: '{}' }
+  })
+  const updated = await forge.updateIssue('o/r', 3, { labels: [] })
+  assert.deepEqual(argvList[0], ['gh', 'api', 'repos/o/r/issues/3/labels', '-X', 'DELETE'])
+  assert.equal(updated.title, 'Kept')
+})
+
+test('review conclusion comment: all three forges post one PR comment with the conclusion text', async () => {
+  const { reviewCommentText } = await import('../lib/core/review-comment.js')
+  const body = reviewCommentText({ reviewedHead: 'abc123', report: { status: 'succeeded', summary: 'No issues found.' } })
+  assert.match(body, /Review passed for commit `abc123`/)
+
+  // GitLab: MR notes endpoint with the objectType pr default.
+  const gl = recorder((call) => (call.url.endsWith('/notes') ? { body: { id: 4, web_url: 'n4' } } : { body: {} }))
+  const gitlab = createGitlabForge({ baseUrl: 'http://git.example/api/v4', token: async () => 't', fetchImpl: gl.fetchImpl })
+  const note = await gitlab.comment('group/proj', 16, body, { objectType: 'pr' })
+  assert.equal(note.id, 4)
+  assert.ok(gl.calls[0].url.endsWith('/projects/group%2Fproj/merge_requests/16/notes'))
+  assert.equal(gl.calls[0].body.body, body)
+
+  // Gitea: issue comment endpoint that serves PRs as well.
+  const gt = recorder((call) => (call.url.endsWith('/comments') ? { body: { id: 9, html_url: 'c9' } } : { body: {} }))
+  const gitea = createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl: gt.fetchImpl })
+  const gc = await gitea.comment('o/r', 5, body, { objectType: 'pr' })
+  assert.equal(gc.id, 9)
+  assert.ok(gt.calls[0].url.endsWith('/repos/o/r/issues/5/comments'))
+  assert.equal(gt.calls[0].body.body, body)
+
+  // GitHub: gh api issues/{n}/comments (covers PRs).
+  const ghCalls = []
+  const github = createGithubForge(async (argv) => {
+    ghCalls.push(argv)
+    return { code: 0, stderr: '', stdout: JSON.stringify({ id: 7, html_url: 'c7' }) }
+  })
+  const ghComment = await github.comment('o/r', 5, body, { objectType: 'pr' })
+  assert.equal(ghComment.id, 7)
+  assert.ok(ghCalls[0].includes('repos/o/r/issues/5/comments'))
+  assert.ok(ghCalls[0].includes(`body=${body}`))
+})
