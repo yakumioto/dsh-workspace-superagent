@@ -2,9 +2,21 @@
 
 [简体中文](README.md) · English
 
-**Send a request from WeChat or DingTalk. Review the changes when you’re back at your desk.**
+[![npm version](https://img.shields.io/npm/v/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![npm monthly downloads](https://img.shields.io/npm/dm/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![CI](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml)
 
-Workspace SuperAgent is a plugin for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/DeepSeek-Harness). It turns a message into a task in your project, then lets AI edit the code, run tests, and send you the changes for review. **By default, the final merge is up to you.**
+**Report a bug in WeChat or DingTalk. Get a pull request to review.**
+
+Workspace SuperAgent is a [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/DeepSeek-Harness) plugin. AI edits the code and runs tests. The bot sends you the review link in the same chat. **By default, you decide whether to merge.**
+
+## Install from npm
+
+For the DSH `web` profile, run
+
+```sh
+dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
+```
+
+[Connect WeChat and GitHub](#try-it-out)
 
 ## Say you spot a bug on your phone
 
@@ -33,12 +45,6 @@ AI follows up on the same pull request. Compare the changes and merge when you�
 Start with a test project only you can change. This example uses WeChat and GitHub.
 
 Open the project in DSH, check that you can commit and push with Git, and sign in to the GitHub CLI (`gh auth login`) on the same computer. Keep DSH running so it can receive your messages.
-
-Install the plugin using your DSH profile. This example uses `web`.
-
-```sh
-dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
-```
 
 1. **Choose a project.** In the DSH sidebar, open **Workspace superagent → Workspaces → Add workspace**. Select your project directory and enter the GitHub repository name, such as `your-name/project`. For a trial, turn off **Tag and release after merge**.
 2. **Connect WeChat.** Check **Bind an IM bot**, select WeChat, give the bot an ID such as `my-bot`, and click **Bind with WeChat QR**. Scan the code, confirm, and save. WeChat supports text in private chats only.
