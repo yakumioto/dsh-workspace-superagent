@@ -215,6 +215,8 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 就绪轮询同样检查启用了 `reviewExternalPr` 的工作区里的打开外部 PR：当它与其 base 分支存在冲突，或落后于 base（`behindBase`）时，插件不改动分支、也不为它启动 Run，而是以 PR 评论通知作者合入最新 base 分支并解决冲突（评论指出目标分支名称，如 `main`）。评论经 CallIntent 账本记录（`superagent_external_pr_comment`），按 `(PR, head, base)` 去重：同一 `(head, base)` 重复轮询不会再发；新的 head 或新的 base 会再次提示。评审通过后 base 前进导致冲突也会得到提示；草稿 PR 不提示。冲突解决（新 head）后已有的 `pr_synchronized` 事件会重新触发只读评审。
 
+评审 Run 结束时，插件根据 Run 报告自动在 PR 上发布一条评审结论评论（无需 Worker 自己调用 `superagent_comment`）：评论写明被评审的 commit、结论（通过 / 有问题 / 等待信息）、报告摘要要点，有发现时列出具体意见与后续修改指引，PR 之后又推送新 commit 时注明评审的是哪个 commit；通过时也发一条简短的通过结论。该评论经 CallIntent（`superagent_review_comment`，带 `expectedExternal` 与 `runId`）记录，同一 PR 同一 commit 且结论摘要相同的评论只发一次，再次评审新 commit 会发新的结论评论；该 CallIntent 的 `commentId` 同时用于 `self-event` 回显抑制，插件自己的评审评论不会触发新的评审 Run。评审 Run 仍然只发评论，不获得分支写权限。
+
 `self-event` 只用于抑制插件自己发出的评论/评审回声（按 CallIntent 的 commentId 与已登录账号比对），不会屏蔽外部 PR 的评审触发事件（`pr_opened` / `pr_synchronized` / `pr_reopened`）：即使 gh 登录账号就是 PR 作者，同账号创建的外部 PR 也会进入只读评审。对于修复前已被 `self-event` 误拦的既有外部 PR，操作者可以对它的 PR ticket 调用仅所有者可用的管理 RPC `review`（`{ ticketId }`）显式启动一次固定在 ticket 当前 `headSha` 的 `purpose=review` Run；它不授予分支，已合并的 PR 也可用于回溯评审。
 
 例如，对 PR #119 的 ticket（`<workspaceId>|yakumioto/dsh-workspace-superagent|pr|119`）调用（需要配置页同款会话 cookie）：

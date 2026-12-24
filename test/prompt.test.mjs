@@ -198,3 +198,11 @@ test('worker prompt notes the fetched base and an explicit fetch-failure fallbac
   assert.match(failed, /Base sync failed: git fetch origin main failed: timeout; fell back to local HEAD a{40}/)
   assert.match(failed, /may be out of date/)
 })
+
+test('default review prompt requires a PR-visible conclusion for every review, not only when issues are found', () => {
+  assert.match(DEFAULT_PROMPTS.review, /whether or not you find issues/)
+  assert.match(DEFAULT_PROMPTS.review, /review-conclusion comment/)
+  assert.match(DEFAULT_PROMPTS.review, /superagent_report/)
+  const prompt = workerPrompt({ review: true })
+  assert.match(prompt, /whether or not you find issues/)
+})

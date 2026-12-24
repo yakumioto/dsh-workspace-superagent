@@ -412,3 +412,36 @@ test('forge updateIssue: GitHub clears labels with DELETE and reads the issue ba
   assert.deepEqual(argvList[0], ['gh', 'api', 'repos/o/r/issues/3/labels', '-X', 'DELETE'])
   assert.equal(updated.title, 'Kept')
 })
+
+test('review conclusion comment: all three forges post one PR comment with the conclusion text', async () => {
+  const { reviewCommentText } = await import('../lib/core/review-comment.js')
+  const body = reviewCommentText({ reviewedHead: 'abc123', report: { status: 'succeeded', summary: 'No issues found.' } })
+  assert.match(body, /Review passed for commit `abc123`/)
+
+  // GitLab: MR notes endpoint with the objectType pr default.
+  const gl = recorder((call) => (call.url.endsWith('/notes') ? { body: { id: 4, web_url: 'n4' } } : { body: {} }))
+  const gitlab = createGitlabForge({ baseUrl: 'http://git.example/api/v4', token: async () => 't', fetchImpl: gl.fetchImpl })
+  const note = await gitlab.comment('group/proj', 16, body, { objectType: 'pr' })
+  assert.equal(note.id, 4)
+  assert.ok(gl.calls[0].url.endsWith('/projects/group%2Fproj/merge_requests/16/notes'))
+  assert.equal(gl.calls[0].body.body, body)
+
+  // Gitea: issue comment endpoint that serves PRs as well.
+  const gt = recorder((call) => (call.url.endsWith('/comments') ? { body: { id: 9, html_url: 'c9' } } : { body: {} }))
+  const gitea = createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl: gt.fetchImpl })
+  const gc = await gitea.comment('o/r', 5, body, { objectType: 'pr' })
+  assert.equal(gc.id, 9)
+  assert.ok(gt.calls[0].url.endsWith('/repos/o/r/issues/5/comments'))
+  assert.equal(gt.calls[0].body.body, body)
+
+  // GitHub: gh api issues/{n}/comments (covers PRs).
+  const ghCalls = []
+  const github = createGithubForge(async (argv) => {
+    ghCalls.push(argv)
+    return { code: 0, stderr: '', stdout: JSON.stringify({ id: 7, html_url: 'c7' }) }
+  })
+  const ghComment = await github.comment('o/r', 5, body, { objectType: 'pr' })
+  assert.equal(ghComment.id, 7)
+  assert.ok(ghCalls[0].includes('repos/o/r/issues/5/comments'))
+  assert.ok(ghCalls[0].includes(`body=${body}`))
+})

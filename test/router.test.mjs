@@ -464,3 +464,32 @@ test('router: the polled echo of a steered IM update is suppressed, not steered 
   assert.equal(human.reason, 'steered')
   assert.equal(steered.length, 1)
 })
+
+test('router: a polled review-conclusion comment from the plugin is a self-event on an external PR and starts no review', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  await repo.tickets.put('w1|o/r|pr|5', {
+    ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+    state: 'tracking', externalState: 'open', labels: [], links: [],
+    source: { kind: 'external' }, headSha: 'sha-1', headRef: 'feature/x',
+    createdAt: 't', updatedAt: 't',
+  })
+  // The plugin's own conclusion comment carried a confirmed receipt.
+  await repo.calls.put('review-comment:w1|o/r|pr|5:sha-1:abc', {
+    callId: 'review-comment:w1|o/r|pr|5:sha-1:abc', workspaceId: 'w1', runId: 'run-1',
+    toolName: 'superagent_review_comment', argumentsDigest: 'abc',
+    expectedExternal: { number: 5, repository: 'o/r', headSha: 'sha-1', bodyDigest: 'abc' },
+    status: 'confirmed', receipt: { commentId: 901, url: 'u' }, createdAt: 't',
+  })
+  const event = {
+    providerEventId: 'poll:github:comment:pr_comment:901:v1', repository: 'o/r', objectType: 'pr', number: 5,
+    kind: 'pr_comment', actor: 'bot', body: 'Review passed for commit `sha-1`.', commentId: 901,
+    labels: [], version: 'v1', title: 'PR', state: 'open', headRef: 'feature/x', headSha: 'sha-1',
+  }
+  const result = await router.handleEvent(binding, event)
+  assert.equal(result.admit, false)
+  assert.equal(result.reason, 'self-event')
+  assert.equal(created.length, 0)
+})
