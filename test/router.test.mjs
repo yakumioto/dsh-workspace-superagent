@@ -318,3 +318,149 @@ test('requeue: refuses missing, non-waiting, busy or external-PR tickets', async
   assert.equal(pr.reason, 'external-pr')
   assert.equal(runs, 0)
 })
+
+test('router: an Issue change during an active Run is steered into that Run, not queued', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  let runs = 0
+  const steered = []
+  const router = createRouter({
+    repo,
+    createRun: async () => { runs += 1; return { runId: `run-${runs}` } },
+    steerIssueUpdate: async (args) => { steered.push(args); return true },
+  })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  await repo.runs.put(first.runId, {
+    runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId,
+    triggerEventIds: [], sessionId: 's1', branch: 'agent/issue-1', status: 'running', startedAt: 't',
+  })
+  const edited = await router.handleEvent(binding, labelEvent('d2', {
+    kind: 'issue_edited', title: 'Fix (v2)', body: 'updated body', version: 'v2',
+  }))
+  assert.equal(edited.reason, 'steered')
+  assert.equal(edited.admit, false)
+  assert.equal(runs, 1)
+  assert.equal(steered.length, 1)
+  assert.equal(steered[0].ticket.ticketId, 'w1|o/r|issue|1')
+  assert.equal(steered[0].event.kind, 'issue_edited')
+  assert.equal(steered[0].activeRun.runId, first.runId)
+  assert.equal(repo.eventOf('w1', 'd2').status, 'handled')
+  assert.equal(repo.eventOf('w1', 'd2').summary, 'steered')
+  // The Ticket still sees the updated snapshot.
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(ticket.title, 'Fix (v2)')
+  assert.equal(ticket.body, 'updated body')
+})
+
+test('router: a failed steer falls back to the busy/pending path', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  let runs = 0
+  const router = createRouter({
+    repo,
+    createRun: async () => { runs += 1; return { runId: `run-${runs}` } },
+    steerIssueUpdate: async () => false,
+  })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  await repo.runs.put(first.runId, {
+    runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId,
+    triggerEventIds: [], sessionId: '', branch: 'agent/issue-1', status: 'running', startedAt: 't',
+  })
+  const edited = await router.handleEvent(binding, labelEvent('d2', {
+    kind: 'issue_edited', title: 'Fix (v2)', version: 'v2',
+  }))
+  assert.equal(edited.reason, 'ticket-busy')
+  assert.equal(repo.eventOf('w1', 'd2').status, 'pending')
+  assert.equal(runs, 1)
+})
+
+test('router: an exception from steering keeps the event pending', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  let runs = 0
+  const router = createRouter({
+    repo,
+    createRun: async () => { runs += 1; return { runId: `run-${runs}` } },
+    steerIssueUpdate: async () => { throw new Error('agent cannot be steered') },
+  })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  await repo.runs.put(first.runId, {
+    runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId,
+    triggerEventIds: [], sessionId: 's1', branch: 'agent/issue-1', status: 'running', startedAt: 't',
+  })
+  const edited = await router.handleEvent(binding, labelEvent('d2', {
+    kind: 'issue_commented', body: 'please also do X', commentId: 'd2', version: 'v2',
+  }))
+  assert.equal(edited.reason, 'ticket-busy')
+  assert.equal(repo.eventOf('w1', 'd2').status, 'pending')
+})
+
+test('router: admission rules still win over steering (needs_human, closed, label, actor)', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const steered = []
+  const router = createRouter({
+    repo,
+    createRun: async () => ({ runId: 'run-1' }),
+    steerIssueUpdate: async (args) => { steered.push(args); return true },
+  })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  await repo.runs.put(first.runId, {
+    runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId,
+    triggerEventIds: [], sessionId: 's1', branch: 'agent/issue-1', status: 'running', startedAt: 't',
+  })
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  await repo.tickets.put(ticket.ticketId, { ...ticket, state: 'needs_human' })
+  const human = await router.handleEvent(binding, labelEvent('d2', { kind: 'issue_edited', version: 'v2' }))
+  assert.equal(human.reason, 'needs-human')
+  await repo.tickets.put(ticket.ticketId, { ...ticket, state: 'closed' })
+  const closed = await router.handleEvent(binding, labelEvent('d3', { kind: 'issue_edited', version: 'v3' }))
+  assert.equal(closed.reason, 'closed')
+  await repo.tickets.put(ticket.ticketId, { ...ticket, state: 'tracking' })
+  const untriggered = await router.handleEvent(binding, labelEvent('d4', { kind: 'issue_edited', version: 'v4', labels: ['other'] }))
+  assert.equal(untriggered.reason, 'no-trigger-label')
+  const restricted = { ...binding, policy: { ...policy, allowedIdentities: ['alice'] } }
+  const blockedActor = await router.handleEvent(restricted, labelEvent('d5', { kind: 'issue_edited', version: 'v5', actor: 'mallory' }))
+  assert.equal(blockedActor.reason, 'actor-not-allowed')
+  assert.equal(steered.length, 0)
+  assert.equal(repo.eventOf('w1', 'd2').status, 'ignored')
+})
+
+test('router: the polled echo of a steered IM update is suppressed, not steered twice or queued', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const steered = []
+  let runs = 0
+  const router = createRouter({
+    repo,
+    createRun: async () => { runs += 1; return { runId: `run-${runs}` } },
+    steerIssueUpdate: async (args) => { steered.push(args); return true },
+  })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  await repo.runs.put(first.runId, {
+    runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId,
+    triggerEventIds: [], sessionId: 's1', branch: 'agent/issue-1', status: 'running', startedAt: 't',
+  })
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  await repo.calls.put('cu1', {
+    callId: 'cu1', workspaceId: 'w1', runId: 'system', toolName: 'superagent_update_issue',
+    argumentsDigest: 'x', status: 'confirmed', createdAt: 't',
+    expectedExternal: { number: 1, repository: 'o/r', title: 'Fix (v2)' },
+    receipt: { issueNumber: 1, steered: true, handled: true },
+  })
+  await repo.tickets.put(ticket.ticketId, { ...ticket, title: 'Fix (v2)' })
+  const echo = await router.handleEvent(binding, labelEvent('d2', {
+    kind: 'issue_edited', title: 'Fix (v2)', version: 'v2',
+  }))
+  assert.equal(echo.reason, 'self-event')
+  assert.equal(steered.length, 0)
+  assert.equal(runs, 1)
+  assert.equal(repo.eventOf('w1', 'd2').status, 'ignored')
+  assert.equal(repo.eventOf('w1', 'd2').summary, 'self-event')
+  // A later human edit (different title) is still steered.
+  const human = await router.handleEvent(binding, labelEvent('d3', {
+    kind: 'issue_edited', title: 'Fix (v3 by human)', version: 'v3',
+  }))
+  assert.equal(human.reason, 'steered')
+  assert.equal(steered.length, 1)
+})
