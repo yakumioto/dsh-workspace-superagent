@@ -76,10 +76,10 @@ function makeHost() {
 test('a titled Session keeps the plugin title and a user rename is not overwritten', async () => {
   const { host, titles, makeAgent } = makeHost()
   const agent = makeAgent('session-t', { openTurnStartSeq: null, lastTurn: 0 })
-  await host.ensureTitle(agent, '问答 · o/r · abcd')
-  assert.equal(titles.get('session-t').title, '问答 · o/r · abcd')
+  await host.ensureTitle(agent, '问答 · 分析 SMB 播放卡顿')
+  assert.equal(titles.get('session-t').title, '问答 · 分析 SMB 播放卡顿')
   titles.set('session-t', { title: 'Human title', source: { kind: 'user' } })
-  await host.ensureTitle(agent, '问答 · o/r · abcd')
+  await host.ensureTitle(agent, '问答 · 分析 SMB 播放卡顿')
   assert.equal(titles.get('session-t').title, 'Human title')
 })
 
@@ -194,4 +194,15 @@ test('a returning Worker resumes the persisted Session and reapplies setup and c
   assert.deepEqual(calls, [
     ['resume', 'worker-1'], ['mount', 'standard'], ['setup', 'worker-1'], ['cwd', 'worker-1', '/tmp/issue-1'],
   ])
+})
+
+test('a conversation Session is retitled from the plugin previous title but not from a human title', async () => {
+  const { host, titles, makeAgent } = makeHost()
+  titles.set('session-c', { title: '问答 · 旧话题', source: { kind: 'user' } })
+  const agent = makeAgent('session-c', { openTurnStartSeq: null, lastTurn: 1 })
+  await host.ensureTitle(agent, '问答 · 新话题', { previousTitle: '问答 · 旧话题' })
+  assert.equal(titles.get('session-c').title, '问答 · 新话题')
+  titles.set('session-c', { title: '人工标题', source: { kind: 'user' } })
+  await host.ensureTitle(agent, '问答 · 又一个话题', { previousTitle: '问答 · 新话题' })
+  assert.equal(titles.get('session-c').title, '人工标题')
 })

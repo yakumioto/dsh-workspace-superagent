@@ -15,6 +15,10 @@ Supersedes: ADR 0008
 
 ## Context
 
+> **Update (2026-12-24, issue #122):** an IM conversation Session is now titled
+> `问答 · <latest topic>` (no short id) and follows the conversation topic; see ADR 0023.
+
+
 The plugin's temporary Sessions (for IM messages and Runs) were never Workspace members (ADR 0008),
 so the GUI showed every one of them under "未分组" with an "未命名" title. A human
 looking at a repository's Workspace could not see the plugin's conversations, and

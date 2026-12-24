@@ -10,6 +10,8 @@ Supersedes: ADR 0008 and the Main Session parts of ADR 0010 (issue #71)
 > **Update (2026-12-22, issue #80):** an IM-triggered temporary Session now joins its binding's Workspace membership after its first `turn/start` (never while blank, see ADR 0010), and its title carries the message summary so per-message Sessions are distinguishable in the Workspace list.
 >
 > **Update (2026-12-23, issue #104):** the "no automatic archive" consequence below is amended by ADR 0020: an optional `autoArchiveSessions` switch (default off) hourly archives plugin Sessions idle for more than 24 hours. Answering still only disposes the temporary Session and never archives it.
+>
+> **Update (2026-12-24, issue #122):** the per-message Session and the plugin-recorded "Recent conversation" history are superseded by ADR 0023: one IM conversation (Workspace × Bot × Conversation) keeps one long-lived Session, resumed per message; `prompts.im` answers in that Session's own history.
 
 ## Context
 

@@ -258,6 +258,26 @@ async function makeImService(workspacePath) {
           },
         }
       },
+      resume: async ({ resumeSessionId }) => {
+        const record = { id: resumeSessionId, prompt: '', disposed: false, resumed: true }
+        const agent = {
+          id: resumeSessionId,
+          session: { id: resumeSessionId },
+          followup: message => { record.prompt = message.content.map(part => part.text ?? '').join('\n') },
+          cancel: () => emit('session/event', agent.session, { type: 'turn/end', data: { reason: { kind: 'cancelled' } } }),
+        }
+        record.agent = agent
+        live.set(resumeSessionId, agent)
+        created.push(record)
+        return {
+          agent,
+          dispose: async () => {
+            record.disposed = true
+            live.delete(resumeSessionId)
+            emit('session/disposed', agent.session)
+          },
+        }
+      },
     },
     sessionController: { create: async () => ({ sessionId: 'unused' }), resolveAgent: async () => ({ agent: {} }) },
     workingDirectory: { get: () => undefined, set: async () => {} },

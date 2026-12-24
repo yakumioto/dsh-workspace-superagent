@@ -4,6 +4,8 @@ Date: 2026-12-23 · Status: accepted · Stage: session retention (issue #104)
 
 Amends: ADR 0014 (its "no automatic archive or cleanup" consequence is replaced by the
 opt-in archive below; the temporary Session lifecycle itself is unchanged)
+Superseded in part by ADR 0023: IM conversation Sessions bound in `im_conversations` are
+protected from auto-archive while they remain bound.
 
 ## Context
 
@@ -40,8 +42,9 @@ lifecycle or human-created Sessions.
    ledger. An archived Session can be unarchived manually; the plugin records its own
    archive action and does not archive a Session the user unarchived again.
 5. **Answering never archives.** The IM Q&A Session is only disposed after its turn,
-   as in ADR 0014; it stays unarchived and in the Workspace list unless the optional
-   archive finds it idle for more than 24 hours.
+   as in ADR 0014; it stays unarchived and in the Workspace list. An IM conversation
+   Session that is still bound in `im_conversations` is skipped by the archive (ADR
+   0023); a replaced or reset one is archived normally when idle.
 
 ## Consequences
 

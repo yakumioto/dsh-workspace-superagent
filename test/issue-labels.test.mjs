@@ -66,6 +66,15 @@ async function makeService() {
           dispose: async () => { live.delete(id); emit('session/disposed', agent.session) },
         }
       },
+      resume: async ({ resumeSessionId }) => {
+        const agent = { id: resumeSessionId, session: { id: resumeSessionId }, model: { select() {} }, followup: () => {}, cancel() {} }
+        live.set(resumeSessionId, agent)
+        created.push(agent)
+        return {
+          agent,
+          dispose: async () => { live.delete(resumeSessionId); emit('session/disposed', agent.session) },
+        }
+      },
     },
     sessionController: { create: async () => ({ sessionId: 'main-1' }), resolveAgent: async () => ({ agent: {} }) },
     workingDirectory: { get: () => undefined, set: async () => {} },

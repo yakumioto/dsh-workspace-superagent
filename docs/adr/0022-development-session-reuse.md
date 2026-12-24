@@ -28,5 +28,5 @@ archiving until the PR closes or merges. Respect manual archiving.
 Each Run still owns its report, timeout, branch lock and delivery. A missing
 Session can be replaced before prompt delivery if no live owner exists. A
 completed replacement becomes the next resume target. Delivery errors never
-trigger a second prompt. IM conversations, external reviews and release Runs
-retain their separate histories.
+trigger a second prompt. IM conversations keep one Session per conversation
+(ADR 0023); external reviews and release Runs retain their separate histories.
