@@ -233,7 +233,7 @@ export interface ImAdapter {
 ### 4.3 并发与锁
 
 - 每个 Workspace 一个并发名额池，默认 `maxConcurrency = 2`（需求 §10 验收至少两个并发写入名额）。
-- **Ticket 锁**：同一 Ticket 同时最多一个 `running` Run；期间新事件只追加 `Event` 并标 `pending`，当前 Run 结束后统一重评（需求 §3.1）。
+- **Ticket 锁**：同一 Ticket 同时最多一个 `running` Run；期间的新 Issue 变更（编辑、评论、改标签，无论是平台轮询还是 IM 工具 `superagent_update_issue`）通过 `agent.steer` 插队投递到该 Run 的 Session，由 Worker 在下一步边界纳入本轮，不再标 `pending` 也不产生后续 Run；只有通过准入且本会等待 Ticket 锁的事件才插队，投递不可用（Session 不在本进程、Agent 已释放或不支持 `steer`）时退回 pending，当前 Run 结束后统一重评（需求 §3.1）。已插队成功的修改，轮询读回的同一次变更按 CallIntent 回显抑制。
 - **分支锁**：`branch` 上的写锁，关联 Ticket 共享同一分支时串行；锁表由 `Worktree.branch` 派生。
 - 队列满/超限时 Run 保持 `queued`，不创建 Worker。
 - 锁是插件内内存 + 持久记录（重启后按 `runs.status = running` 做恢复，见 §7.3）。
@@ -247,6 +247,7 @@ export interface ImAdapter {
 1. IM 消息 → 校验 → 经共享 Session 启动器恢复该对话的 Session（首次或无法恢复时创建）并投递当前消息（附会话上下文、用户身份与 `inboundKey`；历史由 Session 自身保留）。
 2. 该 Session 用**插件工具**完成外部动作，不直接持有 Git/IM 凭据：
    - `superagent_search_issues(project, query)` / `superagent_get_ticket(...)`：只读查询（经 ForgePort）。
+   - `superagent_update_issue(number, title?, body?, labels?)`：更新本工作区仓库的既有 Issue（经 ForgePort `updateIssue`），记录 CallIntent 并走统一事件路径；Issue 有活跃 Run 时插队投递到该 Session。
    - `superagent_create_issue(project, kind: 'feature'|'bug', title, body, acceptance?)`：插件做幂等（同标题/同描述重复请求返回已有 Issue 链接，需求 §2.3「已有同一需求时优先返回原链接」）、做权限校验、记录来源用户；创建后按类型自动打 label：`feature` → `enhancement`，`bug` → `bug`（与仓库 `.github/ISSUE_TEMPLATE/` 的模板 label 一致，写 label 失败只记日志，不影响已创建的 Issue）。
    - `superagent_reply(replyTargetRef, text)`：经 Outbox 发回 IM。
 3. 处理 IM 消息的 Session 自 2026-12-20 起使用完整工具集（不再 `tools.restrict`）；它做什么由可配置的 `prompts.im` 说明。默认 `prompts.im` 明确禁止修改代码或文件、执行开发命令；需要改代码的请求由它调用 `superagent_create_issue` 建单，再用 `superagent_reply` 把 Issue 链接回复给用户。
