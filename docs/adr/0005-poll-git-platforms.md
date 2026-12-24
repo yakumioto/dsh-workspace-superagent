@@ -2,6 +2,7 @@
 
 Date: 2026-12-19 · Status: accepted · Stage: 4 (outbound-only Git event intake)
 Amended: 2026-12-24 (issue #123 — terminal Issues/PRs are no longer tracked or queried; workspaces poll in parallel with one in-flight poll per workspace)
+Amended: 2026-12-25 (issue #144 — a plugin-created Issue opens even when the first baseline is later than its creation)
 
 ## Context
 
@@ -29,7 +30,12 @@ the platform, not wait to be called.
 3. **Baseline, not backfill.** The first successful poll records every currently open Issue/PR
    as a snapshot and sets the cursor to that moment; nothing is replayed. An object created
    after the baseline becomes `*_opened`; a snapshot whose state flips from closed to open
-   becomes `*_reopened`.
+   becomes `*_reopened`. An open Issue this workspace created with
+   `superagent_create_issue` (a confirmed CallIntent) is not history: even when its
+   `createdAt` is before the baseline (or an earlier baseline stored its snapshot without a
+   Ticket), the next poll emits its `issue_opened` once and admission decides whether it
+   starts a Run. The poller only passes self-created Issues that still have no Ticket, so the
+   event never repeats after the Ticket exists; the stable event id also dedupes a re-read.
 4. **Stable ids, durable state.** Every event's `providerEventId` is derived from platform ids
    and versions (`poll:<forge>:<type>:<number>:<kind>:<version>`, or comment/review/check ids),
    so re-scanning the overlap window only produces router duplicates. Cursors and snapshots

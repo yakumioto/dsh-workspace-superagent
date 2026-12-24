@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildPollEvents, snapshotId } from '../lib/forge/poll-events.js'
 import { createEventPoller, POLL_OVERLAP_MS } from '../lib/core/poller.js'
+import { createRouter } from '../lib/core/router.js'
 import { createRepo } from '../lib/store/repo.js'
 
 const BASE = '2026-12-19T00:00:00.000Z'
@@ -23,6 +24,72 @@ function pr(extra = {}) {
 function snapshotOf(object) {
   return new Map([[snapshotId(object.objectType, object.number), { ...object }]])
 }
+
+test('poller: a confirmed superagent_create_issue Issue still opens when the first baseline is later', async () => {
+  const binding = {
+    workspaceId: 'w1', enabled: true, project: { forge: 'gitlab', repository: 'g/p' },
+    policy: { triggerLabels: [], allowedIdentities: [], maxConcurrency: 2, retryLimit: 3 },
+  }
+  const repo = await fakeRepo(binding)
+  const created = issue({ number: 4, createdAt: '2026-12-18T23:59:00.000Z', updatedAt: '2026-12-19T00:04:00.000Z' })
+  await repo.calls.put('issue:c1', {
+    callId: 'issue:c1', workspaceId: 'w1', runId: 'run-im', toolName: 'superagent_create_issue',
+    status: 'confirmed', receipt: { issueNumber: 4 },
+    expectedExternal: { number: 4, repository: 'g/p', title: created.title },
+  })
+  const forge = {
+    async pollOpenObjects() { return { objects: [created] } },
+    async pollChanges() { return { objects: [created], comments: [], reviews: [], checks: [] } },
+  }
+  const runs = []
+  const router = createRouter({
+    repo, createRun: async args => { runs.push(args); return { runId: `run-${runs.length}` } },
+  })
+  const poller = createEventPoller({
+    repo, forgeFor: () => forge, ingest: (b, event) => router.handleEvent(b, event),
+    now: () => Date.parse('2026-12-19T00:05:00.000Z'),
+  })
+  await poller.poll()
+  const ticket = repo.ticketOf('w1', 'g/p', 'issue', 4)
+  assert.equal(ticket?.state, 'pending')
+  assert.equal(ticket?.source?.kind, 'agent')
+  assert.equal(runs.length, 1)
+  assert.equal(runs[0].kind, 'issue_opened')
+
+  // The snapshot is stored and the Ticket exists: the next poll adds nothing.
+  await poller.poll()
+  assert.equal(runs.length, 1)
+  assert.equal(repo.eventsOfWorkspace('w1').length, 1)
+})
+
+test('poller: a self-created Issue with a stored baseline snapshot but no Ticket gets one open event', async () => {
+  const binding = {
+    workspaceId: 'w1', enabled: true, project: { forge: 'github', repository: 'o/r' },
+    policy: { triggerLabels: [], allowedIdentities: [], maxConcurrency: 2, retryLimit: 3 },
+  }
+  const repo = await fakeRepo(binding, {
+    poll_state: [{ workspaceId: 'w1', since: '2026-12-19T00:05:00.000Z', bootstrappedAt: BASE, updatedAt: BASE }],
+  })
+  await repo.poll_snapshots.put('w1|issue:4', { workspaceId: 'w1', ...issue({ createdAt: '2026-12-18T23:59:00.000Z' }) })
+  await repo.calls.put('issue:c1', {
+    callId: 'issue:c1', workspaceId: 'w1', runId: 'run-im', toolName: 'superagent_create_issue',
+    status: 'confirmed', receipt: { issueNumber: 4 },
+    expectedExternal: { number: 4, repository: 'o/r' },
+  })
+  // The platform lists nothing: the Issue has not changed since the baseline.
+  const forge = { async pollChanges() { return { objects: [], comments: [], reviews: [], checks: [] } } }
+  const runs = []
+  const router = createRouter({
+    repo, createRun: async args => { runs.push(args); return { runId: `run-${runs.length}` } },
+  })
+  const poller = createEventPoller({
+    repo, forgeFor: () => forge, ingest: (b, event) => router.handleEvent(b, event),
+    now: () => Date.parse('2026-12-19T00:06:00.000Z'),
+  })
+  await poller.poll()
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 4)?.state, 'pending')
+  assert.equal(runs.length, 1)
+})
 
 test('poll events: a new issue/PR created after the baseline is opened once', () => {
   const opened = buildPollEvents({
@@ -49,6 +116,27 @@ test('poll events: a new issue/PR created after the baseline is opened once', ()
   })
   assert.equal(old.events.length, 0)
   assert.equal(old.snapshots.length, 1)
+})
+
+test('poll events: a confirmed superagent_create_issue Issue is opened even when the baseline is later', () => {
+  // Created before the baseline, but the plugin itself created it: it is not
+  // history. Without the self-created flag the same object is discarded.
+  const selfCreated = buildPollEvents({
+    forge: 'gitlab', repository: 'g/p', baselineAt: BASE, previous: new Map(),
+    selfCreatedIssues: new Set([4]),
+    observations: { objects: [issue({ createdAt: '2026-12-18T23:59:00.000Z' })] },
+  })
+  assert.equal(selfCreated.events.length, 1)
+  assert.equal(selfCreated.events[0].kind, 'issue_opened')
+  assert.equal(selfCreated.events[0].providerEventId, 'poll:gitlab:issue:4:issue_opened:2026-12-18T01:00:00.000Z')
+
+  // A self-created Issue that is already closed is not opened/started.
+  const closed = buildPollEvents({
+    forge: 'gitlab', repository: 'g/p', baselineAt: BASE, previous: new Map(),
+    selfCreatedIssues: new Set([4]),
+    observations: { objects: [issue({ createdAt: '2026-12-18T23:59:00.000Z', state: 'closed' })] },
+  })
+  assert.equal(closed.events.length, 0)
 })
 
 test('poll events: snapshot diff derives closed/reopened/label/edited/sync/merged kinds', () => {
