@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![npm version](https://img.shields.io/npm/v/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![npm monthly downloads](https://img.shields.io/npm/dm/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![CI](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml)
+[![DSH Plugin](https://img.shields.io/badge/DSH-Plugin-4D6BFE)](https://github.com/deepseek-ai/DeepSeek-Harness) [![npm version](https://img.shields.io/npm/v/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![npm monthly downloads](https://img.shields.io/npm/dm/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![CI](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/npm/l/@yakumioto/dsh-workspace-superagent)](https://github.com/yakumioto/dsh-workspace-superagent/blob/main/LICENSE)
 
 **Report a bug in WeChat or DingTalk. Get a pull request to review.**
 

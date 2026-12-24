@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![npm 版本](https://img.shields.io/npm/v/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![npm 月下载量](https://img.shields.io/npm/dm/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![CI](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml)
+[![DSH 插件](https://img.shields.io/badge/DSH-Plugin-4D6BFE)](https://github.com/deepseek-ai/DeepSeek-Harness) [![npm 版本](https://img.shields.io/npm/v/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![npm 月下载量](https://img.shields.io/npm/dm/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![CI](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml) [![MIT 许可证](https://img.shields.io/npm/l/@yakumioto/dsh-workspace-superagent)](https://github.com/yakumioto/dsh-workspace-superagent/blob/main/LICENSE)
 
 **微信或钉钉里报个 bug，AI 改好后把 PR 链接发回原聊天。**
 
