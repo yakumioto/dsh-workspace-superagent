@@ -1615,18 +1615,16 @@ window.__ModuleLoader__.load({
             ),
           ))
 
-        const tabBar = props.tabs === true
-          ? h('div', { className: 'wsa-tabs', role: 'tablist', 'aria-label': t('title') },
-            ['overview', 'workspaces', 'settings'].map(key => h('button', {
-              key,
-              type: 'button',
-              role: 'tab',
-              className: 'wsa-tab',
-              'aria-selected': tab === key ? 'true' : 'false',
-              'data-tab': key,
-              onClick: () => setTab(key),
-            }, t(`tab.${key}`))))
-          : null
+        const tabBar = h('div', { className: 'wsa-tabs', role: 'tablist', 'aria-label': t('title') },
+          ['overview', 'workspaces', 'settings'].map(key => h('button', {
+            key,
+            type: 'button',
+            role: 'tab',
+            className: 'wsa-tab',
+            'aria-selected': tab === key ? 'true' : 'false',
+            'data-tab': key,
+            onClick: () => setTab(key),
+          }, t(`tab.${key}`))))
 
         const page = h('div', { className: 'wsa-page' },
           h('header', { className: 'wsa-header' },
@@ -1648,11 +1646,10 @@ window.__ModuleLoader__.load({
               : null,
           ) : null,
           tabBar,
-          props.tabs === true && tab === 'overview' ? statusSection : null,
-          props.tabs === true && tab === 'workspaces' ? workspacesSection : null,
-          props.tabs === true && tab === 'settings'
+          tab === 'overview' ? statusSection : null,
+          tab === 'workspaces' ? workspacesSection : null,
+          tab === 'settings'
             ? h(React.Fragment, null, updateSection, pollSection, autoArchiveSection, promptsSection) : null,
-          props.tabs === true ? null : h(React.Fragment, null, statusSection, updateSection, pollSection, autoArchiveSection, promptsSection, workspacesSection),
           h('div', { className: 'wsa-savebar' },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
             h('button', { type: 'button', className: 'wsa-btn', disabled: !dirty || saving, onClick: discard }, t('save.discard')),
@@ -1665,7 +1662,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Sidebar row and settings-nav icon: a shield with a check mark. */
+    /** Sidebar row icon: a shield with a check mark. */
     function NavIcon(props = {}) {
       const size = typeof props.size === 'number' ? props.size : 16
       return h('svg', {
@@ -1687,11 +1684,10 @@ window.__ModuleLoader__.load({
         return () => { style.remove() }
       }, 'workspace-superagent: styles')
       const Page = makePage(ctx)
-      // Global panel: one page shared with Settings. The sidebar row selects
-      // the main panel by the same id; no Session is bound to a workspace
-      // configuration page.
+      // The sidebar row is the only entry: it selects the main panel by the
+      // same id. No Session is bound to a workspace configuration page.
       const MainPage = function WorkspaceSuperagentMainPage(props) {
-        return h('div', { className: 'wsa-main' }, h(Page, { ...props, tabs: true }))
+        return h('div', { className: 'wsa-main' }, h(Page, props))
       }
       ctx.slots.inject('main', () => ctx.slots.register({
         name: 'main',
@@ -1704,19 +1700,6 @@ window.__ModuleLoader__.load({
         order: 15,
         locale: NS,
         label: () => t('nav'),
-      }, NavIcon))
-      // Settings navigation and Plugins page: the same page.
-      ctx.slots.inject('settings.section', () => ctx.slots.register({
-        name: 'settings.section',
-        id: PANEL_ID,
-        order: 30,
-        label: () => t('nav'),
-        locale: NS,
-      }, Page))
-      ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
-        name: 'settings.section.icon',
-        id: PANEL_ID,
-        locale: NS,
       }, NavIcon))
     }
 

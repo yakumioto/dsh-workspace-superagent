@@ -118,6 +118,21 @@ function findAll(tree, predicate, out = []) {
 const byId = (tree, id) => findAll(tree, node => node.props?.id === id)[0]
 const field = (tree, workspace, name) => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-w-${workspace}-${name}`))[0]
 const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+
+async function switchTab(react, element, tree, tab) {
+  findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === tab).props.onClick()
+  return react.render(element)
+}
+
+async function renderMainPanel(react, ctx, tab = 'overview', t = noopT) {
+  const Main = ctx.slots.find('main').comp
+  const element = react.React.createElement(Main, { t })
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  if (tab !== 'overview') tree = await switchTab(react, element, tree, tab)
+  return { tree, element }
+}
 const textOf = (children) => Array.isArray(children) ? children.join('') : String(children ?? '')
 function stringsOf(node, out = []) {
   if (typeof node === 'string') out.push(node)
@@ -170,7 +185,7 @@ function makeCtx(call, t = noopT, catalog = EMPTY_CATALOG) {
   return ctx
 }
 
-test('client module declares services and registers its settings section', () => {
+test('client module declares services and registers its main panel and sidebar entry', () => {
   const react = makeReact()
   const mod = makeModule(react)
   assert.equal(mod.name, 'workspace-superagent')
@@ -180,17 +195,15 @@ test('client module declares services and registers its settings section', () =>
   mod.apply(ctx)
   assert.equal(ctx.locale.dicts[0].ns, 'workspace-superagent')
   assert.deepEqual(ctx.locale.dicts[0].langs.sort(), ['en', 'zh'])
-  const section = ctx.slots.find('settings.section')
-  assert.equal(section.def.id, 'workspace-superagent')
-  assert.equal(section.def.order, 30)
-  assert.equal(typeof section.def.label, 'function')
   const main = ctx.slots.find('main')
   assert.equal(main.def.key, 'workspace-superagent')
   const panel = ctx.slots.find('sidebar.panellist')
   assert.equal(panel.def.id, 'workspace-superagent')
+  assert.equal(panel.def.order, 15)
   assert.equal(typeof panel.def.label, 'function')
-  assert.equal(ctx.slots.find('settings.section.icon').def.id, 'workspace-superagent')
-  assert.equal(ctx.slots.registrations.length, 4)
+  assert.equal(ctx.slots.find('settings.section'), undefined)
+  assert.equal(ctx.slots.find('settings.section.icon'), undefined)
+  assert.equal(ctx.slots.registrations.length, 2)
   assert.ok(styles.length >= 1)
 })
 
@@ -216,12 +229,8 @@ test('page loads config, edits it and saves a complete draft with its revision',
     return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
   assert.equal(calls[0].endpoint, 'describe')
   assert.ok(field(tree, 0, 'repository'))
 
@@ -272,11 +281,8 @@ test('configuration page shows one Session timeout field with a 24-hour default 
     return { ok: true, value: {} }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loadedTree
 
   const timeoutFields = findAll(tree, node => typeof node.props?.id === 'string' && /-w-0-.*timeoutMs$/i.test(node.props.id))
   assert.equal(timeoutFields.length, 1, 'exactly one Session timeout field is shown')
@@ -315,12 +321,8 @@ test('page surfaces load failure, recovers on retry, and shows save issues', asy
     return { ok: true, value: {} }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'overview')
+  let tree = loaded
   assert.ok(findAll(tree, node => node.props?.role === 'alert').length > 0, 'load failure is shown')
 
   failLoad = false
@@ -328,6 +330,7 @@ test('page surfaces load failure, recovers on retry, and shows save issues', asy
   tree = await react.render(element)
   await settle()
   tree = await react.render(element)
+  tree = await switchTab(react, element, tree, 'workspaces')
   assert.ok(field(tree, 0, 'workspacePath'))
 
   const path = field(tree, 0, 'workspacePath')
@@ -362,11 +365,8 @@ test('the optional automatic-archive checkbox defaults off and saves when checke
     return { ok: true, value: {} }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = loadedTree
 
   const checkbox = () => findAll(tree, node =>
     node.props?.type === 'checkbox' && String(node.props?.id).endsWith('-autoArchiveSessions'))[0]
@@ -382,7 +382,7 @@ test('the optional automatic-archive checkbox defaults off and saves when checke
   assert.equal(saves[0].config.autoArchiveSessions, true)
 })
 
-test('main panel shows overview, workspaces and settings tabs; settings section shows everything without tabs', async () => {
+test('main panel shows overview, workspaces and settings tabs and is the only entry', async () => {
   const react = makeReact()
   const mod = makeModule(react)
   const ctx = makeCtx(async (_channel, endpoint) => {
@@ -408,12 +408,8 @@ test('main panel shows overview, workspaces and settings tabs; settings section 
     return { ok: true, value: {} }
   })
   mod.apply(ctx)
-  const Main = ctx.slots.find('main').comp
-  const element = react.React.createElement(Main, { t: noopT })
-
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'overview')
+  let tree = loaded
   const tabs = findAll(tree, node => node.props?.role === 'tab')
   assert.deepEqual(tabs.map(node => node.props['data-tab']), ['overview', 'workspaces', 'settings'])
   assert.deepEqual(tabs.map(node => textOf(node.props.children)), ['tab.overview', 'tab.workspaces', 'tab.settings'])
@@ -428,16 +424,14 @@ test('main panel shows overview, workspaces and settings tabs; settings section 
   assert.ok(findAll(tree, node => textOf(node.props?.children).includes('b1')).length > 0)
   assert.ok(button(tree, 'save.save'), 'save bar is visible on overview')
 
-  tabs.find(node => node.props['data-tab'] === 'workspaces').props.onClick()
-  tree = await react.render(element)
+  tree = await switchTab(react, element, tree, 'workspaces')
   assert.equal(findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === 'workspaces').props['aria-selected'], 'true')
   assert.ok(field(tree, 0, 'workspacePath'), 'workspace form is on the workspaces tab')
   assert.equal(button(tree, 'update.check'), undefined)
   assert.equal(findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs')).length, 0)
   assert.ok(button(tree, 'save.save'), 'save bar stays available on workspaces')
 
-  findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === 'settings').props.onClick()
-  tree = await react.render(element)
+  tree = await switchTab(react, element, tree, 'settings')
   assert.equal(findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === 'settings').props['aria-selected'], 'true')
   assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.title').length > 0, 'plugin update is on the settings tab')
   const pollInput = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs'))[0]
@@ -445,12 +439,9 @@ test('main panel shows overview, workspaces and settings tabs; settings section 
   assert.equal(field(tree, 0, 'workspacePath'), undefined)
   assert.ok(button(tree, 'save.save'), 'save bar stays available on settings')
 
-  // The Settings section page shows status and forms together, without tabs.
-  const Page = ctx.slots.find('settings.section').comp
-  const settingsTree = await react.render(react.React.createElement(Page, { t: noopT }))
-  assert.equal(findAll(settingsTree, node => node.props?.role === 'tab').length, 0)
-  assert.ok(field(settingsTree, 0, 'workspacePath'))
-  assert.ok(findAll(settingsTree, node => textOf(node.props?.children) === 'update.title').length > 0)
+  // There is only the sidebar entry and its main panel; the Settings page has no
+  // duplicate section or icon for this plugin.
+  assert.deepEqual(ctx.slots.registrations.map(entry => entry.def.name).sort(), ['main', 'sidebar.panellist'])
 })
 
 test('tab labels exist in both languages', () => {
@@ -484,16 +475,9 @@ test('the three main panel tabs share one draft and its save bar', async () => {
     return { ok: true, value: {} }
   })
   mod.apply(ctx)
-  const Main = ctx.slots.find('main').comp
-  const element = react.React.createElement(Main, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
-
-  const clickTab = async key => {
-    findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === key).props.onClick()
-    tree = await react.render(element)
-  }
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'overview')
+  let tree = loaded
+  const clickTab = async key => { tree = await switchTab(react, element, tree, key) }
   // Edit a workspace field, then a settings field; both edits survive tab switches.
   await clickTab('workspaces')
   field(tree, 0, 'repository').props.onChange({ currentTarget: { value: 'o/r2' } })
@@ -548,11 +532,8 @@ test('overview lists each bound workspace once with its own IM bot, and shows an
   }
   const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree } = await renderMainPanel(react, ctx, 'overview')
+  let tree = loadedTree
 
   const rows = findAll(tree, node => node.props?.className === 'wsa-status-workspace')
   assert.equal(rows.length, 2)
@@ -584,7 +565,7 @@ test('merged overview status locale strings exist in both languages', () => {
   assert.equal(en['status.noBot'], 'No IM bot bound')
 })
 
-test('sidebar row and settings nav icon render an svg at the requested size', () => {
+test('sidebar row icon renders an svg at the requested size', () => {
   const react = makeReact()
   const mod = makeModule(react)
   const ctx = makeCtx(async () => ({ ok: true, value: {} }))
@@ -595,7 +576,7 @@ test('sidebar row and settings nav icon render an svg at the requested size', ()
   assert.equal(node.props.width, 18)
   assert.equal(node.props.height, 18)
   assert.equal(node.props['aria-hidden'], 'true')
-  assert.equal(ctx.slots.find('settings.section.icon').comp, Icon)
+  assert.equal(ctx.slots.find('settings.section.icon'), undefined)
 })
 
 
@@ -648,12 +629,8 @@ test('workspace model is one dropdown from the DSH model catalog, with effort an
     return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
   }, noopT, MODEL_CATALOG)
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
 
   // No free-text provider/model inputs remain.
   assert.equal(field(tree, 0, 'modelProvider'), undefined)
@@ -732,12 +709,8 @@ test('a stale workspace model stays visible and keeps its value with a warning',
     return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
   }, noopT, MODEL_CATALOG)
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
 
   const modelSelect = field(tree, 0, 'model')
   assert.equal(modelSelect.props.value, modelKey('retired', 'old-model'))
@@ -771,12 +744,8 @@ test('model catalog failure shows a readable error instead of an empty dropdown'
     return { ok: true, value: {} }
   }, noopT, () => ({ ok: false, error: { code: 'models/unavailable', message: 'catalog offline' } }))
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loaded } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
 
   const alert = findAll(tree, node => node.props?.role === 'alert' && textOf(node.props?.children).includes('field.modelCatalogFailed'))
   assert.ok(alert.length > 0, 'catalog failure is explained')
@@ -808,11 +777,8 @@ test('model dropdown puts the DeepSeek routes first, names the account provider,
   }
   const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }), noopT, catalog)
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loadedTree
 
   const groups = findAll(tree, node => node.type === 'optgroup')
   assert.deepEqual(groups.map(group => group.props.label), ['field.modelProviderAccount', 'DeepSeek'])
@@ -840,11 +806,8 @@ test('configuration page shows built-in default prompts, saves overrides and res
     return { ok: true, value: {} }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = loadedTree
 
   const idOf = role => id => typeof id === 'string' && id.endsWith(`-prompt-${role}`)
   const promptOf = role => findAll(tree, node => idOf(role)(node.props?.id))[0]
@@ -898,11 +861,8 @@ test('saving prompts that still equal the defaults stores no custom override', a
     return { ok: true, value: {} }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = loadedTree
   // Opening the page with default-valued prompts is not a pending edit.
   assert.equal(button(tree, 'save.save').props.disabled, true)
   const promptOf = role => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-prompt-${role}`))[0]
@@ -959,12 +919,8 @@ test('config page edits direct bot credentials and manages authorization codes a
     return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
 
   // Direct credential fields, with the secret as a password input; no whitelist fields.
   assert.equal(field(tree, 0, 'clientId').props.value, 'APPKEY')
@@ -1053,11 +1009,8 @@ test('each workspace card lists, adds and removes only its own grants, collapsib
     return { ok: true, value: {} }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loadedTree
 
   // Each workspace card owns its grant list: Alice under w1, BetaGroup under w2.
   const cardOf = (fragment) => findAll(tree, node => node.props?.className === 'wsa-card'
@@ -1144,11 +1097,7 @@ test('tokenRef is a password input in both languages and shows the configured ba
     })
     mod.apply(ctx)
     const dict = ctx.locale.dicts[0].dict[lang]
-    const Page = ctx.slots.find('settings.section').comp
-    const element = react.React.createElement(Page, { t: key => dict[key] ?? key })
-    let tree = await react.render(element)
-    await settle()
-    tree = await react.render(element)
+    const { tree } = await renderMainPanel(react, ctx, 'workspaces', key => dict[key] ?? key)
     const input = field(tree, 0, 'tokenRef')
     assert.equal(input.props.type, 'password', `${lang}: tokenRef is a password input`)
     assert.equal(input.props.value, preview)
@@ -1188,11 +1137,8 @@ test('removing the bot from a workspace row drops its bot block from the saved d
     return { ok: true, value: {} }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loadedTree
   const remove = button(tree, 'field.botRemove')
   assert.ok(remove, 'the bot block has an explicit remove button')
   remove.props.onClick()
@@ -1218,11 +1164,8 @@ test('workspace cards are collapsible, collapsed by default, with accessible con
   }
   const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loadedTree
 
   // Every workspace starts collapsed, with the title row visible and fields hidden.
   const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined && String(node.props['aria-controls']).includes('-w-'))
@@ -1284,11 +1227,8 @@ test('discarding edits keeps workspace cards expandable and stops a stale expand
   }
   const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loadedTree
 
   // Remove the first card and discard the change: the restored row must still
   // have its own UI key and be expandable.
@@ -1317,11 +1257,8 @@ test('a newly added workspace expands by default without losing collapsed ones',
   }
   const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loadedTree
 
   button(tree, 'workspaces.add').props.onClick()
   tree = await react.render(element)
@@ -1362,11 +1299,8 @@ test('prompt editors are collapsible, collapsed by default, with accessible cont
   }
   const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = loadedTree
 
   const togglesOf = t => findAll(t, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
   const promptOf = (t, role) => findAll(t, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-prompt-${role}`))[0]
@@ -1446,12 +1380,8 @@ test('release toggle is on by default on the workspace card and saves an explici
     return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
 
   // Expand the first card; the toggle is checked because release defaults on.
   findAll(tree, node => node.type === 'button' && typeof node.props?.onClick === 'function' && node.props?.['aria-controls']).at(0).props.onClick()
@@ -1531,12 +1461,7 @@ function makeUpdateCtx(update, overrides = {}) {
 async function renderUpdatePage(react, ctx) {
   const mod = makeModule(react)
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
-  return { tree, element }
+  return renderMainPanel(react, ctx, 'settings')
 }
 
 test('update section compares commits, checks for updates and applies the upgrade', async () => {
@@ -1758,11 +1683,10 @@ test('workspace path is chosen from DSH workspaces and named by their titles', a
   }
   const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: overviewTree, element } = await renderMainPanel(react, ctx, 'overview')
+  // Bound-workspace status names its workspace by the DSH title.
+  assert.ok(findAll(overviewTree, node => node.props?.className === 'wsa-rowsub' && textOf(node.props.children).includes('Alpha')).length > 0)
+  let tree = await switchTab(react, element, overviewTree, 'workspaces')
 
   const select0 = field(tree, 0, 'workspacePath')
   assert.equal(select0.type, 'select')
@@ -1784,7 +1708,6 @@ test('workspace path is chosen from DSH workspaces and named by their titles', a
   assert.ok(textOf(titles[0].props.children).includes('Alpha'))
   assert.equal(textOf(titles[0].props.children).includes('/tmp/w1'), false)
   assert.ok(textOf(titles[1].props.children).includes('/tmp/legacy'))
-  assert.ok(findAll(tree, node => node.props?.className === 'wsa-rowsub' && textOf(node.props.children).includes('Alpha')).length > 0)
 
   select0.props.onChange({ currentTarget: { value: '/tmp/w2' } })
   tree = await react.render(element)
@@ -1835,11 +1758,8 @@ test('an iLink bot row can start a QR-code login, ask for the phone PIN and fill
     return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loadedTree
 
   // The iLink row offers a QR login; the DingTalk row does not.
   const startId = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-w-0-ilinkQrStart'))[0]
@@ -1917,12 +1837,8 @@ test('workspace proxy fields load string/object config and save an object only w
     return { ok: false, error: { code: 'x', message: 'unknown', details: {} } }
   })
   mod.apply(ctx)
-  const Page = ctx.slots.find('settings.section').comp
-  const element = react.React.createElement(Page, { t: noopT })
-
-  let tree = await react.render(element)
-  await settle()
-  tree = await react.render(element)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
   findAll(tree, node => node.type === 'button' && typeof node.props?.onClick === 'function' && node.props?.['aria-controls']).at(0).props.onClick()
   tree = await react.render(element)
 
