@@ -32,8 +32,11 @@ setup and beforeDispose. IM conversations can use the same mechanism.
    Session that is missing, archived or cannot be resumed is replaced by a new Session
    and the binding is updated; a Session still live (owned by this or another process)
    is never replaced — the message stays pending for a later retry without consuming an
-   attempt. After the turn the Agent is disposed and the Session log stays as the
-   conversation history.
+   attempt. A live Agent the host keeps idle (DSH keeps a Session opened in the GUI
+   live) is not a second owner: the plugin delivers the turn into it and leaves it with
+   the host, which keeps it (the plugin never disposes a borrowed Agent). After the
+   turn its own Agent is disposed and the Session log stays as the conversation
+   history.
 3. **The plugin history block is deleted.** `HISTORY_MESSAGES`, `HISTORY_MAX_CHARS`,
    `conversationHistory`, `formatConversationHistory` and the `history` parameter of
    `buildImPrompt` are removed. History, context recovery and compaction belong to the

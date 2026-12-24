@@ -30,7 +30,7 @@ async function waitFor(predicate, timeoutMs = 1000) {
 
 async function makeService({
   sessionTimeoutMs, holdCancel = false, prompts, tables,
-  archivedSessionIds = [], persistedSessions = [], liveSessionIds = [], workspaces,
+  archivedSessionIds = [], persistedSessions = [], liveSessionIds = [], liveIdleSessionIds = [], workspaces,
 } = {}) {
   const domain = typeof tables === 'function' ? tables() : tables ?? memoryDomain()
   const titles = new Map()
@@ -64,8 +64,9 @@ async function makeService({
       session: { id: sessionId },
       model: { select() {} },
       followup: message => {
+        agent.prompt = message.content.map(part => part.text ?? '').join('\n')
         const entry = [...created, ...resumed].find(item => item.id === sessionId && !item.disposed)
-        if (entry) entry.prompt = message.content.map(part => part.text ?? '').join('\n')
+        if (entry) entry.prompt = agent.prompt
       },
       cancel: reason => {
         cancelCauses.push(reason)
@@ -74,6 +75,16 @@ async function makeService({
       },
     }
     return agent
+  }
+  // Host-kept idle Agents (a Session opened in the GUI stays live): the Host
+  // owns them, so the plugin must deliver into them instead of replacing them.
+  const idleAgents = []
+  for (const id of liveIdleSessionIds) {
+    const agent = makeAgent(id)
+    agent.status = 'idle'
+    agent.inbox = { nextTurn: [], nextStep: [] }
+    live.set(id, agent)
+    idleAgents.push(agent)
   }
   const services = {
     agents: {
@@ -166,7 +177,7 @@ async function makeService({
   const send = async (id, text, conversation) => await service.handleInbound(inbound(id, text, conversation))
   const turnStart = (record) => emit('session/event', record.agent.session, { type: 'turn/start' })
   const turnEnd = (record, kind = 'completed') => emit('session/event', record.agent.session, { type: 'turn/end', data: { reason: { kind } } })
-  return { service, adapter, sent, domain, workspace, created, resumed, cancelCauses, live, titles, emit, send, turnStart, turnEnd, archiveCalls, archivedIds, persisted, setFailCreate: value => { failCreate = value }, setFailResume: value => { failResume = value } }
+  return { service, adapter, sent, domain, workspace, created, resumed, cancelCauses, live, idleAgents, titles, emit, send, turnStart, turnEnd, archiveCalls, archivedIds, persisted, setFailCreate: value => { failCreate = value }, setFailResume: value => { failResume = value } }
 }
 
 test('an IM message runs in a fresh temporary Session and is disposed after its turn', async () => {
@@ -568,4 +579,45 @@ test('a live conversation Session owned by another process is not replaced', asy
   assert.equal(second.resumed.length, 0)
   assert.equal(second.service.repo.inbound.get('dingtalk|b1|m2').state, 'pending')
   assert.equal(second.service.repo.imConversations.get('w1|dingtalk|b1|dm|dm-c1').sessionId, session.id)
+})
+
+test('an IM message is delivered into a host-kept idle conversation Session', async () => {
+  const first = await makeService()
+  await first.send('m1', '第一句')
+  const session = first.created[0]
+  first.turnEnd(session)
+  assert.ok(await waitFor(() => session.disposed))
+
+  // DSH 0.4 keeps a Session opened in the GUI live: an idle Agent the host
+  // owns. The plugin must deliver into it, not wait for it to disappear.
+  const second = await makeService({
+    tables: () => first.domain, persistedSessions: [session.id], liveIdleSessionIds: [session.id],
+  })
+  await second.send('m2', '第二句')
+  assert.equal(second.resumed.length, 0)
+  assert.equal(second.service.repo.inbound.get('dingtalk|b1|m2').state, 'dispatched')
+  const idle = second.idleAgents[0]
+  assert.match(idle.prompt, /第二句/)
+  await second.service.tool.reply('dingtalk|b1|m2', '回答', { agent: { id: session.id } })
+  assert.equal(second.service.repo.inbound.get('dingtalk|b1|m2').state, 'done')
+  second.emit('session/event', idle.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.equal(second.live.has(session.id), true, 'the host-owned Agent is not disposed by the plugin')
+  assert.deepEqual(second.workspace.sessionIds, [], 'the borrowed Session is not re-attached: it already belongs to its Workspace')
+})
+
+test('an idle host Agent that started running before delivery leaves the message pending', async () => {
+  const first = await makeService()
+  await first.send('m1', '第一句')
+  const session = first.created[0]
+  first.turnEnd(session)
+  assert.ok(await waitFor(() => session.disposed))
+
+  const second = await makeService({
+    tables: () => first.domain, persistedSessions: [session.id], liveIdleSessionIds: [session.id],
+  })
+  const idle = second.idleAgents[0]
+  idle.status = 'running'
+  await second.send('m2', '第二句')
+  assert.equal(second.service.repo.inbound.get('dingtalk|b1|m2').state, 'pending')
+  assert.equal(second.service.repo.inbound.get('dingtalk|b1|m2').attempts, undefined)
 })
