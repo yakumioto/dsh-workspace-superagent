@@ -184,7 +184,7 @@ IM 对话的 Session 回答问题、搜索/读取 Issue、创建 Issue（`supera
 
 ### 未合并 PR 自动同步最新 base
 
-并行开发时，未合并的内部 PR 会落队。就绪轮询还会报告每个打开的内部 PR 是否落后于 base 分支（`behindBase`）：落后时生成合成的 `pr_base_sync` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 把最新 `origin/<baseBranch>` 合入 PR 分支、解决冲突、运行检查并推送；推送会让平台重新对该 PR 运行 CI。相同 `(head, base)` 的重复轮询由路由去重，新的 head 或 base 会再次触发；PR 合并或关闭后不再跟踪；仅覆盖插件创建的内部 PR（`source.kind === 'run'`），外部 PR 不改动，版本同步 PR（`release/vX.Y.Z`）豁免。解冲突失败会落到 `pr_conflict_detected` 流程，CI 失败会落到 `pr_check_failed` 流程，通过后等待人工合并。本实现用 Worker Run 而不是平台 update-branch 接口（GitLab 没有等价 REST 接口，GitHub 的接口遇冲突返回 422 仍需 Worker 解冲突）。
+并行开发时，未合并的内部 PR 会落队。就绪轮询还会报告每个打开的内部 PR 是否落后于 base 分支（`behindBase`）：落后时生成合成的 `pr_base_sync` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 把最新 `origin/<baseBranch>` 合入 PR 分支、解决冲突、运行检查并推送；推送会让平台重新对该 PR 运行 CI。相同 `(head, base)` 的重复轮询由路由去重，新的 head 或 base 会再次触发；PR 合并或关闭后不再跟踪；仅覆盖插件创建的内部 PR（`source.kind === 'run'`），外部 PR 不会被改写分支（冲突或落后时改为发评论提示作者，见下文「外部 PR 评审」），版本同步 PR（`release/vX.Y.Z`）豁免。解冲突失败会落到 `pr_conflict_detected` 流程，CI 失败会落到 `pr_check_failed` 流程，通过后等待人工合并。本实现用 Worker Run 而不是平台 update-branch 接口（GitLab 没有等价 REST 接口，GitHub 的接口遇冲突返回 422 仍需 Worker 解冲突）。
 
 平台支持：GitHub 通过 compare API（`behind_by > 0`，不使用仅在严格分支保护规则下才出现的 `mergeStateStatus=BEHIND`，`baseRefOid` 只是记录时的 base 提交，当前 base head 另行读取）；GitLab 通过 MR 的 `diverged_commits_count > 0`；Gitea 通过 pull 的 `merge_base` 与 `base.sha` 不同。读取失败或平台不返回该字段时为 `null`（未知），不会触发同步，降级为只在出现真实冲突时走 `pr_conflict_detected`，Worker 提示词仍要求先合并落后于 `origin/<baseBranch>` 的 base。
 
@@ -212,6 +212,8 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 ### 外部 PR 评审
 
 外部 PR ticket 在一个固定在所评审 commit 的独立树（detached tree）上评审，拥有与普通 Worker 相同的完整权限和工具；评审应该做什么、不该做什么由 `prompts.review` 规定。评审事件永远不会授予该分支的写权限。
+
+就绪轮询同样检查启用了 `reviewExternalPr` 的工作区里的打开外部 PR：当它与其 base 分支存在冲突，或落后于 base（`behindBase`）时，插件不改动分支、也不为它启动 Run，而是以 PR 评论通知作者合入最新 base 分支并解决冲突（评论指出目标分支名称，如 `main`）。评论经 CallIntent 账本记录（`superagent_external_pr_comment`），按 `(PR, head, base)` 去重：同一 `(head, base)` 重复轮询不会再发；新的 head 或新的 base 会再次提示。评审通过后 base 前进导致冲突也会得到提示；草稿 PR 不提示。冲突解决（新 head）后已有的 `pr_synchronized` 事件会重新触发只读评审。
 
 `self-event` 只用于抑制插件自己发出的评论/评审回声（按 CallIntent 的 commentId 与已登录账号比对），不会屏蔽外部 PR 的评审触发事件（`pr_opened` / `pr_synchronized` / `pr_reopened`）：即使 gh 登录账号就是 PR 作者，同账号创建的外部 PR 也会进入只读评审。对于修复前已被 `self-event` 误拦的既有外部 PR，操作者可以对它的 PR ticket 调用仅所有者可用的管理 RPC `review`（`{ ticketId }`）显式启动一次固定在 ticket 当前 `headSha` 的 `purpose=review` Run；它不授予分支，已合并的 PR 也可用于回溯评审。
 
