@@ -34,7 +34,7 @@ test('poller: a confirmed superagent_create_issue Issue still opens when the fir
   const created = issue({ number: 4, createdAt: '2026-12-18T23:59:00.000Z', updatedAt: '2026-12-19T00:04:00.000Z' })
   await repo.calls.put('issue:c1', {
     callId: 'issue:c1', workspaceId: 'w1', runId: 'run-im', toolName: 'superagent_create_issue',
-    status: 'confirmed', receipt: { issueNumber: 4 },
+    status: 'confirmed', receipt: { issueNumber: 4 }, inboundKey: 'dingtalk|b1|m1',
     expectedExternal: { number: 4, repository: 'g/p', title: created.title },
   })
   const forge = {
@@ -52,7 +52,7 @@ test('poller: a confirmed superagent_create_issue Issue still opens when the fir
   await poller.poll()
   const ticket = repo.ticketOf('w1', 'g/p', 'issue', 4)
   assert.equal(ticket?.state, 'pending')
-  assert.equal(ticket?.source?.kind, 'agent')
+  assert.equal(ticket?.source?.kind, 'im')
   assert.equal(runs.length, 1)
   assert.equal(runs[0].kind, 'issue_opened')
 
