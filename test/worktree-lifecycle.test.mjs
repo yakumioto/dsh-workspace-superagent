@@ -124,6 +124,32 @@ test('a base snapshot shared by live IM Sessions is reclaimed only after the las
   }
 })
 
+test('an interrupted IM turn releases its snapshot hold; the new turn holds it until it ends', async () => {
+  const fixture = await makeFixture()
+  try {
+    const { service, created, emit, send } = await makeImService(fixture.workspace)
+    await send('m1', 'first question')
+    assert.equal(created.length, 1)
+    const [record] = [...service.repo.worktrees.entries()].map(([, value]) => value).filter(w => w.baseSnapshot)
+    assert.ok(record)
+
+    // The newer message interrupts m1 and takes over the same Session and snapshot.
+    await send('m2', 'second question')
+    assert.ok(await waitFor(() => created.length === 2))
+    assert.equal(created[0].disposed, true)
+    assert.equal(created[1].id, created[0].id)
+    assert.match(created[1].prompt, /second question/)
+    assert.notEqual(service.repo.worktrees.get(record.worktreeId)?.state, 'reclaimed')
+
+    // The new turn's hold is released when that turn ends.
+    emit('session/event', created[1].agent.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    assert.ok(await waitFor(() => service.repo.worktrees.get(record.worktreeId)?.state === 'reclaimed'))
+    assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'interrupted')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test('a clean worktree is retained inside the retention window and reclaimed after it', async () => {
   const fixture = await makeFixture()
   try {

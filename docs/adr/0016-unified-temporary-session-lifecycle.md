@@ -5,6 +5,8 @@ Amends: ADR 0014; supersedes the prompt-key and Main-Session naming parts of ADR
 
 > **Update (2026-12-24, issue #122):** decision 2's "one fresh Session per IM message" is superseded by ADR 0023: one IM conversation keeps one long-lived Session resumed per message (see that ADR for the lifecycle details).
 >
+> **Update (2026-12-24, issue #142):** decision 5's "Messages of one IM conversation still run serially in fresh Sessions" is superseded by ADR 0023 as amended: one IM conversation keeps one Session, and a newer message interrupts the running turn instead of queuing behind it.
+>
 > **Update (2026-12-23, issue #107):** there is one Session concept only. The trigger type names (`im` / `worker` / `review`) are no longer Session types, the separate per-task timeouts and legacy prompt/timeout key reading and migration were removed, and every Session uses the workspace `sessionTimeoutMs` (default 24 hours). `prompts.worker` / `prompts.review` / `prompts.im` remain task instructions.
 
 ## Context

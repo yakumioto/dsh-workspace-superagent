@@ -6,6 +6,10 @@ Amends ADR 0014 (per-message temporary Session and plugin-recorded history), ADR
 (IM trigger per message), ADR 0020 (archive protection) and ADR 0022 (IM conversations
 keep a separate Session, now one per conversation).
 
+Amended by issue #142 (2026-12-24): a newer message of the conversation interrupts the
+running turn; decision 2's serial per-message delivery no longer queues behind the turn
+(see decision 8).
+
 ## Context
 
 Every authorized IM message started a fresh temporary Session and was disposed after
@@ -59,6 +63,24 @@ setup and beforeDispose. IM conversations can use the same mechanism.
    snapshots are reclaimed even though the Session persists. Only the current message,
    sender and conversation, `inboundKey`, the latest snapshot info and the behavior
    constraints are delivered each turn.
+8. **A new message interrupts the running turn (amended 2026-12-24, issue #142).**
+   The conversation no longer processes messages serially in arrival order. When a
+   new message arrives while the conversation's Session is answering, the running
+   Agent's turn is cancelled with a legal `user` cause (`CANCEL_CAUSE.interrupt()`,
+   since DSH only accepts its closed cancel-cause union), and the interrupted inbound
+   message is marked `interrupted`: terminal, never retried, and its
+   `superagent_reply` is refused, so a late reply cannot turn it into a success. The
+   new message is delivered next in the same Session, after the cancelled turn's
+   `turn/end` and the old Agent's disposal; messages already queued behind the
+   interrupted one keep their place and are still answered (the new message goes to
+   the head of the queue, nothing accepted is dropped). A re-delivery (retry tick or
+   replay) of an older message never interrupts a running turn; it waits its turn in
+   arrival order. The interrupted message's snapshot hold is released when its Agent
+   is disposed; the new message holds its own snapshot until its turn's Agent is
+   disposed. This is stronger than Issue update steering: `steer` inserts at the next
+   step boundary, whereas a new IM message aborts the current turn. Different
+   conversations still run in parallel, and `superagent_reply` stays idempotent per
+   `inboundKey`.
 
 ## Consequences
 
@@ -72,3 +94,6 @@ setup and beforeDispose. IM conversations can use the same mechanism.
   attempt's user message stays in its history; `superagent_reply` (idempotent per
   `inboundKey`) and Issue creation (idempotent by title) still prevent duplicate
   external effects, and a reply must reference the current message's ref.
+- A new message preempts the turn in progress instead of waiting for it; the
+  interrupted message is recorded as `interrupted`, not an answer, and is never
+  re-queued or retried. Queued messages are not discarded.

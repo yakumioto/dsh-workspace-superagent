@@ -286,21 +286,115 @@ test('an IM message Session uses prompts.im and has no Run-owned tools', async (
   )
 })
 
-test('messages of the same conversation are processed serially in arrival order in one Session', async () => {
-  const { service, created, resumed, send, turnEnd } = await makeService()
+test('a newer message interrupts the running turn and is delivered next in the same Session', async () => {
+  const { service, created, resumed, cancelCauses, send, turnStart } = await makeService()
   await send('m1', 'first')
-  await send('m2', 'second')
   const first = created[0]
-  assert.equal(created.length, 1)
-  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'pending')
+  turnStart(first)
+  await send('m2', 'second')
 
-  await service.tool.reply('dingtalk|b1|m1', 'answer one', { agent: { id: first.id } })
-  turnEnd(first)
+  assert.deepEqual(cancelCauses, [{ kind: 'user' }])
+  const interrupted = service.repo.inbound.get('dingtalk|b1|m1')
+  assert.equal(interrupted.state, 'interrupted')
+  assert.match(interrupted.lastError, /newer message/)
+  assert.ok(await waitFor(() => resumed.length === 1))
+  assert.equal(resumed[0].id, first.id)
+  assert.match(resumed[0].prompt, /second/)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'dispatched')
+  // The interrupted message is never retried or re-queued.
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'interrupted')
+})
+
+test('a newer message interrupts the running turn; earlier queued messages wait behind it', async () => {
+  const { service, created, resumed, cancelCauses, send, turnStart, emit } = await makeService({ holdCancel: true })
+  await send('m1', 'first')
+  const first = created[0]
+  turnStart(first)
+  await send('m2', 'second')
+  await send('m3', 'third')
+
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'interrupted')
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'pending')
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m3').state, 'pending')
+  assert.equal(cancelCauses.length, 1)
+  assert.equal(resumed.length, 0)
+
+  emit('session/event', first.agent.session, { type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+  assert.ok(await waitFor(() => resumed.length === 1))
+  assert.equal(resumed[0].id, first.id)
+  assert.match(resumed[0].prompt, /third/)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m3').state, 'dispatched')
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'interrupted')
+
+  // The earlier queued message is still answered after the newer one.
+  emit('session/event', resumed[0].agent.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.ok(await waitFor(() => resumed.length === 2))
+  assert.match(resumed[1].prompt, /second/)
+})
+
+test('an older pending message re-delivered by a retry never interrupts the newer turn', async () => {
+  const { service, created, resumed, cancelCauses, send, turnStart, emit } = await makeService()
+  await send('m1', 'first')
+  const first = created[0]
+  turnStart(first)
+  await send('m2', 'second')
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'interrupted')
   assert.ok(await waitFor(() => resumed.length === 1))
   const second = resumed[0]
   assert.equal(second.id, first.id)
   assert.match(second.prompt, /second/)
-  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'done')
+  const cancellations = cancelCauses.length
+
+  // The retry tick re-delivers an older pending message while the newer turn runs.
+  await service.repo.inbound.put('dingtalk|b1|m0', {
+    ...service.repo.inbound.get('dingtalk|b1|m1'),
+    key: 'dingtalk|b1|m0', text: 'older', state: 'pending',
+    receivedAt: new Date(Date.now() - 60_000).toISOString(),
+  })
+  await service.handleInbound({
+    key: 'm0', platform: 'dingtalk', botId: 'b1', conversation: { id: 'dm-c1', type: 'dm' },
+    sender: { platformUserId: 'u1', displayName: 'Alice' },
+    text: 'older', replyTarget: { kind: 'dingtalk' }, receivedAt: new Date(Date.now() - 60_000).toISOString(),
+  })
+  // It waits for the newer turn instead of interrupting it.
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m0').state, 'pending')
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'dispatched')
+  assert.equal(cancelCauses.length, cancellations)
+  emit('session/event', second.agent.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.ok(await waitFor(() => resumed.length === 2))
+  assert.match(resumed[1].prompt, /older/)
+})
+
+test('an interrupted message cannot be replied to and its turn end leaves the new message alone', async () => {
+  const { service, created, resumed, send, turnStart, emit } = await makeService({ holdCancel: true })
+  await send('m1', 'first')
+  const first = created[0]
+  turnStart(first)
+  await send('m2', 'second')
+
+  await assert.rejects(
+    () => service.tool.reply('dingtalk|b1|m1', 'late answer', { agent: { id: first.id } }),
+    /interrupted/,
+  )
+  emit('session/event', first.agent.session, { type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+  assert.ok(await waitFor(() => resumed.length === 1))
+  assert.match(resumed[0].prompt, /second/)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'interrupted')
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'dispatched')
+  await service.tool.reply('dingtalk|b1|m2', 'answer two', { agent: { id: resumed[0].id } })
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'done')
+})
+
+test('a newer message arriving while the previous one is still starting prevents its turn', async () => {
+  const { service, created, send } = await makeService()
+  const first = send('m1', 'first')
+  const second = send('m2', 'second')
+  await Promise.all([first, second])
+
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'interrupted')
+  assert.ok(await waitFor(() => created.length === 1))
+  assert.equal(created.length, 1)
+  assert.match(created[0].prompt, /second/)
   assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'dispatched')
 })
 
@@ -372,18 +466,20 @@ test('stopping the service cancels active Sessions with a legal DSH cause', asyn
   assert.deepEqual(cancelCauses, [{ kind: 'disposed' }])
 })
 
-test('a cancelled timed-out turn holds the conversation queue until the host ends its turn', async () => {
-  const { service, created, resumed, send, emit } = await makeService({ sessionTimeoutMs: 20, holdCancel: true })
+test('an interrupted turn releases the conversation queue only when the host ends its turn', async () => {
+  const { service, created, resumed, send, turnStart, emit, cancelCauses } = await makeService({ holdCancel: true })
   await send('m1', 'slow')
+  const first = created[0]
+  turnStart(first)
   await send('m2', 'next')
-  await new Promise(resolve => setTimeout(resolve, 60))
-  assert.equal(created.length, 1)
+  assert.deepEqual(cancelCauses, [{ kind: 'user' }])
   assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'pending')
-  emit('session/event', created[0].agent.session, { type: 'turn/end', data: { reason: { kind: 'cancelled' } } })
+  assert.equal(resumed.length, 0)
+  emit('session/event', first.agent.session, { type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } })
   assert.ok(await waitFor(() => resumed.length === 1))
-  assert.equal(resumed[0].id, created[0].id)
+  assert.equal(resumed[0].id, first.id)
   assert.match(resumed[0].prompt, /next/)
-  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'pending')
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'interrupted')
 })
 
 test('a session creation failure releases the queue and keeps the message retryable', async () => {
@@ -396,7 +492,8 @@ test('a session creation failure releases the queue and keeps the message retrya
   assert.match(failed.lastError, /host refused the session/)
   assert.equal(created.length, 0)
 
-  // The queue is free: the next message of the conversation is dispatched.
+  // The queue is free: the next message of the conversation is dispatched and
+  // the failed message stays pending for a retry.
   setFailCreate(false)
   await send('m2', 'next')
   assert.equal(created.length, 1)

@@ -16,7 +16,7 @@
 
 1. **形态**：一个本地 DSH plugin bundle（`@yakumioto/dsh-workspace-superagent`，源码在 `~/.local/share/dsh-bundles/dsh-workspace-superagent/`），以 Host 插件形式 `apply(ctx, config)`；不新增常驻进程（IM 长连接在插件内建立，长连接组件跑在 Host 进程里）。
 2. **状态按 Workspace 分片**：`WorkspaceSupervisor` 以 `workspaceId` 为键保存绑定、Ticket、Run、目录登记、事件游标。一 Workspace 一 Project，互不共享。
-3. **所有插件自建的 Session 共用一条生命周期**：插件只保留 Session 一个概念；每个 IM 对话长期复用一个 Session（恢复其已持久化的 Session），每个 Run 经 `ctx.agents.create` 或恢复创建自己的 Session（持有 `AgentHandle`），注册到唯一的 Session 注册表，投递 prompt，等待 `turn/end`（超时可取消）后 `dispose`（ADR 0016、ADR 0023）。任务触发来源（IM 消息、Issue/PR 事件、review、release）只说明这次 Session 做什么：选择提示词（`prompts.im` / `prompts.worker` / `prompts.review`）与是否绑定 Run，不是会话类型；所有 Session 共用工作区的 `sessionTimeoutMs`（默认 24 小时）。所有临时 Session 在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）；Run 的 Session 标题统一为 `类型 · 对象 · 摘要 · 短 id`（类型段说明这次 Session 做什么：`问题 · #<N> · <Issue 标题> · <短 id>`、`合并 · #<N> · <PR 标题> · <短 id>`、`评审 · #<N> · <PR 标题> · <短 id>`、`版本 · v<X.Y.Z> · 版本同步 · <短 id>`；短 id 为 Run id 的哈希前 4 位；按 80 字节只截断摘要且始终保留短 id）；IM 对话 Session 标题为 `问答 · <最新话题摘要>`，直接更新原 Session 且不含短 id。每个 IM 对话（工作区 × 机器人 × 会话）的绑定持久化在 `im_conversations`（对话 ↔ Session id 与当前话题标题），同一会话的消息串行处理，历史由 Session 自身保留（ADR 0023）；`/new` 解除绑定并开启全新 Session。所有临时 Session 使用完整工具集（2026-12-20 起不再限制工具），IM 不修改代码、只建 Issue 的职责由 `prompts.im` 约束。
+3. **所有插件自建的 Session 共用一条生命周期**：插件只保留 Session 一个概念；每个 IM 对话长期复用一个 Session（恢复其已持久化的 Session），每个 Run 经 `ctx.agents.create` 或恢复创建自己的 Session（持有 `AgentHandle`），注册到唯一的 Session 注册表，投递 prompt，等待 `turn/end`（超时可取消）后 `dispose`（ADR 0016、ADR 0023）。任务触发来源（IM 消息、Issue/PR 事件、review、release）只说明这次 Session 做什么：选择提示词（`prompts.im` / `prompts.worker` / `prompts.review`）与是否绑定 Run，不是会话类型；所有 Session 共用工作区的 `sessionTimeoutMs`（默认 24 小时）。所有临时 Session 在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）；Run 的 Session 标题统一为 `类型 · 对象 · 摘要 · 短 id`（类型段说明这次 Session 做什么：`问题 · #<N> · <Issue 标题> · <短 id>`、`合并 · #<N> · <PR 标题> · <短 id>`、`评审 · #<N> · <PR 标题> · <短 id>`、`版本 · v<X.Y.Z> · 版本同步 · <短 id>`；短 id 为 Run id 的哈希前 4 位；按 80 字节只截断摘要且始终保留短 id）；IM 对话 Session 标题为 `问答 · <最新话题摘要>`，直接更新原 Session 且不含短 id。每个 IM 对话（工作区 × 机器人 × 会话）的绑定持久化在 `im_conversations`（对话 ↔ Session id 与当前话题标题），同一会话内新消息打断当前 turn 并在之后立即处理，历史由 Session 自身保留（ADR 0023、issue #142）；`/new` 解除绑定并开启全新 Session。所有临时 Session 使用完整工具集（2026-12-20 起不再限制工具），IM 不修改代码、只建 Issue 的职责由 `prompts.im` 约束。
 4. **Worker 用 `ctx.agents.create` 自建并持有 `AgentHandle`**：这是唯一能拿到 `dispose()` 的路径（宿主调研 §1.4、§9-1）。Runner 用新的 `sessionId` 创建会话，再 `ctx.workingDirectory.set(agent, worktreePath)` 迁移到 worktree——沿用 `sessionController.create({ workspaceId })` 会复用空白会话，不能保证「每 Run 全新 Session」（宿主调研 §1.4）。
 5. **「完成」不由空闲推断**：以 `turn/end.reason` + Worker 主动调用的 `superagent_report` 工具返回的结构化摘要为准；未收到报告即进入「待核对」（需求 §3.2、AT-12）。`agent/status idle` 与 `whenIdle()` 不作为业务成功依据（宿主调研 §3.1-3.2）。
 6. **IM 抽象**：`ImAdapter` 接口只暴露「入站归一化消息 → 出队回调」「按 replyTarget 发送」「停止」。平台差异（Stream/Webhook、ACK 语义、幂等键、回复上下文、身份字段）全部封装在适配器里；上层只认 `InboundMessage` 的稳定字段（钉钉调研 §8）。
@@ -165,7 +165,7 @@ export interface ImAdapter {
 1. 适配器 ACK → 校验 `botId` 存在且 `enabled`，再按工作区 Grant 校验（单聊按发送者、群聊按群 ID）；未授权则生成/复用授权码并回复，不进入临时 Session。
 2. 以 `key` 幂等入队（同 key 已处理则忽略）。
 3. Supervisor 通过共享 Session 启动器恢复该对话的 Session（首次或无法恢复时创建）：`ctx.agents.create` / `ctx.agents.resume`（`cwd` = 工作区路径）、`agent.followup(message)`，prompt 附带 `[IM <platform> <conversation> from <user>]` 元信息、当前消息的 `inboundKey` 与最新基础分支快照；历史在 Session 本身的日志中。该 Session 通过插件工具 `superagent_reply`（带 replyTarget 引用）发回，避免 Session 直接持有 IM 凭据。
-4. 同一会话（工作区 + bot + conversationId）的消息按到达顺序串行处理：上一轮 `turn/end` 并 dispose 后才处理下一条；不同会话可并行。Shutdown 时未处理的消息保持持久化，重启后回到 `pending` 并补投；超时/turn 错误最多重试 3 次，孤儿 `dispatched` 消息在启动时清理。
+4. 同一会话（工作区 + bot + conversationId）的新消息打断正在进行的 turn：用 DSH 合法的 `user` 取消原因中止旧 Agent，被中断的消息标 `interrupted`（终态，不重试，拒绝 `superagent_reply`）；新消息排到队首，等被取消的 turn 结束并 dispose 旧 Agent 后在同一个 Session 中下一个处理，此前已排队的消息保留原位、之后仍会被答复。较早 `pending` 消息的重试或重放不会打断正在进行的 turn；不同会话可并行。Shutdown 时未处理的消息保持持久化，重启后回到 `pending` 并补投；超时/turn 错误最多重试 3 次，孤儿 `dispatched` 消息在启动时清理。
 
 ---
 
@@ -173,7 +173,7 @@ export interface ImAdapter {
 
 | 需求能力 | 宿主的落点 | 我们的做法 | 依据 |
 |---|---|---|---|
-| 每个 IM 对话复用一个 Session | `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })` / `ctx.agents.resume({ resumeSessionId })` → `AgentHandle`；`agent.followup`；`session/event` 的 `turn/end`；`handle.dispose()` | 首次创建，之后按 `im_conversations` 绑定恢复，结束（或超时取消）后 dispose Agent；首个 `turn/start` 后 attach 到 Workspace 成员列表；标题为 `问答 · <最新话题>` 并随话题更新；同一会话串行，历史由 Session 自身保留；`/new` 重置 | 宿主调研 §1.4、ADR 0010、ADR 0023 |
+| 每个 IM 对话复用一个 Session | `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })` / `ctx.agents.resume({ resumeSessionId })` → `AgentHandle`；`agent.followup`；`session/event` 的 `turn/end`；`handle.dispose()` | 首次创建，之后按 `im_conversations` 绑定恢复，结束（或超时取消）后 dispose Agent；首个 `turn/start` 后 attach 到 Workspace 成员列表；标题为 `问答 · <最新话题>` 并随话题更新；同一会话新消息打断当前 turn 后立即处理，历史由 Session 自身保留；`/new` 重置 | 宿主调研 §1.4、ADR 0010、ADR 0023 |
 | 每 Run 全新 Session | `ctx.agents.create({ sessionId: 新id, meta: { cwd: workspace.path, agentPreset }, setup })` → `AgentHandle` | 由 Runner 持有 handle，结束时 `handle.dispose()` | §1.4、§9-1 |
 | 独立工作目录 | `ctx.workingDirectory.set(agent, worktreePath)`；`tool-fs/tool-bash/agent-instructions/sandbox-policy` 随当前目录 | 创建后立即 set；4 件套跟随（AGENTS.md、沙箱、路径、skill） | §2.1-2.4 |
 | 完成/失败/取消信号 | `session/event` 的 `turn/start`、`turn/end.reason`、`agent/error`；`sessionController.wait`（`pendingInput`） | 订阅该 Worker sessionId 的事件；`turn/end` 记录终态；业务结果靠工具回执 | §3.1-3.2 |
@@ -216,7 +216,7 @@ export interface ImAdapter {
 | `CallIntent` | `callId` | `runId`, `toolName`, `argumentsDigest`, `expectedExternal`, `createdAt`, `status`, `receipt` |
 | `Release` | `releaseId`（`workspaceId|repository|pr:<首 PR>`） | `openedAt`, `dueAt`, `items [{prNumber, title, issueNumber?, sha?, declaredVersion?, bump?, invalidVersion?}]`, `sha?`, `version?`, `tag?`, `notes?`, `url?`, `state`（§4.2）, `error?`, `versionPrBranch?`, `versionPrNumber?`, `versionPrNumbers?`, `versionPrRunId?`, `versionPrMerged?`, `versionPrMergeSha?`, `versionPrAttempts?`, `updatedAt` |
 | `Cursor` | `(workspaceId, source)` | 轮询游标、最后已处理事件时间 |
-| `InboundQueueItem` | `(platform, botId, key)` | `payload`, `state`（pending / dispatched / done / dead） |
+| `InboundQueueItem` | `(platform, botId, key)` | `payload`, `state`（pending / dispatched / done / interrupted / dead） |
 
 `defineDomain` + `domainTable` 定义 schema（宿主调研 §4.3），打开后以 `(workspaceId, ...)` 分区查询。
 
