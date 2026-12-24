@@ -2,18 +2,30 @@
 
 简体中文 · [English](README.en.md)
 
-**微信或钉钉里提需求，回到电脑前直接看 AI 改好的代码。**
+[![npm 版本](https://img.shields.io/npm/v/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![npm 月下载量](https://img.shields.io/npm/dm/@yakumioto/dsh-workspace-superagent)](https://www.npmjs.com/package/@yakumioto/dsh-workspace-superagent) [![CI](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yakumioto/dsh-workspace-superagent/actions/workflows/ci.yml)
 
-Workspace SuperAgent 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/DeepSeek-Harness) 的开发助手插件。它能把你发给机器人的需求记到项目里，让 AI 改代码、跑测试，再把改动交给你检查。**默认由你决定是否合并。**
+**微信或钉钉里报个 bug，AI 改好后把 PR 链接发回原聊天。**
 
-## 比如，你在手机上发现了一个问题
+Workspace SuperAgent 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/DeepSeek-Harness) 插件。AI 负责改代码、跑测试、提交改动（PR）。**默认由你决定是否合并。**
+
+## 从 npm 安装
+
+使用 DSH 的 `web` 配置时，运行以下命令。
+
+```sh
+dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
+```
+
+[接入微信和 GitHub，试跑第一个任务](#第一次试用)
+
+## 从一句话到一份 PR
 
 > 编辑个人资料时，我连点了两次「保存」，结果收到了两条成功提醒。帮我改一下，保存期间只允许点一次。
 
 把这条消息发给项目的机器人，就可以先去忙别的。
 
 1. **记录需求。** 机器人在项目里创建一条任务（Issue），把链接发给你。符合你设置的规则后，AI 就会开始处理。
-2. **提交改动。** AI 在单独的项目副本里修改代码、运行测试，再提交一份改动供你查看（PR）。
+2. **提交改动。** AI 在单独的项目副本里修改代码、运行测试，再提交一份改动供你查看。
 3. **通知你检查。** 等自动检查通过、没有合并冲突、版本也符合项目要求后，机器人会在原来的聊天里通知你。
 
 看完发现还漏了一种情况？直接在这份改动下留下评审意见。
@@ -33,12 +45,6 @@ AI 会把后续修改补到原来的 PR 里。你可以对照前后的变化，�
 建议先用一个只有你自己能操作的测试项目。下面以微信和 GitHub 为例。
 
 在 DSH 里打开项目，确认能用 Git 提交和推送代码，并用 GitHub 命令行工具登录（`gh auth login`）。保持 DSH 运行，插件才能收到手机发来的消息。
-
-在电脑上运行下面的命令安装插件。这里以 DSH 的 `web` 配置为例。
-
-```sh
-dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
-```
 
 1. **选项目。** 在 DSH 侧边栏打开「工作区 SuperAgent」→「工作区」→「添加工作区」。选中项目目录，填写 GitHub 仓库名，例如 `你的用户名/项目名`。试用时建议关闭「合并后打 tag 并发布 Release」。
 2. **连微信。** 勾选「绑定 IM 机器人」，选择微信，给机器人起一个 ID（如 `my-bot`），点「扫码绑定微信」，按提示确认并保存配置。微信目前只支持文字私聊。

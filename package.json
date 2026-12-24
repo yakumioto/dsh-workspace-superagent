@@ -1,10 +1,26 @@
 {
   "name": "@yakumioto/dsh-workspace-superagent",
-  "version": "0.27.1",
+  "version": "0.27.2",
   "publishConfig": {
     "access": "public"
   },
-  "description": "Binds DSH workspaces to Git repositories and IM bots; turns messages into Issues, Runs, and pull requests for human review.",
+  "description": "DeepSeek Harness (DSH) plugin that turns WeChat and DingTalk messages or repository issues into pull requests for you to review.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek",
+    "deepseek-harness",
+    "superagent",
+    "coding-agent",
+    "issue-automation",
+    "pull-request",
+    "git-worktree",
+    "github",
+    "gitlab",
+    "gitea",
+    "wechat",
+    "dingtalk"
+  ],
   "license": "MIT",
   "engines": {
     "node": ">=24.22.3",
