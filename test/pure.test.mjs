@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { evaluateAdmission, stateAfterEvent, isNewerVersion } from '../lib/core/ticket-logic.js'
+import { evaluateAdmission, stateAfterEvent, afterRunEnd, isNewerVersion } from '../lib/core/ticket-logic.js'
 import { normalizeDingtalkFrame } from '../lib/im/dingtalk.js'
 import { authorizationTarget, isAuthorizedByGrants } from '../lib/im/types.js'
 import { redact } from '../lib/util/redact.js'
@@ -21,7 +21,7 @@ test('a label event on an issue already waiting_external does not start a second
   assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'closed' }, event: { ...labelEvent, kind: 'issue_reopened' }, policy }).admit, true)
 })
 
-test('an Issue comment admits a new run from waiting_external or processed while the Issue is open', () => {
+test('an Issue comment admits a new run from waiting_external, processed or needs_human while the Issue is open', () => {
   const comment = {
     kind: 'issue_commented', objectType: 'issue', number: 42, repository: 'o/r',
     actor: 'alice', commentId: 9, labels: ['ready-for-agent'],
@@ -30,7 +30,7 @@ test('an Issue comment admits a new run from waiting_external or processed while
   assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'processed', externalState: 'open' }, event: comment, policy }).admit, true)
   assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'closed' }, event: comment, policy }).reason, 'closed')
   assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'waiting_external', externalState: 'closed' }, event: comment, policy }).reason, 'closed-external')
-  assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'needs_human' }, event: comment, policy }).reason, 'needs-human')
+  assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'needs_human' }, event: comment, policy }).admit, true)
   assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'waiting_external' }, event: comment, policy, externalIds: new Set(['comment:9']) }).reason, 'self-event')
   assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'waiting_external' }, event: comment, policy: { ...policy, allowedIdentities: ['bob'] } }).reason, 'actor-not-allowed')
 })
@@ -163,4 +163,43 @@ test('redact masks tokens and secrets', () => {
   assert.equal(/ghp_/.test(redact('token ghp_abcdefghijklmnopqrstuvwxyz123456')), false)
   assert.equal(redact('clientSecret: abcdef123456').includes('abcdef123456'), false)
   assert.match(redact('Bearer someverylongsecret'), /Bearer \*\*\*/)
+})
+
+test('a needs_human Issue is revived by a qualifying comment or a reopen, other events still wait for a human', () => {
+  const comment = {
+    kind: 'issue_commented', objectType: 'issue', number: 42, repository: 'o/r',
+    actor: 'alice', commentId: 10, labels: ['ready-for-agent'],
+  }
+  const human = { ...issueTicket, state: 'needs_human', waitReason: 'run interrupted; verify side effects before retrying' }
+  assert.equal(evaluateAdmission({ ticket: human, event: comment, policy }).admit, true)
+  assert.equal(evaluateAdmission({ ticket: human, event: { ...labelEvent, kind: 'issue_reopened' }, policy }).admit, true)
+  assert.equal(evaluateAdmission({ ticket: human, event: labelEvent, policy }).reason, 'needs-human')
+  assert.equal(evaluateAdmission({ ticket: human, event: comment, policy: { ...policy, triggerLabels: ['other'] } }).reason, 'no-trigger-label')
+})
+
+test('state transition: reopening a needs_human Issue returns it to pending and clears the wait', () => {
+  const human = { ...issueTicket, state: 'needs_human', externalState: 'open', waitReason: 'run interrupted' }
+  const reopened = stateAfterEvent(human, { kind: 'issue_reopened', objectType: 'issue' })
+  assert.equal(reopened.state, 'pending')
+  assert.equal(reopened.externalState, 'open')
+  assert.equal(reopened.clearWait, true)
+})
+
+test('retry-limit exhaustion is still refused after a comment or reopen; an operator requeue is the entry', () => {
+  const human = { ...issueTicket, state: 'needs_human', waitReason: 'retry limit reached after 3 failed runs' }
+  const comment = { kind: 'issue_commented', objectType: 'issue', number: 42, repository: 'o/r', actor: 'alice', commentId: 11, labels: ['ready-for-agent'] }
+  assert.equal(evaluateAdmission({ ticket: human, event: comment, policy, failedCount: 3 }).reason, 'retry-limit')
+  assert.equal(evaluateAdmission({ ticket: human, event: { ...labelEvent, kind: 'issue_reopened' }, policy, failedCount: 3 }).reason, 'retry-limit')
+  // A needs_human caused by an interrupted Run (no failed Runs) still revives.
+  assert.equal(evaluateAdmission({ ticket: human, event: { ...labelEvent, kind: 'issue_reopened' }, policy, failedCount: 0 }).admit, true)
+})
+
+test('afterRunEnd: a planned plugin stop says it will resume; a crash still asks to verify side effects', () => {
+  const ticket = { ...issueTicket, state: 'tracking' }
+  const planned = afterRunEnd(ticket, { status: 'interrupted', interruptedBy: 'shutdown' }, { retryLimit: 3 })
+  assert.equal(planned.state, 'needs_human')
+  assert.match(planned.waitReason, /planned reload/)
+  const crash = afterRunEnd(ticket, { status: 'interrupted' }, { retryLimit: 3 })
+  assert.equal(crash.state, 'needs_human')
+  assert.match(crash.waitReason, /verify side effects/)
 })

@@ -40,7 +40,9 @@ window.__ModuleLoader__.load({
       'status.platform.ilink': '微信 iLink',
       'status.workspaceRuns': '运行中 {active} · 排队 {queued}',
       'status.waiting': '等待中的 Ticket',
+      'status.needsHuman': '需人工处理',
       'status.requeue': '重新排队',
+      'status.requeueNeedsHuman': '该 Ticket 需要人工核对平台上的副作用。确认已核对并重新排队？',
       'status.requeueFailed': '重新排队失败：{message}',
       'refresh': '刷新',
       'tab.overview': '总览',
@@ -230,7 +232,9 @@ window.__ModuleLoader__.load({
       'status.platform.ilink': 'WeChat iLink',
       'status.workspaceRuns': 'Active {active} · Queued {queued}',
       'status.waiting': 'Waiting tickets',
+      'status.needsHuman': 'Needs a human',
       'status.requeue': 'Requeue',
+      'status.requeueNeedsHuman': 'This ticket needs a human to verify its side effects on the platform. Requeue it now?',
       'status.requeueFailed': 'Could not requeue: {message}',
       'refresh': 'Refresh',
       'tab.overview': 'Overview',
@@ -1321,10 +1325,17 @@ window.__ModuleLoader__.load({
                   h('h4', { className: 'wsa-heading' }, t('status.waiting')),
                   requeueError ? h('p', { className: 'wsa-error', role: 'alert' }, t('status.requeueFailed', { message: requeueError })) : null,
                   status.waitingTickets.map(ticket => h('div', { key: ticket.ticketId, className: 'wsa-rowhead' },
-                    h('span', { className: 'wsa-rowname' }, `${ticket.repository} ${ticket.objectType} #${ticket.number} · ${ticket.waitReason ?? ''}`),
+                    h('span', { className: 'wsa-rowname' },
+                      `${ticket.repository} ${ticket.objectType} #${ticket.number}`
+                      + `${ticket.state === 'needs_human' ? ` · ${t('status.needsHuman')}` : ''}`
+                      + ` · ${ticket.waitReason ?? ''}`),
                     h('button', {
                       type: 'button', className: 'wsa-btn', disabled: requeueing !== null,
-                      onClick: () => { void requeue(ticket.ticketId) },
+                      onClick: () => {
+                        if (ticket.state === 'needs_human' && typeof window.confirm === 'function'
+                          && !window.confirm(t('status.requeueNeedsHuman'))) return
+                        void requeue(ticket.ticketId)
+                      },
                     }, t('status.requeue')))))
                 : null,
             ),

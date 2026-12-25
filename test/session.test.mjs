@@ -19,6 +19,11 @@ function memoryDomain() {
   return { name: 'test', table, close: async () => {} }
 }
 
+async function repoPutRunning(service, runId) {
+  const run = service.repo.runOf(runId)
+  if (run) await service.repo.runs.put(runId, { ...run, status: 'running' })
+}
+
 async function waitFor(predicate, timeoutMs = 1000) {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
@@ -717,4 +722,137 @@ test('an idle host Agent that started running before delivery leaves the message
   await second.send('m2', '第二句')
   assert.equal(second.service.repo.inbound.get('dingtalk|b1|m2').state, 'pending')
   assert.equal(second.service.repo.inbound.get('dingtalk|b1|m2').attempts, undefined)
+})
+
+test('a planned stop marks a running Run, and the next start resumes it once its side effects are settled', async () => {
+  const first = await makeService()
+  const ticket = {
+    ticketId: 'w1|o/r|issue|7', workspaceId: 'w1', objectType: 'issue', number: 7, repository: 'o/r',
+    state: 'tracking', externalState: 'open',
+    labels: ['ready-for-agent'], links: [], createdAt: 't', updatedAt: 't',
+  }
+  await first.service.repo.tickets.put(ticket.ticketId, ticket)
+  await first.service.repo.runs.put('run-old', {
+    runId: 'run-old', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: 's-old',
+    branch: 'agent/issue-7', status: 'queued', startedAt: 't',
+  })
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  let started = false
+  first.service.runner.execute = async (runId) => {
+    started = true
+    await repoPutRunning(first.service, runId)
+    await held
+    return 'succeeded'
+  }
+  first.service.pump('w1')
+  assert.ok(await waitFor(() => started))
+  const stopping = first.service.stop()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  release()
+  await stopping
+  assert.equal(first.service.repo.runOf('run-old').interruptedBy, 'shutdown')
+
+  const second = await makeService({ tables: () => first.domain })
+  const executed = []
+  second.service.runner.execute = async (runId) => { executed.push(runId); return 'succeeded' }
+  await second.service.start()
+  try {
+    assert.ok(await waitFor(() => executed.length === 1))
+    assert.notEqual(executed[0], 'run-old')
+    assert.equal(second.service.repo.runOf('run-old').status, 'interrupted')
+    const resumed = second.service.repo.ticketOf('w1', 'o/r', 'issue', 7)
+    assert.equal(resumed.state, 'tracking')
+    assert.equal(resumed.waitReason, undefined)
+    assert.deepEqual(second.service.repo.runsOfTicket(ticket.ticketId).map(r => r.runId).sort(), ['run-old', executed[0]].sort())
+    assert.deepEqual(second.service.repo.runOf(executed[0]).triggerEventIds, [])
+  } finally {
+    await second.service.stop()
+  }
+})
+
+test('a crashed Run still waits for a human after restart (only a planned reload resumes automatically)', async () => {
+  const { service } = await makeService()
+  const ticket = {
+    ticketId: 'w1|o/r|issue|8', workspaceId: 'w1', objectType: 'issue', number: 8, repository: 'o/r',
+    state: 'tracking', externalState: 'open', labels: ['ready-for-agent'], links: [], createdAt: 't', updatedAt: 't',
+  }
+  await service.repo.tickets.put(ticket.ticketId, ticket)
+  await service.repo.runs.put('run-crash', {
+    runId: 'run-crash', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: 's-crash',
+    branch: 'agent/issue-8', status: 'running', startedAt: 't',
+  })
+  const executed = []
+  service.runner.execute = async (runId) => { executed.push(runId); return 'succeeded' }
+  await service.start()
+  try {
+    await waitFor(() => service.repo.runOf('run-crash').status === 'interrupted')
+    assert.equal(service.repo.runOf('run-crash').interruptedBy, undefined)
+    assert.equal(service.repo.ticketOf('w1', 'o/r', 'issue', 8).state, 'needs_human')
+    assert.equal(executed.length, 0)
+  } finally {
+    await service.stop()
+  }
+})
+
+test('a planned reload with an unconfirmed external action still waits for a human instead of retrying', async () => {
+  const { service } = await makeService()
+  const ticket = {
+    ticketId: 'w1|o/r|issue|9', workspaceId: 'w1', objectType: 'issue', number: 9, repository: 'o/r',
+    state: 'needs_human', externalState: 'open', waitReason: 'run interrupted; verify side effects before retrying',
+    labels: ['ready-for-agent'], links: [], createdAt: 't', updatedAt: 't',
+  }
+  await service.repo.tickets.put(ticket.ticketId, ticket)
+  await service.repo.runs.put('run-old', {
+    runId: 'run-old', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: 's-old',
+    branch: 'agent/issue-9', status: 'interrupted', interruptedBy: 'shutdown', startedAt: 't', endedAt: 't',
+  })
+  await service.repo.calls.put('comment:run-old:x', {
+    callId: 'comment:run-old:x', workspaceId: 'w1', runId: 'run-old', toolName: 'superagent_comment',
+    argumentsDigest: 'x', expectedExternal: { number: 9, bodyDigest: 'x' }, status: 'intent', createdAt: 't',
+  })
+  const executed = []
+  service.runner.execute = async (runId) => { executed.push(runId); return 'succeeded' }
+  await service.start()
+  try {
+    const parked = service.repo.ticketOf('w1', 'o/r', 'issue', 9)
+    assert.equal(parked.state, 'needs_human')
+    assert.match(parked.waitReason, /could not be confirmed|unconfirmed|verify/)
+    assert.equal(service.repo.calls.get('comment:run-old:x').status, 'unknown')
+    assert.equal(executed.length, 0)
+  } finally {
+    await service.stop()
+  }
+})
+
+test('an older unknown action does not block resuming a Run interrupted by a planned stop', async () => {
+  const { service } = await makeService()
+  const ticket = {
+    ticketId: 'w1|o/r|issue|10', workspaceId: 'w1', objectType: 'issue', number: 10, repository: 'o/r',
+    state: 'needs_human', externalState: 'open', waitReason: 'plugin stopped while the run was active (planned reload); it resumes after restart',
+    labels: ['ready-for-agent'], links: [], createdAt: 't', updatedAt: 't',
+  }
+  await service.repo.tickets.put(ticket.ticketId, ticket)
+  await service.repo.runs.put('run-older', {
+    runId: 'run-older', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: 's-0',
+    branch: 'agent/issue-10', status: 'failed', startedAt: 't0', endedAt: 't0',
+  })
+  await service.repo.runs.put('run-last', {
+    runId: 'run-last', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: 's-1',
+    branch: 'agent/issue-10', status: 'interrupted', interruptedBy: 'shutdown', startedAt: 't1', endedAt: 't1',
+  })
+  await service.repo.calls.put('comment:run-older:x', {
+    callId: 'comment:run-older:x', workspaceId: 'w1', runId: 'run-older', toolName: 'superagent_comment',
+    argumentsDigest: 'x', expectedExternal: { number: 10, bodyDigest: 'x' }, status: 'unknown', createdAt: 't0',
+  })
+  const executed = []
+  service.runner.execute = async (runId) => { executed.push(runId); return 'succeeded' }
+  await service.start()
+  try {
+    assert.ok(await waitFor(() => executed.length === 1))
+    assert.notEqual(executed[0], 'run-last')
+    assert.equal(service.repo.ticketOf('w1', 'o/r', 'issue', 10).state, 'tracking')
+  } finally {
+    await service.stop()
+  }
 })

@@ -645,10 +645,15 @@ test('admin review refuses a ticket without a reviewable external PR and reports
   assert.equal((await admin.handle('review', {})).error.code, 'superagent/invalid-request')
 })
 
-test('admin status lists waiting tickets that an operator can requeue', async () => {
+test('admin status lists waiting and needs_human tickets that an operator can requeue', async () => {
   const waiting = {
     ticketId: 'w1|o/r|issue|2', workspaceId: 'w1', objectType: 'issue', number: 2, repository: 'o/r',
     title: 'Fix', state: 'waiting_external', waitReason: 'need info', labels: [], links: [],
+  }
+  const human = {
+    ticketId: 'w1|o/r|issue|3', workspaceId: 'w1', objectType: 'issue', number: 3, repository: 'o/r',
+    title: 'Interrupted', state: 'needs_human', waitReason: 'run interrupted; verify side effects before retrying',
+    labels: [], links: [],
   }
   const externalPr = {
     ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
@@ -661,13 +666,17 @@ test('admin status lists waiting tickets that an operator can requeue', async ()
         allBindings: () => [{ workspaceId: 'w1' }],
         activeRuns: () => [],
         queuedRuns: () => [],
-        ticketsOfState: () => [waiting, externalPr],
+        ticketsOfState: (workspaceId, state) => [waiting, human, externalPr].filter(t => t.state === state),
       },
     }),
   })
   const result = await admin.handle('status', {})
-  assert.deepEqual(result.value.waitingTickets.map(t => t.ticketId), ['w1|o/r|issue|2'])
+  assert.deepEqual(result.value.waitingTickets.map(t => [t.ticketId, t.state]), [
+    ['w1|o/r|issue|2', 'waiting_external'],
+    ['w1|o/r|issue|3', 'needs_human'],
+  ])
   assert.equal(result.value.waitingTickets[0].waitReason, 'need info')
+  assert.equal(result.value.waitingTickets[1].waitReason, 'run interrupted; verify side effects before retrying')
 })
 
 test('admin describe includes the updater snapshot and defaults when no updater is wired', async () => {

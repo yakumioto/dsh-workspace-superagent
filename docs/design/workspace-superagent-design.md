@@ -222,7 +222,7 @@ export interface ImAdapter {
 
 ### 4.2 状态机
 
-**Ticket.state**：`pending`（待处理）→ `tracking`（跟进中）→ `waiting_external`（等待外部事件，如 Review/CI/人）→ `needs_human`（需人工介入）→ `closed`（结束）；重新打开：`closed → tracking`。
+**Ticket.state**：`pending`（待处理）→ `tracking`（跟进中）→ `waiting_external`（等待外部事件，如 Review/CI/人）→ `needs_human`（需人工介入）→ `closed`（结束）；重新打开：`closed`/`needs_human` → `pending`（Issue 评论可把 `waiting_external`/`processed`/`needs_human` 拉回 `tracking`）；`needs_human` 也可由操作员重新排队。
 
 **Run.status**：`queued → running → succeeded | failed | cancelled | interrupted | unverified`。`unverified` 即「结果待核对」（需求 §3.2）。
 
@@ -328,7 +328,7 @@ RunRunner：
 
 1. 加载所有 `WorkspaceBinding`。IM 对话的 Session 绑定持久化在 `im_conversations`，重启后按绑定恢复原 Session；遗留的 `dispatched` 入站消息若没有活跃 Session，回到 `pending`（重试次数用尽则 `dead`）。
 2. 重新拉起已启用 `BotBinding` 的 IM 长连接；为 `pending` 入站消息在其对话的 Session 中重放。
-3. 对 `running` 的 Run：检查旧 `sessionId` 是否仍活（`agents.get`），核对是否有在途写入及远端副作用（分支 head、PR、评论），不能确认则置 `interrupted` 并等人工；确认结束才开新 Run（需求 §7.2、AT-13）。**阶段 0 实测**：宿主被 `kill -9` 后重启，`state().running` 为 `false`（不可据此判完成），持久日志在读取时会补出 `tool/result (isError, outcome is unknown)` 与 `turn/end {kind:'interrupted'}`；插件应以此为 `interrupted` 证据，核对远端副作用后再决定是否开新 Run。
+3. 对 `running` 的 Run：检查旧 `sessionId` 是否仍活（`agents.get`），核对是否有在途写入及远端副作用（分支 head、PR、评论），不能确认则置 `interrupted` 并等人工；确认结束才开新 Run（需求 §7.2、AT-13）。计划内停止（保存配置导致插件重载，`interruptedBy: shutdown`）打断的 Run 在核对无未确认外部动作后自动重新排队，不算崩溃；崩溃恢复仍置 `needs_human`，可由操作员在面板重新排队，或经 Issue 评论/重新打开重新准入。**阶段 0 实测**：宿主被 `kill -9` 后重启，`state().running` 为 `false`（不可据此判完成），持久日志在读取时会补出 `tool/result (isError, outcome is unknown)` 与 `turn/end {kind:'interrupted'}`；插件应以此为 `interrupted` 证据，核对远端副作用后再决定是否开新 Run。
 4. `session-auto-resume` 默认关闭（宿主调研 §1.4），不能用它的自动续跑代替「核对后开新 Run」。
 5. `Cursor` 从持久存储恢复，重新拉取漏掉的事件。
 
@@ -438,7 +438,7 @@ RunRunner：
 > - 来源判定：已确认的 `superagent_create_pr` CallIntent 回执，**或** PR `headRef` 等于本工作区某个 work Run 的 `branch`（Worker 直接用 `gh pr create` 开 PR 的情形），使 PR Ticket `source.kind='run'`；事件先到、回执未落时标 `provenance-unknown` 挂起而不误开审查；回执到达后归并同一 Ticket；正文 Issue 引用只建上下文链接。
 > - 事件：delivery 重放为 duplicate；ISO 时间戳按同类比较，旧提交的 CI 失败与同 head 的 synchronize 被识别为过时；自身评论按 CallIntent `commentId` 抑制。
 > - 锁与并发：Ticket/分支锁覆盖 `queued`+`running`，`maxConcurrency` 改为排队而非拒绝（观测到 2 并发）；Run 结束时该 Ticket 的挂起事件合并为下一轮 Run。
-> - 重启：`running` Run 置 `interrupted`（Ticket `needs_human`），未确认的 PR 创建 intent 先查平台（确认则关联，否则 `unknown`）；未投递 IM 消息重启后重放；`queued` Run 继续排队。
+> - 重启：`running` Run 置 `interrupted`（Ticket `needs_human`），未确认的 PR 创建 intent 先查平台（确认则关联，否则 `unknown`）；未投递 IM 消息重启后重放；`queued` Run 继续排队。计划内插件停止（配置保存重载）打断了 Run 时记为 `interruptedBy: shutdown`，下次启动核对无未确认外部动作后自动重新排队；`needs_human` Ticket 可在面板重新排队（操作员核对副作用后），Issue 的评论或重新打开也会重新准入。
 > - 失败上限：`failed` 与非 `waiting` 的 `unverified` 计入 `retryLimit`，到限置 `needs_human`；`waiting` 报告不耗重试。
 > - 目录回收（ADR 0018）：生命周期结束后，在无在途 Run、无活 Session 指向该目录、`git status` 干净、无其他开放票据依赖时用 `git worktree remove`（不用 `--force`，先 `git worktree prune`）回收；未合并关闭、失败超过保留期、释放后的 base 快照、目录缺失的记录都会被回收；脏目录和活 Session 保留现场并记原因。
 > 未覆盖：真实 GitHub API；真实钉钉网关（阶段 0 已验）；多实例并发。

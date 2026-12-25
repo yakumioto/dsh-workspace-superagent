@@ -1870,3 +1870,50 @@ test('proxy locale strings exist in both languages', () => {
   }
   assert.notEqual(zh['field.proxy'], en['field.proxy'])
 })
+
+test('overview lists needs_human tickets with a state label and requeues them', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const calls = []
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: {
+      ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [],
+      waitingTickets: [
+        { ticketId: 'w1|o/r|issue|2', workspaceId: 'w1', state: 'waiting_external', objectType: 'issue', number: 2, repository: 'o/r', title: 'Wait', waitReason: 'need info' },
+        { ticketId: 'w1|o/r|issue|3', workspaceId: 'w1', state: 'needs_human', objectType: 'issue', number: 3, repository: 'o/r', title: 'Human', waitReason: 'run interrupted' },
+      ],
+    },
+  }
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'requeue') { calls.push(payload); return { ok: true, value: { requeued: true } } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree } = await renderMainPanel(react, ctx, 'overview')
+  const rows = findAll(tree, node => node.props?.className === 'wsa-rowhead')
+  assert.equal(rows.length, 2)
+  assert.ok(stringsOf(rows[0]).join('').includes('need info'))
+  assert.ok(stringsOf(rows[1]).join('').includes('status.needsHuman'))
+  assert.ok(stringsOf(rows[1]).join('').includes('run interrupted'))
+  const requeueButtons = findAll(tree, node => node.type === 'button' && textOf(node.props.children) === 'status.requeue')
+  assert.equal(requeueButtons.length, 2)
+  const confirm = globalThis.window.confirm
+  const prompts = []
+  try {
+    // A needs_human requeue asks the operator to confirm the side effects first.
+    globalThis.window.confirm = message => { prompts.push(message); return false }
+    await requeueButtons[1].props.onClick()
+    await settle()
+    assert.deepEqual(calls, [])
+    globalThis.window.confirm = message => { prompts.push(message); return true }
+    await requeueButtons[1].props.onClick()
+    await settle()
+    assert.deepEqual(calls, [{ ticketId: 'w1|o/r|issue|3' }])
+    assert.deepEqual(prompts, ['status.requeueNeedsHuman', 'status.requeueNeedsHuman'])
+  } finally {
+    globalThis.window.confirm = confirm
+  }
+})
