@@ -856,3 +856,96 @@ test('an older unknown action does not block resuming a Run interrupted by a pla
     await service.stop()
   }
 })
+
+test('the service is busy while a Session turn runs and wakes idle waiters after it ends', async () => {
+  const { service, created, send, turnEnd } = await makeService()
+  assert.equal(service.isBusy(), false)
+  await send('m1', '你好')
+  assert.equal(service.isBusy(), true)
+  const waiting = service.waitForIdle()
+  turnEnd(created[0])
+  await waitFor(() => created[0].disposed)
+  await waiting
+  assert.equal(service.isBusy(), false)
+})
+
+test('the service is busy while a Run is running and wakes idle waiters when it finishes', async () => {
+  const { service } = await makeService()
+  const ticket = {
+    ticketId: 'w1|o/r|issue|11', workspaceId: 'w1', objectType: 'issue', number: 11, repository: 'o/r',
+    state: 'tracking', externalState: 'open', labels: ['ready-for-agent'], links: [], createdAt: 't', updatedAt: 't',
+  }
+  await service.repo.tickets.put(ticket.ticketId, ticket)
+  await service.repo.runs.put('run-busy', {
+    runId: 'run-busy', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: 's-busy',
+    branch: 'agent/issue-11', status: 'queued', startedAt: 't',
+  })
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  service.runner.execute = async (runId) => {
+    await repoPutRunning(service, runId)
+    await held
+    await service.repo.runs.put(runId, { ...service.repo.runOf(runId), status: 'succeeded' })
+    return 'succeeded'
+  }
+  service.pump('w1')
+  assert.ok(await waitFor(() => service.repo.runOf('run-busy')?.status === 'running'))
+  assert.equal(service.isBusy(), true)
+  const waiting = service.waitForIdle()
+  release()
+  await waitFor(() => service.isBusy() === false)
+  await waiting
+  assert.equal(service.isBusy(), false)
+})
+
+test('a queued Run alone does not make the service busy', async () => {
+  const { service } = await makeService()
+  const ticket = {
+    ticketId: 'w1|o/r|issue|12', workspaceId: 'w1', objectType: 'issue', number: 12, repository: 'o/r',
+    state: 'tracking', externalState: 'open', labels: [], links: [], createdAt: 't', updatedAt: 't',
+  }
+  await service.repo.tickets.put(ticket.ticketId, ticket)
+  await service.repo.runs.put('run-queued', {
+    runId: 'run-queued', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: '',
+    branch: 'agent/issue-12', status: 'queued', startedAt: 't',
+  })
+  assert.equal(service.isBusy(), false)
+})
+
+test('a conversation queue that is still draining keeps the service busy until its next turn ends', async () => {
+  const { service, created, resumed, send, turnStart, emit } = await makeService({ holdCancel: true })
+  await send('m1', 'first')
+  const first = created[0]
+  turnStart(first)
+  await send('m2', 'second')
+  await send('m3', 'third')
+  emit('session/event', first.agent.session, { type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+  assert.ok(await waitFor(() => resumed.length === 1))
+  let idle = false
+  void service.waitForIdle().then(() => { idle = true })
+
+  // The third-message turn ends; the queued second message starts its own
+  // dispatch immediately, before its Session is registered.
+  emit('session/event', resumed[0].agent.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.equal(service.isBusy(), true, 'the queue is still draining')
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(idle, false, 'waitForIdle does not resolve between queued messages')
+  assert.ok(await waitFor(() => resumed.length === 2))
+  emit('session/event', resumed[1].agent.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.ok(await waitFor(() => idle))
+  assert.equal(service.isBusy(), false)
+})
+
+test('a failed IM dispatch still wakes a waiter registered while its queue was busy', async () => {
+  const { service, send, setFailCreate } = await makeService()
+  setFailCreate(true)
+  const inFlight = send('m1', '你好')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(service.isBusy(), true, 'the conversation queue is busy while dispatching')
+  let idle = false
+  const waiting = service.waitForIdle().then(() => { idle = true })
+  await inFlight
+  await waiting
+  assert.equal(idle, true)
+  assert.equal(service.isBusy(), false)
+})

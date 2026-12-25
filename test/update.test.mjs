@@ -600,3 +600,121 @@ test('check clears the update details when the installed commit is up to date', 
   assert.equal(status.notes, null)
   assert.equal(status.notesSource, null)
 })
+
+test('a busy plugin defers the reload until the idle window, then reloads once', async () => {
+  let busy = true
+  let idleResolve
+  const idleWait = new Promise(resolve => { idleResolve = resolve })
+  let idleWaits = 0
+  const { updater, reloads } = makeUpdater({
+    isBusy: () => busy,
+    waitForIdle: async () => { idleWaits += 1; await idleWait },
+  })
+  const result = await updater.update()
+  assert.equal(result.updated, true)
+  assert.equal(result.current, NEW)
+  assert.equal(result.reload.pending, true)
+  assert.equal(result.reload.reloaded, false)
+  assert.equal(reloads(), 0, 'no reload while a Run or Session turn is active')
+  assert.equal(updater.status().pendingReload.installed, NEW)
+  assert.equal(idleWaits, 1)
+
+  busy = false
+  idleResolve()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(reloads(), 1, 'reloaded once when the plugin became idle')
+  assert.equal(updater.status().pendingReload, null)
+  updater.stop()
+})
+
+test('an idle plugin reloads immediately after the update installs', async () => {
+  let idleWaits = 0
+  const { updater, reloads } = makeUpdater({
+    isBusy: () => false,
+    waitForIdle: async () => { idleWaits += 1 },
+  })
+  const result = await updater.update()
+  assert.equal(result.updated, true)
+  assert.equal(result.reload.reloaded, true)
+  assert.equal(result.reload.pending, undefined)
+  assert.equal(reloads(), 1)
+  assert.equal(idleWaits, 0)
+  assert.equal(updater.status().pendingReload, null)
+})
+
+test('stopping the updater drops a deferred reload', async () => {
+  let idleResolve
+  const idleWait = new Promise(resolve => { idleResolve = resolve })
+  const { updater, reloads } = makeUpdater({
+    isBusy: () => true,
+    waitForIdle: () => idleWait,
+  })
+  await updater.update()
+  assert.equal(updater.status().pendingReload.installed, NEW)
+  updater.stop()
+  idleResolve()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(reloads(), 0)
+})
+
+test('a reload refused because work started meanwhile is deferred instead of dropped', async () => {
+  let busy = false
+  let idleResolve
+  const idleWait = new Promise(resolve => { idleResolve = resolve })
+  let reloads = 0
+  const { updater } = makeUpdater({
+    isBusy: () => busy,
+    waitForIdle: () => idleWait,
+    reload: async () => {
+      reloads += 1
+      if (reloads === 1) {
+        busy = true
+        return { deferred: true }
+      }
+      return { reloaded: true }
+    },
+  })
+  const result = await updater.update()
+  assert.equal(result.updated, true)
+  assert.equal(result.reload.pending, true)
+  assert.equal(updater.status().pendingReload.installed, NEW)
+  assert.equal(reloads, 1)
+  busy = false
+  idleResolve()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(reloads, 2)
+  assert.equal(updater.status().pendingReload, null)
+})
+
+test('a deferred reload that finds new work waits for the next idle window', async () => {
+  let busy = true
+  const idles = []
+  let reloads = 0
+  const { updater } = makeUpdater({
+    isBusy: () => busy,
+    waitForIdle: () => new Promise(resolve => { idles.push(resolve) }),
+    reload: async () => {
+      reloads += 1
+      if (reloads === 1) {
+        // Work started between the busy check and the reload itself.
+        busy = true
+        return { deferred: true }
+      }
+      return { reloaded: true }
+    },
+  })
+  await updater.update()
+  assert.equal(idles.length, 1)
+  busy = false
+  idles[0]()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(reloads, 1)
+  assert.equal(updater.status().pendingReload.installed, NEW, 'the refused reload stays pending')
+  assert.equal(idles.length, 2)
+
+  busy = false
+  idles[1]()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(reloads, 2)
+  assert.equal(updater.status().pendingReload, null)
+})
