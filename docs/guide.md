@@ -172,7 +172,7 @@ IM 对话的 Session 回答问题、搜索/读取 Issue、创建 Issue（`supera
 
 准入规则是 `lib/core/ticket-logic.js` 中的纯函数：触发标签（留空 = 不设门槛，打开的 Issue 即启动 Run）、允许的操作者身份、Ticket 状态/锁、分支锁、工作区并发与重试上限。
 
-未关闭 Issue 上的新评论可以在 `waiting_external` 或 `processed` 状态下准入新一轮 Run（`needs_human` 与已关闭 Issue 不自动触发），准入时清除等待状态与 `processed` 标记；Worker 的提示词包含该 Issue 最近的评论（最多 20 条），因此即使多个待处理事件合并成一个 Run，也不会丢掉中间评论的内容。
+未关闭 Issue 上的新评论可以在 `waiting_external`、`processed` 或 `needs_human` 状态下准入新一轮 Run，Issue 重新打开也可把 `needs_human` 重新准入（其他事件与标签不会；已关闭 Issue 不自动触发；重试上限耗尽导致的 `needs_human` 仍会被 `retry-limit` 拒绝，只能由操作员重新排队），准入时清除等待状态与 `processed` 标记；Worker 的提示词包含该 Issue 最近的评论（最多 20 条），因此即使多个待处理事件合并成一个 Run，也不会丢掉中间评论的内容。
 
 ### 已处理标记（Processed）
 
@@ -247,7 +247,7 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 
 ### 恢复
 
-启动时，停留在 `running` 的 Run 在核对未确认的 PR/评论意图后会变为 `interrupted`（ticket 变为 `needs_human`）；待处理的入站 IM 消息会被重新投递；排队的 Run 会恢复。
+启动时，停留在 `running` 的 Run 在核对未确认的 PR/评论意图后会变为 `interrupted`（ticket 变为 `needs_human`）；待处理的入站 IM 消息会被重新投递；排队的 Run 会恢复。计划内的插件停止（保存配置触发重载）打断的 Run 记为 `interruptedBy: shutdown`，下次启动在确认它没有未确认的外部动作后会自动重新排队并继续；崩溃恢复仍保持 `needs_human`。`needs_human` 的 Ticket 会出现在面板的「等待中的 Ticket」里，操作员核对平台后可以重新排队，也可以用 Issue 评论或重新打开来恢复。
 
 ### 配置页
 
@@ -266,7 +266,7 @@ bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它�
 
 IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框）用于解绑。移除工作区行会在下次启动时禁用其持久绑定（ticket 与 Run 历史保留）；移除机器人会删除其持久化机器人记录及该工作区的授权和授权码，因此它会立即从概览中消失。重命名工作区的 `botId` 会替换旧的机器人记录并保留授权。在两个工作区中绑定相同 platform + `botId` 仍会被拒绝。页面不展示的字段（`ghCommand`，以及模型的 `reasoningEffort`）会保留原始行中的值。
 
-保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会走正常的恢复路径。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`review`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、kind（`git` 或 `npm`）、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——Git 安装的 version 来自远程 `VERSION`，说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要；npm 安装的 current/latest 是版本号，version 为最新版本，说明来自对应版本的 GitHub Release notes），`checkUpdate` / `updatePlugin` 返回同样的快照；既非浮动 Git 也非 npm 版本的安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
+保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会记为计划内停止，重启后核对副作用，无未确认的外部动作时自动继续，否则留在 `needs_human` 等人工。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`review`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、kind（`git` 或 `npm`）、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——Git 安装的 version 来自远程 `VERSION`，说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要；npm 安装的 current/latest 是版本号，version 为最新版本，说明来自对应版本的 GitHub Release notes），`checkUpdate` / `updatePlugin` 返回同样的快照；既非浮动 Git 也非 npm 版本的安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
 
 ### 已知限制
 

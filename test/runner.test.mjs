@@ -639,3 +639,15 @@ test('runner: a work Run does not post a review conclusion', async () => {
   await h.runner.execute(h.run.runId)
   assert.equal(h.comments.length, 0)
 })
+
+test('runner: a Run interrupted by a planned shutdown records that cause on the Run', async () => {
+  const h = await harness({ purpose: 'work', holdTurn: true })
+  const pending = h.runner.execute(h.run.runId)
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  h.runner.beginShutdown()
+  h.ctx.emit('session/event', { id: h.workerTitles[0].sessionId }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  assert.equal(await pending, 'interrupted')
+  const run = h.repo.runOf('run-1')
+  assert.equal(run.status, 'interrupted')
+  assert.equal(run.interruptedBy, 'shutdown')
+})

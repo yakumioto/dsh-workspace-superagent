@@ -493,3 +493,65 @@ test('router: a polled review-conclusion comment from the plugin is a self-event
   assert.equal(result.reason, 'self-event')
   assert.equal(created.length, 0)
 })
+
+test('requeue: an operator can requeue a needs_human ticket after checking side effects', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  await repo.runs.put(first.runId, { runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId, triggerEventIds: [], sessionId: '', branch: 'agent/issue-1', status: 'running', startedAt: 't' })
+  await router.finishRun(first.runId, { status: 'interrupted' })
+  const human = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(human.state, 'needs_human')
+  const result = await router.requeueTicket(human.ticketId)
+  assert.equal(result.admit, true)
+  assert.equal(result.reason, 'requeued')
+  assert.equal(created.length, 2)
+  assert.equal(created[1].kind, 'manual')
+  const updated = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(updated.state, 'tracking')
+  assert.equal(updated.waitReason, undefined)
+  assert.equal(updated.recoveryCondition, undefined)
+})
+
+test('router: a needs_human Issue is revived by a comment or a reopen, and other events still wait', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => {
+    const run = { runId: `run-${created.length + 1}`, ...args, startedAt: 't' }
+    created.push(run)
+    return run
+  } })
+  const first = await router.handleEvent(binding, labelEvent('d1'))
+  await repo.runs.put(first.runId, { runId: first.runId, workspaceId: 'w1', ticketId: first.ticketId, triggerEventIds: [], sessionId: '', branch: 'agent/issue-1', status: 'interrupted', startedAt: 't' })
+  await router.finishRun(first.runId, { status: 'interrupted' })
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(ticket.state, 'needs_human')
+
+  const ignored = await router.handleEvent(binding, labelEvent('d2', { version: 'v2', kind: 'issue_edited' }))
+  assert.equal(ignored.reason, 'needs-human')
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 1).state, 'needs_human')
+
+  const revived = await router.handleEvent(binding, labelEvent('d3', {
+    version: 'v3', kind: 'issue_commented', body: 'please continue', commentId: 'c1',
+  }))
+  assert.equal(revived.reason, 'scheduled')
+  assert.equal(created.length, 2)
+  const reopened = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(reopened.state, 'tracking')
+  assert.equal(reopened.waitReason, undefined)
+  assert.equal(reopened.recoveryCondition, undefined)
+
+  // After the second Run fails again, an explicit reopen admits a fresh Run.
+  await repo.runs.put(created[1].runId, { runId: created[1].runId, workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: '', branch: 'agent/issue-1', status: 'interrupted', startedAt: 't' })
+  await router.finishRun(created[1].runId, { status: 'interrupted' })
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 1).state, 'needs_human')
+  const reopen = await router.handleEvent(binding, labelEvent('d4', { version: 'v4', kind: 'issue_reopened' }))
+  assert.equal(reopen.reason, 'scheduled')
+  assert.equal(created.length, 3)
+  const afterReopen = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(afterReopen.state, 'pending')
+  assert.equal(afterReopen.waitReason, undefined)
+})
