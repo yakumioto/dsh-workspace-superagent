@@ -73,6 +73,7 @@ window.__ModuleLoader__.load({
       'update.checkFailed': '检查更新失败：{message}',
       'update.dirty': '请先保存或放弃未保存的修改，再升级插件。',
       'update.checkedAt': '上次检查：{time}',
+      'update.pendingReload': '已安装 {version}，等待当前运行结束后重载。',
       'loading': '正在读取配置…',
       'loadFailed': '读取配置失败：{message}',
       'retry': '重试',
@@ -265,6 +266,7 @@ window.__ModuleLoader__.load({
       'update.checkFailed': 'Update check failed: {message}',
       'update.dirty': 'Save or discard your unsaved changes before updating the plugin.',
       'update.checkedAt': 'Last checked: {time}',
+      'update.pendingReload': 'Installed {version}; waiting for active Runs and Session turns to end before reloading.',
       'loading': 'Reading configuration…',
       'loadFailed': 'Could not read the configuration: {message}',
       'retry': 'Try again',
@@ -1025,6 +1027,33 @@ window.__ModuleLoader__.load({
 
         useEffect(() => { void load(); void loadCatalog() }, [load, loadCatalog])
 
+        // A deferred reload happens once the active Runs / turns end: poll the
+        // update snapshot so the pending notice clears without a manual refresh.
+        const pendingReload = state?.update?.pendingReload != null
+        useEffect(() => {
+          if (!pendingReload) return undefined
+          let cancelled = false
+          let timer = null
+          const check = async () => {
+            try {
+              const value = await call('describe')
+              if (cancelled || !alive.current) return
+              setState(current => (current === null ? current : { ...current, update: value?.update ?? current.update }))
+              if (value?.update?.pendingReload == null) return
+            } catch {}
+            if (!cancelled) {
+              timer = setTimeout(() => { void check() }, 5000)
+              timer.unref?.()
+            }
+          }
+          timer = setTimeout(() => { void check() }, 5000)
+          timer.unref?.()
+          return () => {
+            cancelled = true
+            if (timer !== null) clearTimeout(timer)
+          }
+        }, [pendingReload])
+
         const dirty = useMemo(() => form !== null && initial !== null && JSON.stringify(form) !== JSON.stringify(initial), [form, initial])
 
         const updateGlobal = (field, value) => setForm(current => ({ ...current, [field]: value }))
@@ -1129,6 +1158,9 @@ window.__ModuleLoader__.load({
           setUpdateError(null)
           setUpdateNotice(null)
           const appliedNotice = (reload) => {
+            // A deferred reload is shown by the update snapshot's pendingReload
+            // notice, not duplicated in the transient notice.
+            if (reload && reload.pending === true) return null
             if (reload && reload.reloaded === false && reload.restartRequired === true) return t('update.restartRequired')
             return t('update.applied')
           }
@@ -1395,6 +1427,13 @@ window.__ModuleLoader__.load({
                               h('p', { className: 'wsa-label' }, t(updateInfo.notesSource === 'commits' ? 'update.commitSummary' : 'update.notes')),
                               h('div', { className: 'wsa-update-notes' }, updateInfo.notes))
                           : null)
+                    : null,
+                  updateInfo.pendingReload
+                    ? h('p', { className: 'wsa-notice', role: 'status' }, t('update.pendingReload', {
+                        version: updateInfo.pendingReload.installed
+                          ? (updateInfo.kind === 'npm' ? updateInfo.pendingReload.installed : updateInfo.pendingReload.installed.slice(0, 12))
+                          : t('update.newVersion'),
+                      }))
                     : null,
                   updateInfo.checkedAt
                     ? h('p', { className: 'wsa-hint' }, t('update.checkedAt', { time: updateInfo.checkedAt }))

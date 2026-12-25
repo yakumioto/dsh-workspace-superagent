@@ -1449,9 +1449,13 @@ function makeUpdateCtx(update, overrides = {}) {
     }
     if (endpoint === 'updatePlugin') {
       if (overrides.updateError) return { ok: false, error: overrides.updateError }
-      const next = { ...state.update, current: state.update.latest, available: false, checkedAt: '2026-12-21T00:05:00Z' }
+      const pending = overrides.pendingReload === true
+      const next = {
+        ...state.update, current: state.update.latest, available: false, checkedAt: '2026-12-21T00:05:00Z',
+        ...(pending ? { pendingReload: { installed: state.update.latest, at: '2026-12-21T00:05:00Z' } } : { pendingReload: null }),
+      }
       state.update = next
-      return { ok: true, value: { updated: true, current: next.current, latest: next.latest, reload: { reloaded: true }, status: next } }
+      return { ok: true, value: { updated: true, current: next.current, latest: next.latest, reload: pending ? { reloaded: false, pending: true } : { reloaded: true }, status: next } }
     }
     return { ok: true, value: {} }
   })
@@ -1520,6 +1524,31 @@ test('update section reports unsupported installs and failed updates', async () 
   assert.match(textOf(alert.props.children), /update\.failed/)
 })
 
+test('a busy update shows that the new version waits for the idle window before reloading', async () => {
+  const react = makeReact()
+  const { ctx } = makeUpdateCtx(structuredClone(UPDATE_INFO), { pendingReload: true })
+  const { tree: before, element } = await renderUpdatePage(react, ctx)
+  await button(before, 'update.apply').props.onClick()
+  let tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.pendingReload').length > 0)
+})
+
+test('the page shows a pending reload from the update snapshot', async () => {
+  const react = makeReact()
+  const update = {
+    ...UPDATE_INFO,
+    available: false,
+    current: '0.17.0',
+    latest: '0.17.0',
+    pendingReload: { installed: '0.17.0', at: '2026-12-25T10:00:00Z' },
+  }
+  const { ctx } = makeUpdateCtx(update)
+  const { tree } = await renderUpdatePage(react, ctx)
+  assert.ok(JSON.stringify(tree).includes('update.pendingReload'))
+})
+
 test('update locale strings exist in both languages', () => {
   const react = makeReact()
   const mod = makeModule(react)
@@ -1527,7 +1556,7 @@ test('update locale strings exist in both languages', () => {
   mod.apply(ctx)
   const { zh, en } = ctx.locale.dicts[0].dict
   for (const dict of [zh, en]) {
-    for (const key of ['update.title', 'update.hint', 'update.current', 'update.latest', 'update.currentVersion', 'update.latestVersion', 'update.available', 'update.newVersion', 'update.notes', 'update.commitSummary', 'update.upToDate', 'update.unknown', 'update.currentUnknown', 'update.currentVersionUnknown', 'update.unsupported', 'update.check', 'update.checking', 'update.apply', 'update.applying', 'update.applied', 'update.failed', 'update.checkFailed', 'update.dirty', 'update.checkedAt']) {
+    for (const key of ['update.title', 'update.hint', 'update.current', 'update.latest', 'update.currentVersion', 'update.latestVersion', 'update.available', 'update.newVersion', 'update.notes', 'update.commitSummary', 'update.upToDate', 'update.unknown', 'update.currentUnknown', 'update.currentVersionUnknown', 'update.unsupported', 'update.check', 'update.checking', 'update.apply', 'update.applying', 'update.applied', 'update.failed', 'update.checkFailed', 'update.dirty', 'update.checkedAt', 'update.pendingReload']) {
       assert.equal(typeof dict[key], 'string', key)
       assert.notEqual(dict[key], '', key)
     }
