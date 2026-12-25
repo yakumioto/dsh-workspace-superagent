@@ -36,6 +36,7 @@ const binding = {
 async function harness({
   purpose = 'work', proxy, sessionTimeoutMs, cancelGraceMs,
   holdTurn = false, cancelEmits = false, disposeOnDeliver = false, baseSync = null,
+  archivedSessionId = null,
   report = { status: 'succeeded', summary: 'done' }, reviewHead = 'sha-1',
 } = {}) {
   const repo = createRepo(memoryDomain())
@@ -50,6 +51,7 @@ async function harness({
   await repo.bindings.put('w1', bound)
   const review = purpose === 'review'
   const release = purpose === 'release'
+  const triage = purpose === 'triage'
   const releaseRecord = release
     ? {
       releaseId: 'release:w1:o/r:pr:1', workspaceId: 'w1', repository: 'o/r', state: 'version_pr',
@@ -76,7 +78,7 @@ async function harness({
     ticketId: release ? `release:${releaseRecord.releaseId}` : ticket.ticketId,
     triggerEventIds: [],
     sessionId: '', status: 'queued', purpose, startedAt: 't',
-    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/v0.15.0', releaseId: releaseRecord.releaseId } : { branch: 'agent/issue-1' }),
+    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/v0.15.0', releaseId: releaseRecord.releaseId } : triage ? {} : { branch: 'agent/issue-1' }),
   }
   await repo.runs.put(run.runId, run)
 
@@ -106,6 +108,9 @@ async function harness({
       if (name === 'sandboxPolicy') return sandboxPolicy
       if (name === 'permissionPresets') {
         return { set: (session, preset) => { presetCalls.push({ session, preset }) } }
+      }
+      if (name === 'workspaceRegistry' && archivedSessionId) {
+        return { archivedSessionIds: [archivedSessionId] }
       }
       if (name === 'subagents') {
         return {
@@ -139,6 +144,11 @@ async function harness({
       ...(baseSync ? { baseSync } : {}),
     }),
     ensureReview: async (_binding, _ticket, headSha) => ({ worktreeId: `w1|pr-5@${headSha}`, path: '/repo/.worktrees/pr-5', baseCommit: headSha }),
+    ensureBaseSnapshot: async () => ({
+      ok: true, baseBranch: 'main', commit: 'base-1', path: '/repo/.worktrees/base-base-1',
+      created: false, sync: { ok: true, baseBranch: 'main', commit: 'base-1', fetchedAt: '2026-12-26T00:00:00.000Z' },
+    }),
+    releaseSnapshot: () => {},
     retain: async () => {},
   }
   let log = () => {}
@@ -149,10 +159,12 @@ async function harness({
   const deliveredPrompts = []
   const sessionEntries = []
   const workerTitles = []
+  const createCalls = []
   const memberCalls = []
   const host = {
-    async createOwnedSession({ sessionId, title, setup }) {
+    async createOwnedSession({ sessionId, title, setup, resume, cwd, previousTitle }) {
       workerTitles.push({ sessionId, title })
+      createCalls.push({ sessionId, title, resume: resume === true, cwd, previousTitle })
       const agent = {
         id: sessionId,
         session: { id: sessionId, append: (type, data) => appended.push({ type, data }) },
@@ -192,6 +204,12 @@ async function harness({
     ctx, host, sessions, log: message => log(message),
     ...(cancelGraceMs === undefined ? {} : { cancelGraceMs }),
   })
+  const startCalls = []
+  const realStart = launcher.start
+  launcher.start = (options) => {
+    startCalls.push(options)
+    return realStart(options)
+  }
   const comments = []
   let commentFails = false
   const forge = {
@@ -213,7 +231,7 @@ async function harness({
     cancelCauses, turnEnds, comments, forge,
     setCommentFails(next) { commentFails = next },
     setReport(next) { reportToSend = next },
-    workerTitles, memberCalls, drains,
+    workerTitles, createCalls, memberCalls, drains, startCalls,
     restricted: () => restricted,
     setRunCommand(next) { runCommand = next },
     setLog(next) { log = next },
@@ -650,4 +668,114 @@ test('runner: a Run interrupted by a planned shutdown records that cause on the 
   const run = h.repo.runOf('run-1')
   assert.equal(run.status, 'interrupted')
   assert.equal(run.interruptedBy, 'shutdown')
+})
+
+// ---- External Issue triage + Session reuse --------------------------------
+
+test('runner: a triage Run reads a detached base snapshot, has no branch/worktree, posts one triage comment and records its CallIntent', async () => {
+  const h = await harness({ purpose: 'triage', report: { status: 'succeeded', summary: 'Clear bug in login flow', changes: ['Missing reproduction steps', 'Small scope'] } })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  const saved = h.repo.runOf('run-1')
+  assert.equal(saved.branch, undefined)
+  assert.equal(saved.worktreeId, undefined)
+  assert.equal(saved.baseCommit, 'base-1')
+  assert.match(h.deliveredPrompts[0], /Read-only triage/)
+  assert.match(h.deliveredPrompts[0], /Do not start development/)
+  assert.equal(h.workerTitles[0].title, `分诊 · #1 · Fix · ${shortHash('run-1', 4)}`)
+  // The snapshot is read-only: no shared Git dir grant and no branch worktree.
+  assert.equal(h.registered.length, 0)
+
+  // One comment on the Issue, with its CallIntent for echo suppression.
+  assert.equal(h.comments.length, 1)
+  assert.equal(h.comments[0].objectType, 'issue')
+  assert.match(h.comments[0].body, /Triage: looks actionable/)
+  assert.match(h.comments[0].body, /Clear bug in login flow/)
+  assert.match(h.comments[0].body, /Missing reproduction steps/)
+  const calls = [...h.repo.calls.entries()].map(([, c]) => c)
+  const intent = calls.find(c => c.toolName === 'superagent_triage_comment')
+  assert.equal(intent.status, 'confirmed')
+  assert.equal(intent.receipt.commentId, 100)
+  // The persisted triage conclusion carries the verdict and comment receipt.
+  const ticket = h.repo.tickets.get(h.ticket.ticketId)
+  assert.equal(ticket.triage.verdict, 'actionable')
+  assert.equal(ticket.triage.summary, 'Clear bug in login flow')
+  assert.equal(ticket.triage.commentId, 100)
+})
+
+test('runner: a triage Run is read-only by prompt only, and a failed triage comment is never retried', async () => {
+  const h = await harness({ purpose: 'triage', report: { status: 'waiting', summary: 'needs reproduction steps' } })
+  h.setCommentFails(true)
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'unverified')
+  const intent = [...h.repo.calls.entries()].map(([, c]) => c).find(c => c.toolName === 'superagent_triage_comment')
+  assert.equal(intent.status, 'unknown')
+  // A repeated triage with the same conclusion does not post a second comment.
+  h.setCommentFails(false)
+  const again = await harness({ purpose: 'triage', report: { status: 'waiting', summary: 'needs reproduction steps' } })
+  await again.runner.execute(again.run.runId)
+  assert.equal(again.comments.length, 1)
+})
+
+test('runner: an approved work Run resumes the triage Session, moves its cwd to the new worktree and says the triage is over', async () => {
+  const h = await harness({ purpose: 'work' })
+  const ticket = { ...h.repo.tickets.get(h.ticket.ticketId), approval: { at: 't1' } }
+  await h.repo.tickets.put(ticket.ticketId, ticket)
+  await h.repo.runs.put('triage-run', {
+    runId: 'triage-run', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [],
+    sessionId: 'session-triage', purpose: 'triage', status: 'succeeded', startedAt: 't0', endedAt: 't1',
+    report: { status: 'succeeded', summary: 'clear' },
+  })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.equal(h.repo.runOf('run-1').sessionId, 'session-triage')
+  const created = h.createCalls[0]
+  assert.equal(created.sessionId, 'session-triage')
+  assert.equal(created.resume, true)
+  assert.equal(created.cwd, '/repo/.worktrees/issue-1')
+  assert.match(h.deliveredPrompts[0], /Approved from triage/)
+  assert.match(h.deliveredPrompts[0], /triage phase is over/)
+  assert.match(h.deliveredPrompts[0], /agent\/issue-1/)
+  // The resumed Session is retitled from the plugin's own triage title.
+  assert.equal(created.previousTitle, `分诊 · #1 · Fix · ${shortHash('triage-run', 4)}`)
+})
+
+test('runner: triage and the re-triage after a rejection reuse the Issue Session; an archived Session is not reused', async () => {
+  const h = await harness({ purpose: 'triage' })
+  await h.repo.runs.put('triage-0', {
+    runId: 'triage-0', workspaceId: 'w1', ticketId: h.ticket.ticketId, triggerEventIds: [],
+    sessionId: 'session-triage', purpose: 'triage', status: 'succeeded', startedAt: 't0', endedAt: 't1',
+  })
+  await h.runner.execute(h.run.runId)
+  assert.equal(h.repo.runOf('run-1').sessionId, 'session-triage')
+  assert.equal(h.createCalls[0].resume, true)
+
+  // An archived prior Session starts a fresh one.
+  const archived = await harness({ purpose: 'triage', archivedSessionId: 'session-archived' })
+  await archived.repo.runs.put('triage-0', {
+    runId: 'triage-0', workspaceId: 'w1', ticketId: archived.ticket.ticketId, triggerEventIds: [],
+    sessionId: 'session-archived', purpose: 'triage', status: 'succeeded', startedAt: 't0', endedAt: 't1',
+  })
+  const status = await archived.runner.execute(archived.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.notEqual(archived.repo.runOf('run-1').sessionId, 'session-archived')
+  assert.equal(archived.createCalls[0].resume, false)
+})
+
+test('runner: a triage Run is capped at 10 minutes (or the configured timeout when shorter); a work Run keeps the full timeout', async () => {
+  const triage = await harness({ purpose: 'triage' })
+  await triage.runner.execute(triage.run.runId)
+  assert.equal(triage.startCalls[0].timeoutMs, 10 * 60 * 1000)
+
+  const shortConfigured = await harness({ purpose: 'triage', sessionTimeoutMs: 120_000 })
+  await shortConfigured.runner.execute(shortConfigured.run.runId)
+  assert.equal(shortConfigured.startCalls[0].timeoutMs, 120_000)
+
+  const tiny = await harness({ purpose: 'triage', sessionTimeoutMs: 1 })
+  await tiny.runner.execute(tiny.run.runId)
+  assert.equal(tiny.startCalls[0].timeoutMs, 60_000, 'never below a one-minute floor')
+
+  const work = await harness({ purpose: 'work' })
+  await work.runner.execute(work.run.runId)
+  assert.equal(work.startCalls[0].timeoutMs, 24 * 60 * 60 * 1000)
 })

@@ -25,7 +25,10 @@ const binding = { workspaceId: 'w1', workspacePath: '/tmp/w1', project: { forge:
 
 const labelEvent = (delivery, extra = {}) => ({
   providerEventId: delivery, repository: 'o/r', objectType: 'issue', number: 1, kind: 'issue_labeled',
-  actor: 'alice', labels: ['ready-for-agent'], version: 'v1', title: 'Fix', state: 'open', ...extra,
+  actor: 'alice', labels: ['ready-for-agent'], version: 'v1', title: 'Fix', state: 'open',
+  // A maintainer-created Issue goes straight to work; external creators are
+  // covered by the dedicated triage/approval tests below.
+  trusted: true, ...extra,
 })
 
 test('router: label event creates ticket + run once; replay is a duplicate', async () => {
@@ -554,4 +557,236 @@ test('router: a needs_human Issue is revived by a comment or a reopen, and other
   const afterReopen = repo.ticketOf('w1', 'o/r', 'issue', 1)
   assert.equal(afterReopen.state, 'pending')
   assert.equal(afterReopen.waitReason, undefined)
+})
+
+// ---- External Issue triage + approval ------------------------------------
+
+const externalIssue = (delivery, extra = {}) => labelEvent(delivery, { actor: 'eve', trusted: false, ...extra })
+
+test('router: an external Issue is triaged once (no branch) and never starts work directly', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  const res = await router.handleEvent(binding, externalIssue('e1', { kind: 'issue_opened' }))
+  assert.equal(res.admit, true)
+  assert.equal(created.length, 1)
+  assert.equal(created[0].purpose, 'triage')
+  assert.equal(created[0].branch, undefined)
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(ticket.source.kind, 'external')
+  assert.equal(ticket.source.trusted, false)
+
+  // Waiting for approval: comments, edits and labels neither start work nor
+  // re-triage the Issue.
+  await repo.runs.put(created[0].runId, {
+    runId: created[0].runId, workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: 's-triage',
+    purpose: 'triage', status: 'running', startedAt: 't',
+  })
+  await router.finishRun(created[0].runId, { status: 'unverified', report: { status: 'succeeded', summary: 'clear bug' } })
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 1).state, 'awaiting_approval')
+  for (const event of [
+    commentEvent('e2', { trusted: false, version: 'v2', body: 'more detail' }),
+    labelEvent('e3', { trusted: false, kind: 'issue_edited', version: 'v3', title: 'New title' }),
+    labelEvent('e4', { trusted: false, kind: 'issue_labeled', version: 'v4', labels: ['ready-for-agent', 'bug'] }),
+  ]) {
+    const next = await router.handleEvent(binding, event)
+    assert.equal(next.admit, false)
+    assert.equal(next.reason, 'awaiting-approval')
+  }
+  assert.equal(created.length, 1)
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 1).state, 'awaiting_approval')
+})
+
+test('router: approve schedules a work Run on the Issue branch; reject blocks work and later comments only re-triage', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  const res = await router.handleEvent(binding, externalIssue('a1', { kind: 'issue_opened' }))
+  await repo.runs.put(created[0].runId, {
+    runId: created[0].runId, workspaceId: 'w1', ticketId: res.ticketId, triggerEventIds: [], sessionId: 's-triage',
+    purpose: 'triage', status: 'running', startedAt: 't',
+  })
+  await router.finishRun(created[0].runId, { status: 'unverified', report: { status: 'succeeded', summary: 'ok' } })
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 1).state, 'awaiting_approval')
+
+  const approved = await router.approveTicket(res.ticketId)
+  assert.equal(approved.admit, true)
+  assert.equal(created.length, 2)
+  assert.equal(created[1].purpose, 'work')
+  assert.equal(created[1].branch, 'agent/issue-1')
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(ticket.state, 'tracking')
+  assert.ok(ticket.approval?.at)
+
+  // Cannot approve a ticket that is no longer awaiting approval.
+  assert.equal((await router.approveTicket(res.ticketId)).reason, 'not-awaiting-approval')
+
+  // Rejection path on a second external Issue.
+  const second = await router.handleEvent(binding, externalIssue('a2', { number: 2, kind: 'issue_opened' }))
+  await repo.runs.put(created[2].runId, {
+    runId: created[2].runId, workspaceId: 'w1', ticketId: second.ticketId, triggerEventIds: [], sessionId: 's-triage-2',
+    purpose: 'triage', status: 'running', startedAt: 't',
+  })
+  await router.finishRun(created[2].runId, { status: 'unverified', report: { status: 'succeeded', summary: 'ok' } })
+  const rejected = await router.rejectTicket(second.ticketId)
+  assert.equal(rejected.admit, true)
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 2).state, 'rejected')
+  assert.equal((await router.approveTicket(second.ticketId)).reason, 'not-awaiting-approval')
+
+  // A comment on a rejected Issue only re-triages read-only, even from a
+  // maintainer; it never starts a work Run.
+  const revived = await router.handleEvent(binding, commentEvent('a3', { number: 2, actor: 'alice', trusted: true, version: 'v5', body: 'please reconsider' }))
+  assert.equal(revived.admit, true)
+  assert.equal(created.length, 4)
+  assert.equal(created[3].purpose, 'triage')
+  assert.equal(created[3].branch, undefined)
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 2).state, 'tracking')
+  await repo.runs.put(created[3].runId, {
+    runId: created[3].runId, workspaceId: 'w1', ticketId: second.ticketId, triggerEventIds: [], sessionId: 's-triage-2',
+    purpose: 'triage', status: 'running', startedAt: 't',
+  })
+  await router.finishRun(created[3].runId, { status: 'unverified', report: { status: 'succeeded', summary: 'ok again' } })
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 2).state, 'awaiting_approval')
+})
+
+test('router: a maintainer comment on an external Issue never authorizes work; reopening only re-triages', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  const res = await router.handleEvent(binding, externalIssue('r1', { kind: 'issue_opened' }))
+  assert.equal(created[0].purpose, 'triage')
+  await repo.runs.put(created[0].runId, {
+    runId: created[0].runId, workspaceId: 'w1', ticketId: res.ticketId, triggerEventIds: [], sessionId: 's1',
+    purpose: 'triage', status: 'running', startedAt: 't',
+  })
+  await router.finishRun(created[0].runId, { status: 'unverified', report: { status: 'succeeded', summary: 'ok' } })
+  const reopened = await router.handleEvent(binding, labelEvent('r2', { trusted: true, kind: 'issue_reopened', version: 'v2' }))
+  assert.equal(reopened.admit, true)
+  assert.equal(created.length, 2)
+  assert.equal(created[1].purpose, 'triage')
+  assert.equal(created[1].branch, undefined)
+})
+
+test('router: the triage comment echo is suppressed and the plugin comment never re-triggers a run', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  const res = await router.handleEvent(binding, externalIssue('t1', { kind: 'issue_opened' }))
+  await repo.calls.put('triage-comment:c', {
+    callId: 'triage-comment:c', workspaceId: 'w1', runId: created[0].runId,
+    toolName: 'superagent_triage_comment', argumentsDigest: 'x', expectedExternal: { number: 1 },
+    status: 'confirmed', receipt: { commentId: 900 }, createdAt: 't',
+  })
+  await repo.runs.put(created[0].runId, {
+    runId: created[0].runId, workspaceId: 'w1', ticketId: res.ticketId, triggerEventIds: [], sessionId: 's1',
+    purpose: 'triage', status: 'running', startedAt: 't',
+  })
+  await router.finishRun(created[0].runId, { status: 'unverified', report: { status: 'succeeded', summary: 'ok' } })
+  const echo = await router.handleEvent(binding, commentEvent('t2', { trusted: false, commentId: 900, version: 'v9', body: 'triage text' }))
+  assert.equal(echo.admit, false)
+  assert.equal(echo.reason, 'awaiting-approval')
+  assert.equal(created.length, 1)
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 1).state, 'awaiting_approval')
+})
+
+test('router: maxAwaitingApproval stops a new external Issue from starting triage', async () => {
+  const repo = createRepo(memoryDomain())
+  const limited = { ...binding, policy: { ...policy, maxAwaitingApproval: 1 } }
+  await repo.bindings.put('w1', limited)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  await router.handleEvent(limited, externalIssue('m1', { kind: 'issue_opened' }))
+  await repo.runs.put(created[0].runId, {
+    runId: created[0].runId, workspaceId: 'w1', ticketId: 'w1|o/r|issue|1', triggerEventIds: [], sessionId: 's1',
+    purpose: 'triage', status: 'running', startedAt: 't',
+  })
+  await router.finishRun(created[0].runId, { status: 'unverified', report: { status: 'succeeded', summary: 'ok' } })
+  const second = await router.handleEvent(limited, externalIssue('m2', { number: 2, kind: 'issue_opened' }))
+  assert.equal(second.admit, false)
+  assert.equal(second.reason, 'approval-limit')
+  assert.equal(created.length, 1)
+  // Held as pending, so an approval/rejection that frees a slot re-evaluates it.
+  assert.equal(repo.eventOf('w1', 'm2').status, 'pending')
+})
+
+test('router: requeue of an external Issue in needs_human starts another triage, never work', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  const res = await router.handleEvent(binding, externalIssue('q1', { kind: 'issue_opened' }))
+  await repo.runs.put(created[0].runId, {
+    runId: created[0].runId, workspaceId: 'w1', ticketId: res.ticketId, triggerEventIds: [], sessionId: 's1',
+    purpose: 'triage', status: 'running', startedAt: 't',
+  })
+  await router.finishRun(created[0].runId, { purpose: 'triage', status: 'failed', error: 'triage crashed' })
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 1).state, 'needs_human')
+  const requeued = await router.requeueTicket(res.ticketId)
+  assert.equal(requeued.admit, true)
+  assert.equal(created.length, 2)
+  assert.equal(created[1].purpose, 'triage')
+  assert.equal(created[1].branch, undefined)
+})
+
+test('router: a trusted creator (owner/maintainer) goes straight to work without triage', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  const res = await router.handleEvent(binding, labelEvent('c1', { kind: 'issue_opened' }))
+  assert.equal(res.admit, true)
+  assert.equal(created[0].purpose, 'work')
+  assert.equal(created[0].branch, 'agent/issue-1')
+})
+
+test('router: a maintainer acting on an external Issue (label/comment) never makes its creator trusted', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  // The first event we see is a maintainer labeling a ticket with no prior
+  // Ticket: the creator is still eve (untrusted), the actor alice (trusted).
+  const res = await router.handleEvent(binding, {
+    ...labelEvent('x1', { kind: 'issue_labeled', actor: 'alice', creator: 'eve', trusted: false }),
+  })
+  assert.equal(res.admit, true)
+  assert.equal(created[0].purpose, 'triage')
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(ticket.source.actor, 'eve')
+  assert.equal(ticket.source.trusted, false)
+  await repo.runs.put(created[0].runId, {
+    runId: created[0].runId, workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: 's1',
+    purpose: 'triage', status: 'running', startedAt: 't',
+  })
+  await router.finishRun(created[0].runId, { status: 'unverified', report: { status: 'succeeded', summary: 'ok' } })
+  // A later maintainer comment: still only awaiting, no work.
+  const comment = await router.handleEvent(binding, commentEvent('x2', { actor: 'alice', creator: 'eve', trusted: false, version: 'v9' }))
+  assert.equal(comment.reason, 'awaiting-approval')
+  assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 1).source.trusted, false)
+})
+
+test('router: an IM-created Issue opens straight to work (no triage), like any trusted creator', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  // A confirmed issue-creation CallIntent with an inboundKey proves the IM source.
+  await repo.calls.put('issue:im-1', {
+    callId: 'issue:im-1', workspaceId: 'w1', runId: 'run-im', toolName: 'superagent_create_issue',
+    status: 'confirmed', inboundKey: 'dingtalk|b1|m1', receipt: { issueNumber: 1 },
+    expectedExternal: { number: 1, repository: 'o/r' },
+  })
+  const res = await router.handleEvent(binding, {
+    ...labelEvent('im-open', { kind: 'issue_opened', actor: 'eve', trusted: false }),
+  })
+  assert.equal(res.admit, true)
+  assert.equal(created.length, 1)
+  assert.equal(created[0].purpose, 'work')
+  assert.equal(created[0].branch, 'agent/issue-1')
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(ticket.source.kind, 'im')
 })

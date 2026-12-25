@@ -203,3 +203,105 @@ test('afterRunEnd: a planned plugin stop says it will resume; a crash still asks
   assert.equal(crash.state, 'needs_human')
   assert.match(crash.waitReason, /verify side effects/)
 })
+
+// ---- External Issue triage + approval ------------------------------------
+
+test('admission: an external Issue is only admitted as a triage run; trusted creators go straight to work', async () => {
+  const { needsIssueApproval, failureCount } = await import('../lib/core/ticket-logic.js')
+  const external = { ...issueTicket, source: { kind: 'external', actor: 'eve' } }
+  assert.equal(needsIssueApproval(external, policy), true)
+  const decision = evaluateAdmission({ ticket: external, event: labelEvent, policy })
+  assert.equal(decision.admit, true)
+  assert.equal(decision.purpose, 'triage')
+
+  assert.equal(needsIssueApproval({ ...issueTicket, source: { kind: 'im', actor: 'eve' } }, policy), false)
+  assert.equal(needsIssueApproval({ ...issueTicket, source: { kind: 'agent', actor: 'eve' } }, policy), false)
+  assert.equal(needsIssueApproval({ ...external, source: { kind: 'external', actor: 'eve', trusted: true } }, policy), false)
+  assert.equal(needsIssueApproval({ ...external, approval: { at: 't' } }, policy), false)
+  assert.equal(needsIssueApproval({ ...external, approval: { at: 't' } }, policy, { hadWorkRun: true }), false)
+  assert.equal(needsIssueApproval(external, { ...policy, approveExternalIssues: false }), false)
+  assert.equal(needsIssueApproval({ ...issueTicket, source: { kind: 'external' } }, policy), true)
+  // Legacy tickets without a recorded source keep the old direct-work path.
+  assert.equal(needsIssueApproval({ ...issueTicket }, policy), false)
+  // A PR is never triaged.
+  assert.equal(needsIssueApproval({ ticketId: 'p', objectType: 'pr', number: 5, repository: 'o/r', source: { kind: 'external' } }, policy), false)
+
+  // Triage failures do not consume the work retry budget.
+  assert.equal(failureCount([
+    { purpose: 'triage', status: 'failed' },
+    { purpose: 'triage', status: 'unverified' },
+    { purpose: 'work', status: 'failed' },
+  ]), 1)
+})
+
+test('admission: awaiting_approval blocks comments/edits/labels, a reopen re-triages without work; rejected re-triages on a comment', () => {
+  const external = { ...issueTicket, source: { kind: 'external', actor: 'eve' }, state: 'awaiting_approval' }
+  const comment = {
+    kind: 'issue_commented', objectType: 'issue', number: 42, repository: 'o/r',
+    actor: 'alice', commentId: 30, labels: ['ready-for-agent'],
+  }
+  assert.equal(evaluateAdmission({ ticket: external, event: comment, policy }).reason, 'awaiting-approval')
+  assert.equal(evaluateAdmission({ ticket: external, event: { ...labelEvent, objectType: 'issue' }, policy }).reason, 'awaiting-approval')
+  const reopen = evaluateAdmission({ ticket: external, event: { ...labelEvent, kind: 'issue_reopened' }, policy })
+  assert.equal(reopen.admit, true)
+  assert.equal(reopen.purpose, 'triage')
+
+  const rejected = { ...external, state: 'rejected' }
+  const revived = evaluateAdmission({ ticket: rejected, event: comment, policy })
+  assert.equal(revived.admit, true)
+  assert.equal(revived.purpose, 'triage')
+  // A reject followed by a comment still never starts work: triage only.
+  assert.equal(evaluateAdmission({ ticket: rejected, event: { ...labelEvent, kind: 'issue_reopened' }, policy }).purpose, 'triage')
+})
+
+test('admission: maxAwaitingApproval stops new triage runs but never blocks a trusted Issue', () => {
+  const external = { ...issueTicket, source: { kind: 'external', actor: 'eve' } }
+  const decided = evaluateAdmission({ ticket: external, event: labelEvent, policy: { ...policy, maxAwaitingApproval: 2 }, awaitingApprovalCount: 2 })
+  assert.equal(decided.admit, false)
+  assert.equal(decided.reason, 'approval-limit')
+  assert.equal(evaluateAdmission({ ticket: external, event: labelEvent, policy: { ...policy, maxAwaitingApproval: 2 }, awaitingApprovalCount: 1 }).admit, true)
+  // 0 / unset means no limit.
+  assert.equal(evaluateAdmission({ ticket: external, event: labelEvent, policy: { ...policy, maxAwaitingApproval: 0 }, awaitingApprovalCount: 99 }).admit, true)
+  assert.equal(evaluateAdmission({ ticket: external, event: labelEvent, policy, awaitingApprovalCount: 99 }).admit, true)
+  const trusted = { ...issueTicket, source: { kind: 'external', actor: 'alice', trusted: true } }
+  assert.equal(evaluateAdmission({ ticket: trusted, event: labelEvent, policy: { ...policy, maxAwaitingApproval: 1 }, awaitingApprovalCount: 99 }).admit, true)
+})
+
+test('afterRunEnd: a finished triage Run moves the Issue to awaiting_approval; a triage with no conclusion asks for a human', () => {
+  const ticket = { ...issueTicket, state: 'tracking', source: { kind: 'external', actor: 'eve' } }
+  const triage = { purpose: 'triage', status: 'unverified', report: { status: 'succeeded', summary: 'Clear bug, small scope' } }
+  const done = afterRunEnd(ticket, triage, policy)
+  assert.equal(done.state, 'awaiting_approval')
+  assert.equal(done.waitReason, undefined)
+
+  const waiting = afterRunEnd(ticket, { purpose: 'triage', status: 'unverified', report: { status: 'waiting', summary: 'needs reproduction' } }, policy)
+  assert.equal(waiting.state, 'awaiting_approval')
+  assert.equal(waiting.waitReason, 'needs reproduction')
+
+  const failed = afterRunEnd(ticket, { purpose: 'triage', status: 'failed', error: 'triage crashed' }, policy)
+  assert.equal(failed.state, 'needs_human')
+
+  const interrupted = afterRunEnd(ticket, { purpose: 'triage', status: 'interrupted', error: 'run interrupted' }, policy)
+  assert.equal(interrupted.state, 'needs_human')
+})
+
+test('state transition: reopening a rejected or awaiting_approval Issue returns it to pending and clears the wait', async () => {
+  const { stateAfterEvent } = await import('../lib/core/ticket-logic.js')
+  for (const state of ['rejected', 'awaiting_approval']) {
+    const reopened = stateAfterEvent({ ...issueTicket, state, externalState: 'open', waitReason: 'x' }, { kind: 'issue_reopened', objectType: 'issue' })
+    assert.equal(reopened.state, 'pending')
+    assert.equal(reopened.externalState, 'open')
+    assert.equal(reopened.clearWait, true)
+  }
+})
+
+test('admission: turning the approval gate off lets a comment on an already awaiting_approval Issue start work', () => {
+  const external = { ...issueTicket, source: { kind: 'external', actor: 'eve' }, state: 'awaiting_approval', externalState: 'open' }
+  const comment = {
+    kind: 'issue_commented', objectType: 'issue', number: 42, repository: 'o/r',
+    actor: 'alice', commentId: 31, labels: ['ready-for-agent'],
+  }
+  assert.equal(evaluateAdmission({ ticket: external, event: comment, policy }).reason, 'awaiting-approval')
+  assert.equal(evaluateAdmission({ ticket: external, event: comment, policy: { ...policy, approveExternalIssues: false } }).admit, true)
+  assert.equal(evaluateAdmission({ ticket: external, event: { ...labelEvent, kind: 'issue_reopened' }, policy: { ...policy, approveExternalIssues: false } }).admit, true)
+})
