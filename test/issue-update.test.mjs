@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createService } from '../lib/core/service.js'
-import { createSessionHost } from '../lib/core/session-host.js'
+import { createSessionHost, ISSUE_UPDATE_SOURCE_KIND } from '../lib/core/session-host.js'
 import { buildIssueUpdateMessage, DEFAULT_PROMPTS } from '../lib/core/worker-prompt.js'
 
 function memoryDomain() {
@@ -210,9 +210,14 @@ test('superagent_update_issue steers into the active Run instead of queuing', as
   assert.equal(followups.length, followupsBefore)
   const [{ message }] = steered
   assert.equal(message.role, 'user')
-  assert.equal(message.source.kind, 'superagent')
+  // A steered Issue change is a visible steering message in the GUI: only
+  // `source.kind === 'user'` renders as a user/steering bubble; any other kind
+  // becomes a folded context injection. The Run/Ticket identity rides along.
+  assert.equal(message.source.kind, ISSUE_UPDATE_SOURCE_KIND)
+  assert.equal(ISSUE_UPDATE_SOURCE_KIND, 'user')
   assert.equal(message.source.runId, 'run-1')
   assert.equal(message.source.ticketId, 'w1|o/r|issue|1')
+  assert.equal(message.source.eventKind, 'issue_edited')
   const text = message.content.map(part => part.text).join('\n')
   assert.match(text, /Issue of this Run was updated/)
   assert.match(text, /#1/)
@@ -264,10 +269,10 @@ test('A human edit while a Run is active is steered as well', async () => {
   assert.equal(result.reason, 'steered')
   assert.equal(steered.length, 1)
   assert.match(steered[0].message.content[0].text, /Human retitled/)
-  assert.equal(steered[0].message.source.kind, 'superagent')
+  assert.equal(steered[0].message.source.kind, 'user')
 })
 
-test('session host steer requires agent.steer, uses the superagent source and returns the message id', () => {
+test('session host steer requires agent.steer, passes the source and returns the message id', () => {
   const host = createSessionHost({ get: () => undefined, on: () => () => {} }, { log: () => {} })
   const messages = []
   const agent = { steer: message => messages.push(message) }
