@@ -793,7 +793,7 @@ test('configuration page shows built-in default prompts, saves overrides and res
   const react = makeReact()
   const mod = makeModule(react)
   const calls = []
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', im: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', im: 'DEFAULT M' }
   const state = {
     config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'W0' } },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -848,7 +848,7 @@ test('saving prompts that still equal the defaults stores no custom override', a
   const react = makeReact()
   const mod = makeModule(react)
   const calls = []
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', im: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', im: 'DEFAULT M' }
   const state = {
     config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'DEFAULT W' } },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -1291,7 +1291,7 @@ test('collapse labels exist in both locales', () => {
 test('prompt editors are collapsible, collapsed by default, with accessible controls', async () => {
   const react = makeReact()
   const mod = makeModule(react)
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', im: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', im: 'DEFAULT M' }
   const state = {
     config: { workspaces: [], prompts: { worker: 'W0' } },
     revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -1307,7 +1307,8 @@ test('prompt editors are collapsible, collapsed by default, with accessible cont
 
   // Every prompt starts collapsed, with the role title visible and its editor hidden.
   let toggles = togglesOf(tree)
-  assert.equal(toggles.length, 3, 'one collapse toggle per prompt role')
+  assert.equal(toggles.length, 4, 'one collapse toggle per prompt role')
+  assert.equal(promptOf(tree, 'triage').props.value, 'DEFAULT T', 'triage shows its default when unset')
   for (const toggle of toggles) {
     assert.equal(toggle.props['aria-expanded'], 'false')
     assert.ok(toggle.props['aria-controls'], 'toggle points at its panel')
@@ -1945,4 +1946,98 @@ test('overview lists needs_human tickets with a state label and requeues them', 
   } finally {
     globalThis.window.confirm = confirm
   }
+})
+
+test('external Issue approval: overview lists awaiting Issues with triage summary and approves or rejects them', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const calls = []
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: {
+      ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [],
+      awaitingApproval: [
+        {
+          ticketId: 'w1|o/r|issue|7', workspaceId: 'w1', objectType: 'issue', number: 7, repository: 'o/r',
+          title: 'Crash on login', author: 'eve', url: 'https://github.com/o/r/issues/7',
+          triage: { verdict: 'actionable', summary: 'clear bug, small scope', at: 't', commentUrl: '' },
+        },
+      ],
+    },
+  }
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'approve' || endpoint === 'reject') { calls.push({ endpoint, payload }); return { ok: true, value: {} } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree } = await renderMainPanel(react, ctx, 'overview')
+  const rows = findAll(tree, node => node.props?.className === 'wsa-rowhead')
+  assert.equal(rows.length, 1)
+  const text = stringsOf(rows[0]).join('')
+  assert.ok(text.includes('eve'))
+  assert.ok(text.includes('Crash on login'))
+  assert.ok(text.includes('clear bug, small scope'))
+  const link = findAll(rows[0], node => node.type === 'a')[0]
+  assert.equal(link.props.href, 'https://github.com/o/r/issues/7')
+  const approve = findAll(tree, node => node.type === 'button' && textOf(node.props.children) === 'status.approve')[0]
+  const reject = findAll(tree, node => node.type === 'button' && textOf(node.props.children) === 'status.reject')[0]
+  const confirm = globalThis.window.confirm
+  try {
+    globalThis.window.confirm = () => true
+    await approve.props.onClick()
+    await settle()
+    await reject.props.onClick()
+    await settle()
+    assert.deepEqual(calls, [
+      { endpoint: 'approve', payload: { ticketId: 'w1|o/r|issue|7' } },
+      { endpoint: 'reject', payload: { ticketId: 'w1|o/r|issue|7' } },
+    ])
+  } finally { globalThis.window.confirm = confirm }
+})
+
+test('external Issue approval: a failed approve shows an error; no approval section without awaiting Issues', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: {
+      ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [],
+      awaitingApproval: [
+        { ticketId: 'w1|o/r|issue|7', workspaceId: 'w1', objectType: 'issue', number: 7, repository: 'o/r', title: 'T', author: 'eve', url: '', triage: { summary: 's' } },
+      ],
+    },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'approve') return { ok: false, error: { code: 'x', message: 'refused' } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree, element } = await renderMainPanel(react, ctx, 'overview')
+  const approve = findAll(tree, node => node.type === 'button' && textOf(node.props.children) === 'status.approve')[0]
+  // The test context's call() throws a plain error object; the page shows the message.
+  await approve.props.onClick()
+  await settle()
+  const updated = await react.render(element)
+  const alert = findAll(updated, node => node.props?.role === 'alert' && node.props?.className === 'wsa-error')[0]
+  assert.ok(alert)
+})
+
+test('approval config fields and triage prompt labels exist in both languages', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    for (const key of ['field.approveExternalIssues', 'field.approveExternalIssuesHint', 'field.maxAwaitingApproval', 'field.maxAwaitingApprovalHint',
+      'prompts.triage', 'prompts.triageHint', 'status.awaitingApproval', 'status.approve', 'status.reject', 'status.approvalFailed', 'status.rejectConfirm']) {
+      assert.equal(typeof dict[key], 'string', key)
+      assert.notEqual(dict[key], '', key)
+    }
+  }
+  assert.notEqual(zh['prompts.triage'], en['prompts.triage'])
 })

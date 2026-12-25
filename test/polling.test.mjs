@@ -539,3 +539,51 @@ test('storage domain: every table name satisfies the backend naming rule', async
     assert.match(name, /^[a-z][a-z0-9_]*$/, `table ${name} must match the storage backend UNIT_NAME_RE`)
   }
 })
+
+test('poll events: the creator trust in a snapshot is carried on the opened event and kept in the snapshot', () => {
+  const fresh = { createdAt: '2026-12-19T00:01:00.000Z', updatedAt: '2026-12-19T00:01:00.000Z' }
+  const snapshot = issue({ ...fresh, trusted: false, number: 7 })
+  const result = buildPollEvents({
+    forge: 'github', repository: 'o/r',
+    observations: { objects: [snapshot] },
+    previous: new Map(),
+    baselineAt: '2026-12-19T00:00:00.000Z',
+  })
+  const opened = result.events.find(e => e.kind === 'issue_opened')
+  assert.equal(opened.actor, 'alice')
+  assert.equal(opened.trusted, false)
+  assert.equal(result.snapshots[0].trusted, false)
+
+  // A trusted creator is carried the same way; an unknown flag is omitted.
+  const trusted = buildPollEvents({
+    forge: 'github', repository: 'o/r',
+    observations: { objects: [issue({ ...fresh, number: 8, trusted: true })] },
+    previous: new Map(), baselineAt: '2026-12-19T00:00:00.000Z',
+  })
+  assert.equal(trusted.events.find(e => e.kind === 'issue_opened').trusted, true)
+  assert.equal(trusted.snapshots[0].trusted, true)
+  const unknown = buildPollEvents({
+    forge: 'github', repository: 'o/r',
+    observations: { objects: [issue({ ...fresh, number: 9 })] },
+    previous: new Map(), baselineAt: '2026-12-19T00:00:00.000Z',
+  })
+  assert.equal('trusted' in unknown.events.find(e => e.kind === 'issue_opened'), false)
+  assert.equal('trusted' in unknown.snapshots[0], false)
+})
+
+test('poll events: the creator is carried on comment events too, so a later actor cannot change the creator', () => {
+  const fresh = { createdAt: '2026-12-19T00:01:00.000Z', updatedAt: '2026-12-19T00:01:00.000Z' }
+  const result = buildPollEvents({
+    forge: 'github', repository: 'o/r',
+    observations: {
+      objects: [issue({ ...fresh, number: 7, actor: 'eve', trusted: false })],
+      comments: [{ objectType: 'issue', number: 7, id: 1, body: 'hi', actor: 'alice', version: '2026-12-19T00:02:00.000Z' }],
+    },
+    previous: new Map([[snapshotId('issue', 7), { ...issue({ ...fresh, number: 7, actor: 'eve', trusted: false }), labels: [] }]]),
+    baselineAt: '2026-12-19T00:00:00.000Z',
+  })
+  const comment = result.events.find(e => e.kind === 'issue_commented')
+  assert.equal(comment.actor, 'alice')
+  assert.equal(comment.creator, 'eve')
+  assert.equal(comment.trusted, false)
+})

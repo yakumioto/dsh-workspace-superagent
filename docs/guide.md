@@ -85,6 +85,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
     prompts:                                 # 可选的指令覆盖；留空表示使用默认值
       worker: '...'                          # {repository} {baseBranch} {worktreePath} {branch}
       review: '...'                          # {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}
+      triage: '...'                          # {repository} {baseBranch} {worktreePath} {ticketTitle} {eventKind}
       im: '...'                              # {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}
     workspaces:
       - workspacePath: /path/to/project        # 已存在的目录，注册为 DSH Workspace
@@ -103,6 +104,8 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
         worktreeDir: .worktrees
         sessionTimeoutMs: 86400000             # 可选；所有 Session 通用的轮次超时（默认 24 小时）
         reviewExternalPr: true                 # 评审外部 PR（prompts.review）
+        approveExternalIssues: true            # 默认开启：外部作者的 Issue 先只读分诊并等待面板批准
+        maxAwaitingApproval: 20                # 待审批 Issue 达到上限后不再启动新的分诊 Run（0 = 不限制）
         reclaimWorktrees: true                 # 回收已交付且干净的 worktree
         release: true                          # 合并后打 tag 并创建 GitHub Release（默认开启）
         releaseWindowMs: 300000                # 发布窗口：收集合并后统一发布的时长（默认 5 分钟）
@@ -116,6 +119,8 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
 ```
 
 工作区的 `sessionTimeoutMs` 是插件 Session 的统一轮次超时（默认 24 小时 = 86400000 毫秒）；所有 Session 无论由 IM 消息、Issue/PR 事件、review 还是 release 触发都使用它。
+
+`approveExternalIssues` 默认 `true`：**升级后默认行为会变化**——创建者不是仓库 owner/maintainer 的外部 Issue 不再直接启动 work Run，而是先做一次只读分诊并停在 `awaiting_approval`，等操作者在配置页点击「批准开发」后才启动。设为 `false` 恢复旧行为（外部 Issue 直接进入 work Run，与 base v0.31.0 及以前一致）。`maxAwaitingApproval` 默认 `20`：某工作区里 `awaiting_approval` 的 Issue 达到这个数量后，新的外部 Issue 不再启动分诊 Run（分诊本身也要消耗一次 LLM 调用），直到有 Issue 被批准或拒绝；`0` 表示不限制。详见「外部 Issue 分诊与审批」。
 
 `autoArchiveSessions` 是可选的自动归档开关，默认 `false`（配置页为不勾选的复选框）。关闭时插件不注册任何归档定时器、不调用归档；开启后插件每小时检测一次，把本插件创建且最后活动时间距今超过 24 小时的 Session 归档（见「自动归档（可选）」）。
 
@@ -147,11 +152,11 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 
 ### 临时 Session 与触发条件
 
-插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建或恢复 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
+插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建或恢复 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review` / `prompts.triage`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
 
 同一个 IM 对话（`workspaceId|platform|botId|conversationType|conversationId`）长期复用同一个 Session：首次收到授权消息时创建 Session，并把「对话 ↔ Session」绑定持久化在存储域的 `im_conversations` 表（含 Session id 与当前话题标题）；后续每条消息经 `ctx.agents.resume` 恢复它，只投递当前用户消息、发送者与会话信息、`inboundKey`、最新基础分支快照与行为约束，不再注入任何历史块。本轮 `turn/end` 后插件只 `dispose` Agent（释放内存，保留 Session 及其日志），不创建新 Session。插件重启后按该绑定继续恢复原 Session；Session 已归档、被删除或确认无法恢复时自动新建 Session 并更新绑定；仍被使用的 Session（本进程或其他进程持有）不会被替换，消息保持 `pending` 等待重试且不消耗重试次数；宿主只是保活为 idle 的 Agent（例如在 GUI 中打开过的会话）不算占用，插件会直接向它投递本轮消息，本轮结束后也不 `dispose` 它。不同用户私聊、不同群聊之间完全隔离。同一对话内，新消息会**打断**正在进行的 turn：用 DSH 合法的 `user` 取消原因中止旧 Agent 的 turn，被中断的消息标为 `interrupted`（终态，不重试，且拒绝再 `superagent_reply`）；新消息排到队首，待宿主结束被取消的 turn 并释放旧 Agent 后，在同一个 Session 中下一个处理，此前已排队的消息保留原位、之后仍会被答复，不会被丢弃。重试或重放中较早的 `pending` 消息不会打断正在进行的 turn，按到达顺序等待。不同对话仍可并行。Session 在首个 `turn/start` 后加入所属 Workspace 的会话成员列表（创建时保持非成员，避免空白 Session 被 GUI「新会话」复用）。标题为 `问答 · <最新话题摘要>`，直接更新原 Session：话题变化时随之更新，「继续」「好的」「就这样做」等没有独立语义的消息保留原话题标题，不含项目名和短 id，沿用 80 字节截断规则；不为此额外发起 LLM 请求，也不覆盖人工重命名。用户在 IM 中发送 `/new` 会解除当前绑定并回复确认，下一条消息开启全新 Session，不继承旧上下文。仍在绑定的 IM 对话 Session 不会被自动归档；被替换或重置后的旧 Session 按下方规则正常归档。
 
-IM 对话的 Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）、更新已有 Issue（`superagent_update_issue(number, title?, body?, labels?)`，仅限本工作区仓库的 Issue，可改标题、正文或整组标签；变更记录 CallIntent 并经统一事件路径进入准入）并回复（`superagent_reply`）。当该 Issue 正由某个活跃 Run 的 Session 处理时，变更（无论是 `superagent_update_issue` 还是平台上的人工编辑/评论/改标签）会通过 `agent.steer` 作为一条更新消息插队投递到那个 Session 的下一步边界（该消息以 `source.kind = 'user'` 投递，因此在 GUI 中显示为可见的插队/用户消息而不是折叠的上下文注入），不再排成后续 Run；只有通过准入且本会等待 Ticket 锁的事件才走插队，投递不可用（Session 不在本进程、Agent 已释放或不支持 `steer`）时退回 pending，等当前 Run 结束后由 `reevaluatePending` 合并成下一轮；投递成功后轮询读回的同一次修改不再重复触发。对话历史、上下文恢复与压缩完全由 DSH 原生 Session 机制管理。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.im` 禁止编辑代码或文件、禁止运行开发命令，并把改代码的请求引导为用 `superagent_create_issue` 创建的 Issue，再用 `superagent_reply` 附上 Issue 链接。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。Run 创建的 Session 标题统一为 `类型 · 对象 · 摘要 · 短 id`（分隔符固定 ` · `，不带插件名）；类型段说明这次 Session 做什么（不是会话类型）：Issue 的 work Run 为 `问题 · #<N> · <Issue 标题> · <4 位 hex>`，PR 的 work Run 为 `合并 · #<N> · <PR 标题> · <4 位 hex>`，PR review Run 为 `评审 · #<N> · <PR 标题> · <4 位 hex>`，release 版本同步 Run 为 `版本 · v<X.Y.Z> · 版本同步 · <4 位 hex>`；短 id 取自 Run id 的哈希前 4 位。IM 对话 Session 的标题为 `问答 · <最新话题摘要>`，不含对象与短 id。标题总长不超过 80 UTF-8 字节，只截断摘要段并在末尾加 `…`，Run 标题的对象与短 id 始终保留。所有 Session 在首次 turn 时加入对应仓库 Workspace。人类自己的 GUI 会话永远不会被选作 IM 对话的 Session；只有绑定 Session 本身被宿主保活时，本轮消息才会投递进它。
+IM 对话的 Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）、更新已有 Issue（`superagent_update_issue(number, title?, body?, labels?)`，仅限本工作区仓库的 Issue，可改标题、正文或整组标签；变更记录 CallIntent 并经统一事件路径进入准入）并回复（`superagent_reply`）。当该 Issue 正由某个活跃 Run 的 Session 处理时，变更（无论是 `superagent_update_issue` 还是平台上的人工编辑/评论/改标签）会通过 `agent.steer` 作为一条更新消息插队投递到那个 Session 的下一步边界（该消息以 `source.kind = 'user'` 投递，因此在 GUI 中显示为可见的插队/用户消息而不是折叠的上下文注入），不再排成后续 Run；只有通过准入且本会等待 Ticket 锁的事件才走插队，投递不可用（Session 不在本进程、Agent 已释放或不支持 `steer`）时退回 pending，等当前 Run 结束后由 `reevaluatePending` 合并成下一轮；投递成功后轮询读回的同一次修改不再重复触发。对话历史、上下文恢复与压缩完全由 DSH 原生 Session 机制管理。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.im` 禁止编辑代码或文件、禁止运行开发命令，并把改代码的请求引导为用 `superagent_create_issue` 创建的 Issue，再用 `superagent_reply` 附上 Issue 链接。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。Run 创建的 Session 标题统一为 `类型 · 对象 · 摘要 · 短 id`（分隔符固定 ` · `，不带插件名）；类型段说明这次 Session 做什么（不是会话类型）：Issue 的 work Run 为 `问题 · #<N> · <Issue 标题> · <4 位 hex>`，PR 的 work Run 为 `合并 · #<N> · <PR 标题> · <4 位 hex>`，PR review Run 为 `评审 · #<N> · <PR 标题> · <4 位 hex>`，外部 Issue 的分诊 Run 为 `分诊 · #<N> · <Issue 标题> · <4 位 hex>`，release 版本同步 Run 为 `版本 · v<X.Y.Z> · 版本同步 · <4 位 hex>`；短 id 取自 Run id 的哈希前 4 位。IM 对话 Session 的标题为 `问答 · <最新话题摘要>`，不含对象与短 id。标题总长不超过 80 UTF-8 字节，只截断摘要段并在末尾加 `…`，Run 标题的对象与短 id 始终保留。所有 Session 在首次 turn 时加入对应仓库 Workspace。人类自己的 GUI 会话永远不会被选作 IM 对话的 Session；只有绑定 Session 本身被宿主保活时，本轮消息才会投递进它。
 
 每条入站消息持久化在 `inbound` 表，状态为 `pending` / `dispatched` / `done` / `interrupted` / `dead`（未授权为 `unauthorized`）。会话创建失败、超时或 turn 以错误结束时会回到 `pending` 并按最多 3 次重试，超过上限标记为 `dead`；turn 正常结束却没有调用 `superagent_reply` 也会标记为 `dead`；正在进行的 turn 被同一对话的新消息打断时标记为 `interrupted`（终态，不重试，拒绝 `superagent_reply`）。进程重启时，遗留的 `dispatched` 消息（没有活跃临时 Session）会回到 `pending` 重试（重试次数已用尽则 `dead`）；`superagent_reply` 按 `inboundKey` 幂等，重试不会重复发送。`status()` 与配置页 RPC 暴露活跃临时 Session 数量及入站 `pending` / `dispatched` / `interrupted` / `dead` 计数。
 
@@ -173,6 +178,19 @@ IM 对话的 Session 回答问题、搜索/读取 Issue、创建 Issue（`supera
 准入规则是 `lib/core/ticket-logic.js` 中的纯函数：触发标签（留空 = 不设门槛，打开的 Issue 即启动 Run）、允许的操作者身份、Ticket 状态/锁、分支锁、工作区并发与重试上限。
 
 未关闭 Issue 上的新评论可以在 `waiting_external`、`processed` 或 `needs_human` 状态下准入新一轮 Run，Issue 重新打开也可把 `needs_human` 重新准入（其他事件与标签不会；已关闭 Issue 不自动触发；重试上限耗尽导致的 `needs_human` 仍会被 `retry-limit` 拒绝，只能由操作员重新排队），准入时清除等待状态与 `processed` 标记；Worker 的提示词包含该 Issue 最近的评论（最多 20 条），因此即使多个待处理事件合并成一个 Run，也不会丢掉中间评论的内容。
+
+### 外部 Issue 分诊与审批
+
+谁能直接让 Issue 进入开发由 **Issue 的创建者** 决定，与后来评论的人无关：
+
+- 直接进入 work Run：`source.kind === 'im'`（IM 授权用户通过会话创建）、`source.kind === 'agent'`（插件或 Worker 创建）、创建者是仓库 owner/maintainer 的外部 Issue（`source.trusted === true`），以及已有 work Run 的旧 Ticket。平台判定：GitHub 用 Issue 的 `author_association`（`OWNER` / `MEMBER` / `COLLABORATOR` 可信，`CONTRIBUTOR` / `NONE` 等外部）；GitLab 查项目成员 `access_level >= 30`（Developer 及以上）；Gitea 查仓库 owner 或 collaborator 权限（`write` / `admin`）；拿不到成员信息、查询失败或 404 一律按外部处理。判定结果随快照记在 `ticket.source.trusted`，并缓存作者查询结果。
+- 其余外部 Issue 不启动 work Run：第一次触发只创建一个 `purpose: 'triage'` 的只读分诊 Run——没有分支、没有开发 worktree，只用一份 detached 的 base 分支快照（`.worktrees/base-<commit>`，与 IM 快照相同，结束即释放）读代码；提示词（`prompts.triage`）要求它读 Issue 标题/正文/评论，判断是否明确可执行、缺什么信息、大致影响范围并写一段给作者的回复。
+- 分诊结束后，插件从 Run 报告生成一条 Issue 评论（CallIntent `superagent_triage_comment`，结论与回复文本相同的评论只发一次，其 `commentId` 用于 `self-event` 回显抑制，不会被轮询当成新事件再次触发），把结论（`verdict` / `summary` / 评论 id 与链接）记在 Ticket 的 `triage` 上，Ticket 进入 **`awaiting_approval`**。分诊 Run 失败、中断或没有报告时 Ticket 进入 `needs_human`（不消耗 work 的重试次数），操作者「重新排队」会再跑一次只读分诊。
+- `awaiting_approval` 期间 Issue 上的普通评论、编辑、标签事件既不启动 work Run，也不重复分诊刷评论。配置页「待审批的外部 Issue」区域列出标题、作者、分诊结论与 Issue 链接，提供「批准开发」「拒绝」按钮（管理 RPC `approve` / `reject`，`{ ticketId }`）。**批准**（`approve`）把 Ticket 置回 `tracking`、写入 `approval.at`，并在 Issue 分支（`agent/issue-<N>`）上创建 work Run——分支和 worktree 只在批准之后才创建；**拒绝**（`reject`）进入 `rejected`，之后不会再自动启动 work Run。
+- **任何评论都不算批准**，无论评论者是 owner/maintainer 还是外部作者：`rejected` 或被关闭后重新打开的 Issue，评论或 reopen 只重新做一次只读分诊并回到 `awaiting_approval`，仍不建 worktree、不直接开发。已在开发中的内部 PR / Issue 上的 owner/maintainer 评论仍按原规则 steer 到运行中的 Session，与审批无关。操作者对 `needs_human` 的外部 Issue「重新排队」也只会重新分诊，不会绕过审批。
+- 分诊受资源限制：并发和排队沿用工作区 `maxConcurrency`；分诊 Run 的轮次超时取 `min(sessionTimeoutMs, 10 分钟)`（最少 1 分钟）；`maxAwaitingApproval` 限制待审批数量，达到上限后新的外部 Issue 不再分诊（`approval-limit`）；分诊失败不计入 work Run 的重试次数（`failureCount` 排除 `purpose: 'triage'`）。
+- **与 `allowedIdentities`、`triggerLabels` 的关系**：二者是准入的前置门槛，先于可信判定生效。`allowedIdentities` 非空时，不在名单里的操作者（事件 actor）使该事件直接 `actor-not-allowed`，无论是外部 Issue 还是维护者评论；`triggerLabels` 非空时，Issue 必须带有任一触发标签才可能进入分诊或 work。通过这两道门槛后，外部 Issue 得到的 run 是只读分诊，审批后才变成 work Run。`approveExternalIssues: false` 关闭审批门后，外部 Issue 恢复与维护者创建相同的直接 work 路径。
+- **分诊 Session 与开发 Session 复用**：一个 Issue 共用一个 Session。分诊 Run 新建的 Session（标题 `分诊 · #<N> · <标题> · <短 id>`）会被之后的重新分诊和批准后的 work Run 用 `ctx.agents.resume` 恢复（同一 `sessionId`），而不是新开；批准后的 work Run 先把 Session 的 `cwd` 切到新建的开发 worktree，并投递带有「分诊阶段已结束，现在按批准结果开发」说明的 work 提示词，同时把标题从插件自己的分诊标题改为 `问题 · #<N> · …`（不覆盖人工重命名）。Session 已归档或无法恢复时退回新开。分诊的「只读」是提示词约束而非工具限制（与所有临时 Session 一致）；复用后是同一 Session 从只读切到开发。
 
 ### 已处理标记（Processed）
 
@@ -207,7 +225,7 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 ### 提示词即配置
 
-插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.im` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、回答 IM 消息），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
+插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
 
 ### 外部 PR 评审
 
@@ -236,7 +254,7 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 - **Worker worktree**：分支已交付（合并的 PR）直接回收；PR 关闭未合并、对应 Issue 已关闭（无 PR）时回收（提交已保存在分支 ref 上）；失败或未推送且 Issue 仍打开的 worktree 在保留期内保留现场（`WORKTREE_RETENTION_MS`，7 天，提供重试/检查的机会），超过保留期后回收。任何脏树（有未提交改动）永不回收，分支 ref 也从不删除。
 - **Review worktree**：被评审的 PR 合并或关闭后回收。
 - **Release worktree**：版本同步 PR 合并并完成发布（`released`/`no_release`/`blocked`）后回收；版本 PR 被关闭（未合并）时回收，下一次重试的 Run 会重建目录；版本 PR 仍打开时保留。
-- **Base 快照**：最后一个读取它的 IM Session 结束（dispose）后回收；还有存活 IM Session 指向同一快照时保留。
+- **Base 快照**：最后一个读取它的 IM Session 结束（dispose）后回收（外部 Issue 的分诊 Run 也按 Run 持有快照，Run 结束时释放）；还有存活 Session 指向同一快照时保留。
 - **历史遗留**：周期回收扫描（以及 Run 结束、Session dispose、合并/关闭事件）会为 `.worktrees/` 下已有 git 注册但缺少持久记录的目录补建记录（`createdAt` 取目录 mtime），并按上述规则回收；旧版本遗留的目录无需手工删除。目录缺失的记录在 `git worktree prune` 后标记为 `reclaimed`。
 
 回收始终保持安全约束：没有排队/运行中的 Run、没有存活 Session（subagent 除外）指向该目录、没有未提交改动、没有依赖该分支的其他 open ticket，`git worktree remove` 拒绝时保留并标记 `unknown`。Worker 派生的 subagent Session 在其 Run 结束时会被排空（drain），绝不占用 worktree；被阻塞的 worktree 会在 Session 被释放时以及周期性回收扫描中重新评估。
@@ -256,8 +274,8 @@ bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它�
 页面功能：
 
 - 通过需要认证的 Connection RPC 通道 `/workspace-superagent-admin` 读取生效配置和已注册的工作区；
-- 显示服务状态（绑定、运行中与排队中的 Run，以及每个已启用工作区一行：仓库与工作区标题、该工作区的 Run 数、绑定的 IM 机器人 ID、平台与运行状态，未绑定时显示“未绑定 IM 机器人”）以及每个凭据引用/直接令牌是否已配置（绝不显示密钥值）；
-- 把轮询间隔、**自动归档**复选框（默认不勾选；勾选后每小时归档超过 24 小时未活动的插件 Session）、三个可编辑提示词（worker / review / im）和工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
+- 显示服务状态（绑定、运行中与排队中的 Run，以及每个已启用工作区一行：仓库与工作区标题、该工作区的 Run 数、绑定的 IM 机器人 ID、平台与运行状态，未绑定时显示“未绑定 IM 机器人”）、**待审批的外部 Issue**区域（每条显示标题、作者、分诊结论摘要和 Issue 链接，并有「批准开发」「拒绝」按钮；拒绝前会二次确认）以及每个凭据引用/直接令牌是否已配置（绝不显示密钥值）；
+- 把轮询间隔、**自动归档**复选框（默认不勾选；勾选后每小时归档超过 24 小时未活动的插件 Session）、四个可编辑提示词（worker / review / triage / im）、**外部 Issue 需先分诊并审批**复选框与待审批数量上限，以及工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
 - 每个工作区行可以从已注册 DSH Workspace 下拉列表中选择 DSH 工作区，选项以 DSH 标题标注；已保存但不再注册的路径仍保留为可选项，不会被悄悄清空；
 - 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；
 - 从 DSH 模型目录（`ctx.remote.models.catalog()`，与 DSH 自己的模型选择器相同）选择模型覆盖：一个按 provider 分组的单项下拉列表，含「跟随宿主默认」空选项（移除 `model` 键），所选模型提供推理强度时还有推理强度下拉；选择“默认”会清除 `reasoningEffort` 以使用模型默认值。已保存但不在目录中的 provider/model 仍保持选中并在保存时保留，同时给出警告；目录或某个 provider 的部分无法读取时页面会提示并保留已保存的值；

@@ -44,6 +44,14 @@ window.__ModuleLoader__.load({
       'status.requeue': '重新排队',
       'status.requeueNeedsHuman': '该 Ticket 需要人工核对平台上的副作用。确认已核对并重新排队？',
       'status.requeueFailed': '重新排队失败：{message}',
+      'status.awaitingApproval': '待审批的外部 Issue',
+      'status.approve': '批准开发',
+      'status.reject': '拒绝',
+      'status.approvalFailed': '审批操作失败：{message}',
+      'status.approvalAuthor': '作者',
+      'status.approvalNoTriage': '尚无分诊结论',
+      'status.approvalIssue': '查看 Issue',
+      'status.rejectConfirm': '拒绝这个 Issue 的开发？之后新的评论或重新打开只会再做一次只读分诊。',
       'refresh': '刷新',
       'tab.overview': '总览',
       'tab.workspaces': '工作区',
@@ -91,6 +99,8 @@ window.__ModuleLoader__.load({
       'prompts.workerHint': '工作 Run（Issue / 内部 PR）的指令部分。',
       'prompts.review': 'Review 提示词',
       'prompts.reviewHint': '外部 PR 审查 Run 的指令部分。',
+      'prompts.triage': '分诊提示词',
+      'prompts.triageHint': '外部 Issue 只读分诊 Run 的指令部分。分诊 Run 没有分支和开发 worktree，只读一份 base 分支快照；结论由插件从 report 生成一条 Issue 评论。',
       'prompts.im': 'IM 消息提示词',
       'prompts.imHint': 'IM 对话 Session 回答用户消息的指令部分；同一对话复用同一个 Session，历史由 DSH 原生 Session 机制保留，不再另行注入历史块。留空时的默认提示词已包含「不得修改代码或文件、用 superagent_create_issue 建单、用 superagent_update_issue 更新已有 Issue 并回复 Issue 链接」的约束；用户可发送 /new 开启全新对话。',
       'prompts.placeholder': '留空使用默认',
@@ -136,6 +146,10 @@ window.__ModuleLoader__.load({
       'field.sessionTimeoutMs': 'Session 超时（毫秒）',
       'field.sessionTimeoutMsHint': '所有 Session 通用的轮次超时，默认 24 小时（86400000 毫秒）。',
       'field.reviewExternalPr': '只读审查外部 PR',
+      'field.approveExternalIssues': '外部 Issue 需先分诊并审批',
+      'field.approveExternalIssuesHint': '默认开启。创建者不是仓库 owner/maintainer 的外部 Issue 只先做一次只读分诊并等待在面板批准，批准后才启动 work Run；创建者为 owner/maintainer、来自 IM 授权用户或插件创建的 Issue 直接进入 work Run。关闭后外部 Issue 恢复直接开发。',
+      'field.maxAwaitingApproval': '待审批数量上限',
+      'field.maxAwaitingApprovalHint': '待审批 Issue 达到该数量后，新的外部 Issue 不再启动分诊 Run（分诊本身也消耗 LLM 调用）；批准或拒绝后恢复。0 表示不限制。默认 20。',
       'field.reclaimWorktrees': '自动回收 worktree',
       'field.release': '合并后打 tag 并发布 Release',
       'field.releaseWindowMs': '发布窗口（毫秒）',
@@ -237,6 +251,14 @@ window.__ModuleLoader__.load({
       'status.requeue': 'Requeue',
       'status.requeueNeedsHuman': 'This ticket needs a human to verify its side effects on the platform. Requeue it now?',
       'status.requeueFailed': 'Could not requeue: {message}',
+      'status.awaitingApproval': 'External Issues awaiting approval',
+      'status.approve': 'Approve development',
+      'status.reject': 'Reject',
+      'status.approvalFailed': 'Approval action failed: {message}',
+      'status.approvalAuthor': 'Author',
+      'status.approvalNoTriage': 'No triage conclusion yet',
+      'status.approvalIssue': 'View Issue',
+      'status.rejectConfirm': 'Reject development of this Issue? A later comment or reopen will only run another read-only triage.',
       'refresh': 'Refresh',
       'tab.overview': 'Overview',
       'tab.workspaces': 'Workspaces',
@@ -284,6 +306,8 @@ window.__ModuleLoader__.load({
       'prompts.workerHint': 'The instruction part for a work Run (Issue or internal PR).',
       'prompts.review': 'Review prompt',
       'prompts.reviewHint': 'The instruction part for an external-PR review Run.',
+      'prompts.triage': 'Triage prompt',
+      'prompts.triageHint': 'The instruction part for the read-only triage Run of an external Issue. A triage Run has no branch and no development worktree; it reads a base-branch snapshot and the plugin posts one Issue comment from its report.',
       'prompts.im': 'IM message prompt',
       'prompts.imHint': 'The instruction part for the IM conversation Session answering a user message; one conversation reuses one Session, and history stays in the native DSH Session instead of an injected history block. The default used when empty forbids editing code or files and requires creating an Issue with superagent_create_issue, updating existing Issues with superagent_update_issue and replying with the Issue link; the user can send /new to start a fresh conversation.',
       'prompts.placeholder': 'Empty uses the default',
@@ -329,6 +353,10 @@ window.__ModuleLoader__.load({
       'field.sessionTimeoutMs': 'Session timeout (ms)',
       'field.sessionTimeoutMsHint': 'Turn timeout used by every Session; default 24 hours (86400000 ms).',
       'field.reviewExternalPr': 'Read-only review of external PRs',
+      'field.approveExternalIssues': 'External Issues need triage and approval',
+      'field.approveExternalIssuesHint': 'On by default. An external Issue (its creator is not the repository owner/maintainer) gets one read-only triage Run and then waits for approval in the panel before any work Run; an Issue created by the owner/maintainer, from an authorized IM user, or by the plugin goes straight to a work Run. Turning this off restores direct development of external Issues.',
+      'field.maxAwaitingApproval': 'Awaiting-approval limit',
+      'field.maxAwaitingApprovalHint': 'Once this many Issues await approval, a new external Issue starts no triage Run (triage itself costs LLM calls) until one is approved or rejected. 0 means unlimited. Default 20.',
       'field.reclaimWorktrees': 'Reclaim worktrees automatically',
       'field.release': 'Tag and release after merge',
       'field.releaseWindowMs': 'Release window (ms)',
@@ -547,6 +575,7 @@ window.__ModuleLoader__.load({
         prompts: {
           worker: promptOf('worker'),
           review: promptOf('review'),
+          triage: promptOf('triage'),
           im: promptOf('im'),
         },
         workspaces: rows.map(row => fromWorkspace(row)),
@@ -574,6 +603,8 @@ window.__ModuleLoader__.load({
         worktreeDir: row.worktreeDir ?? '.worktrees',
         sessionTimeoutMs: String(row.sessionTimeoutMs ?? 86400000),
         reviewExternalPr: row.reviewExternalPr !== false,
+        approveExternalIssues: row.approveExternalIssues !== false,
+        maxAwaitingApproval: String(row.maxAwaitingApproval ?? 20),
         reclaimWorktrees: row.reclaimWorktrees !== false,
         release: row.release !== false,
         releaseWindowMs: String(row.releaseWindowMs ?? 300000),
@@ -590,7 +621,7 @@ window.__ModuleLoader__.load({
 
     function toConfig(form, defaultPrompts) {
       const prompts = {}
-      for (const role of ['worker', 'review', 'im']) {
+      for (const role of ['worker', 'review', 'triage', 'im']) {
         const value = form.prompts?.[role]
         if (typeof value !== 'string' || value.trim() === '') continue
         // The displayed default is not a custom override; omit it (and a
@@ -620,6 +651,8 @@ window.__ModuleLoader__.load({
             worktreeDir: row.worktreeDir.trim(),
             sessionTimeoutMs: row.sessionTimeoutMs.trim() === '' ? undefined : row.sessionTimeoutMs.trim(),
             reviewExternalPr: row.reviewExternalPr,
+            approveExternalIssues: row.approveExternalIssues,
+            maxAwaitingApproval: row.maxAwaitingApproval.trim() === '' ? undefined : row.maxAwaitingApproval.trim(),
             reclaimWorktrees: row.reclaimWorktrees,
             release: row.release,
             releaseWindowMs: (row.releaseWindowMs ?? '').trim() === '' ? undefined : row.releaseWindowMs.trim(),
@@ -961,6 +994,8 @@ window.__ModuleLoader__.load({
         const [saved, setSaved] = useState(false)
         const [requeueError, setRequeueError] = useState(null)
         const [requeueing, setRequeueing] = useState(null)
+        const [approvalError, setApprovalError] = useState(null)
+        const [approving, setApproving] = useState(null)
         const [updating, setUpdating] = useState(null)
         const [updateError, setUpdateError] = useState(null)
         const [updateNotice, setUpdateNotice] = useState(null)
@@ -1129,6 +1164,20 @@ window.__ModuleLoader__.load({
             if (alive.current) setRequeueError(messageOf(error))
           } finally {
             if (alive.current) setRequeueing(null)
+          }
+        }
+
+        const decideApproval = async (ticketId, action) => {
+          if (approving !== null) return
+          setApproving(ticketId)
+          setApprovalError(null)
+          try {
+            await call(action, { ticketId })
+            if (alive.current) await load()
+          } catch (error) {
+            if (alive.current) setApprovalError(messageOf(error))
+          } finally {
+            if (alive.current) setApproving(null)
           }
         }
 
@@ -1370,6 +1419,31 @@ window.__ModuleLoader__.load({
                       },
                     }, t('status.requeue')))))
                 : null,
+              status.ready && Array.isArray(status.awaitingApproval) && status.awaitingApproval.length > 0
+                ? h('div', { className: 'wsa-section' },
+                  h('h4', { className: 'wsa-heading' }, t('status.awaitingApproval')),
+                  approvalError ? h('p', { className: 'wsa-error', role: 'alert' }, t('status.approvalFailed', { message: approvalError })) : null,
+                  status.awaitingApproval.map(ticket => h('div', { key: ticket.ticketId, className: 'wsa-rowhead' },
+                    h('div', { className: 'wsa-rowsub', style: { flex: '1 1 auto' } },
+                      h('div', { className: 'wsa-rowname' }, `${ticket.repository} #${ticket.number} · ${ticket.title ?? ''}`),
+                      h('div', { className: 'wsa-rowsub' }, `${t('status.approvalAuthor')}: ${ticket.author || '—'}`),
+                      h('div', { className: 'wsa-rowsub' }, ticket.triage?.summary || t('status.approvalNoTriage')),
+                      ticket.url
+                        ? h('div', { className: 'wsa-rowsub' }, h('a', { href: ticket.url, target: '_blank', rel: 'noreferrer' }, t('status.approvalIssue')))
+                        : null,
+                    ),
+                    h('button', {
+                      type: 'button', className: 'wsa-btn wsa-btn-primary', disabled: approving !== null,
+                      onClick: () => { void decideApproval(ticket.ticketId, 'approve') },
+                    }, t('status.approve')),
+                    h('button', {
+                      type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: approving !== null,
+                      onClick: () => {
+                        if (typeof window.confirm === 'function' && !window.confirm(t('status.rejectConfirm'))) return
+                        void decideApproval(ticket.ticketId, 'reject')
+                      },
+                    }, t('status.reject')))))
+                : null,
             ),
           ))
         const pollSection = (          h('section', { className: 'wsa-section' },
@@ -1458,7 +1532,7 @@ window.__ModuleLoader__.load({
         const promptsSection = (          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('prompts.title')),
             h('p', { className: 'wsa-hint' }, t('prompts.hint')),
-            h('div', { className: 'wsa-card' }, ['worker', 'review', 'im'].map(role => {
+            h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'im'].map(role => {
               const id = makeId(prefix, 'prompt', role)
               const panelId = makeId(prefix, 'prompt', role, 'panel')
               const defaultText = typeof state.defaultPrompts?.[role] === 'string' ? state.defaultPrompts[role] : ''
@@ -1625,9 +1699,12 @@ window.__ModuleLoader__.load({
                 ),
                 h('div', { className: 'wsa-grid' },
                   h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reviewExternalPr'), row.reviewExternalPr, v => updateRow(index, 'reviewExternalPr', v), t('field.reviewExternalPr'))),
+                  h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'approveExternalIssues'), row.approveExternalIssues, v => updateRow(index, 'approveExternalIssues', v), t('field.approveExternalIssues'))),
+                  field('maxAwaitingApproval', t('field.maxAwaitingApproval'), { hint: t('field.maxAwaitingApprovalHint') }),
                   h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reclaimWorktrees'), row.reclaimWorktrees, v => updateRow(index, 'reclaimWorktrees', v), t('field.reclaimWorktrees'))),
                   h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'release'), row.release, v => updateRow(index, 'release', v), t('field.release'))),
                   h('p', { className: 'wsa-hint', style: { gridColumn: '1 / -1' } }, t('field.releaseHint')),
+                  h('p', { className: 'wsa-hint', style: { gridColumn: '1 / -1' } }, t('field.approveExternalIssuesHint')),
                 ),
                 modelFields,
                 h('div', { className: 'wsa-section' },

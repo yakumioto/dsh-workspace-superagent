@@ -445,3 +445,76 @@ test('review conclusion comment: all three forges post one PR comment with the c
   assert.ok(ghCalls[0].includes('repos/o/r/issues/5/comments'))
   assert.ok(ghCalls[0].includes(`body=${body}`))
 })
+
+// ---- Issue creator trust (owner/maintainer) --------------------------------
+
+test('github forge: author_association decides creator trust in issue snapshots', async () => {
+  const run = async (argv) => {
+    const path = argv[2] ?? ''
+    const respond = body => ({ code: 0, stderr: '', stdout: JSON.stringify(body) })
+    if (path.startsWith('repos/o/r/issues?')) return respond([
+      { number: 1, title: 'owner', state: 'open', user: { login: 'alice' }, author_association: 'OWNER', created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { number: 2, title: 'member', state: 'open', user: { login: 'bob' }, author_association: 'MEMBER', created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { number: 3, title: 'collab', state: 'open', user: { login: 'carol' }, author_association: 'COLLABORATOR', created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { number: 4, title: 'contrib', state: 'open', user: { login: 'dave' }, author_association: 'CONTRIBUTOR', created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { number: 5, title: 'none', state: 'open', user: { login: 'eve' }, author_association: 'NONE', created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+    ])
+    return respond({})
+  }
+  const forge = createGithubForge(run)
+  const result = await forge.pollOpenObjects('o/r')
+  assert.deepEqual(result.objects.map(o => [o.number, o.trusted]), [
+    [1, true], [2, true], [3, true], [4, false], [5, false],
+  ])
+})
+
+test('gitlab forge: an Issue author is trusted only as a project member with Developer access or above', async () => {
+  const members = new Map([[101, 50], [102, 30], [103, 20]])
+  const { fetchImpl, calls } = recorder((call) => {
+    if (call.url.includes('/issues?')) return { body: [
+      { iid: 1, title: 'a', state: 'opened', author: { id: 101, username: 'owner' }, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { iid: 2, title: 'b', state: 'opened', author: { id: 102, username: 'dev' }, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { iid: 3, title: 'c', state: 'opened', author: { id: 103, username: 'guest' }, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { iid: 4, title: 'd', state: 'opened', author: { id: 104, username: 'stranger' }, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+    ] }
+    if (call.url.includes('/merge_requests?')) return { body: [] }
+    const match = call.url.match(/\/members\/all\/(\d+)/)
+    if (match) {
+      const id = Number(match[1])
+      return members.has(id) ? { body: { id, access_level: members.get(id) } } : { status: 404, body: { message: '404 Not Found' } }
+    }
+    return { body: [] }
+  })
+  const forge = createGitlabForge({ baseUrl: 'http://git.example/api/v4', token: async () => 't', fetchImpl })
+  const result = await forge.pollOpenObjects('g/p')
+  assert.deepEqual(result.objects.map(o => [o.number, o.trusted]), [
+    [1, true], [2, true], [3, false], [4, false],
+  ])
+  // A failed lookup (or a 404) is external, never trusted.
+  assert.ok(calls.some(c => c.url.includes('/projects/g%2Fp/members/all/101')))
+  // The member lookup is cached per author across polls.
+  const before = calls.length
+  await forge.pollOpenObjects('g/p')
+  assert.equal(calls.filter(c => c.url.includes('/members/all/')).length, 4)
+  assert.ok(calls.length > before)
+})
+
+test('gitea forge: an Issue author is trusted as repo owner or a collaborator with write permission; lookup failure is external', async () => {
+  const { fetchImpl } = recorder((call) => {
+    if (call.url.includes('/issues?')) return { body: [
+      { number: 1, title: 'a', state: 'open', user: { login: 'o' }, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { number: 2, title: 'b', state: 'open', user: { login: 'writer' }, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { number: 3, title: 'c', state: 'open', user: { login: 'reader' }, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+      { number: 4, title: 'd', state: 'open', user: { login: 'stranger' }, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z' },
+    ] }
+    if (call.url.includes('/collaborators/writer/permission')) return { body: { permission: 'write' } }
+    if (call.url.includes('/collaborators/reader/permission')) return { body: { permission: 'read' } }
+    if (call.url.includes('/collaborators/stranger/permission')) return { status: 404, body: { message: 'not found' } }
+    return { body: [] }
+  })
+  const forge = createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl })
+  const result = await forge.pollOpenObjects('o/r')
+  assert.deepEqual(result.objects.map(o => [o.number, o.trusted]), [
+    [1, true], [2, true], [3, false], [4, false],
+  ])
+})

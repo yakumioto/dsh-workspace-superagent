@@ -215,9 +215,9 @@ test('normalizeDraft validates the workspace Session timeout and keeps only prom
   const current = { ...baseConfig }
   const next = normalizeDraft({
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: '9999' }],
-    prompts: { worker: 'W', review: 'R', im: 'IM', other: 'ignored' },
+    prompts: { worker: 'W', review: 'R', triage: 'T', im: 'IM', other: 'ignored' },
   }, current, { directoryExists: () => true })
-  assert.deepEqual(next.prompts, { worker: 'W', review: 'R', im: 'IM' })
+  assert.deepEqual(next.prompts, { worker: 'W', review: 'R', triage: 'T', im: 'IM' })
   assert.equal(next.workspaces[0].sessionTimeoutMs, 9999)
 
   // The 24-hour default is omitted; an explicit custom value is kept.
@@ -804,4 +804,141 @@ test('admin channel registration falls back to connection.register on DSH 0.2.2'
 test('admin channel registration rethrows when neither registration path is available', () => {
   const scope = { connection: { rpc: { handle: () => { throw new Error('boom') } } } }
   assert.throws(() => registerAdminChannel(scope, '/workspace-superagent-admin', () => {}), /boom/)
+})
+
+// ---- External Issue approval panel ----------------------------------------
+
+test('admin status lists Issues awaiting approval with author, triage summary and Issue link', async () => {
+  const awaiting = {
+    ticketId: 'w1|o/r|issue|7', workspaceId: 'w1', objectType: 'issue', number: 7, repository: 'o/r',
+    title: 'Crash on login', state: 'awaiting_approval', source: { kind: 'external', actor: 'eve', trusted: false },
+    triage: { at: 't', verdict: 'actionable', summary: 'clear bug, small scope', commentId: 100, url: 'https://github.com/o/r/issues/7#issuecomment-100' },
+    labels: [], links: [],
+  }
+  const glAwaiting = {
+    ticketId: 'w2|g/p|issue|9', workspaceId: 'w2', objectType: 'issue', number: 9, repository: 'g/p',
+    title: 'Feature', state: 'awaiting_approval', source: { kind: 'external', actor: 'bob', trusted: false },
+    triage: { at: 't', verdict: 'needs-info', summary: 'needs repro' }, labels: [], links: [],
+  }
+  const prAwaiting = {
+    ticketId: 'w1|o/r|pr|8', workspaceId: 'w1', objectType: 'pr', number: 8, repository: 'o/r',
+    title: 'PR', state: 'awaiting_approval', source: { kind: 'external' }, labels: [], links: [],
+  }
+  const bindings = [
+    { workspaceId: 'w1', project: { forge: 'github', host: 'github.com', repository: 'o/r' } },
+    { workspaceId: 'w2', project: { forge: 'gitlab', host: 'gitlab.example', repository: 'g/p' } },
+  ]
+  const tickets = [awaiting, glAwaiting, prAwaiting]
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: {
+        allBindings: () => bindings,
+        activeRuns: () => [],
+        queuedRuns: () => [],
+        ticketsOfState: (workspaceId, state) => tickets.filter(t => t.workspaceId === workspaceId && t.state === state),
+      },
+    }),
+  })
+  const result = await admin.handle('status', {})
+  assert.deepEqual(result.value.awaitingApproval.map(t => t.ticketId), ['w1|o/r|issue|7', 'w2|g/p|issue|9'])
+  const [first, second] = result.value.awaitingApproval
+  assert.equal(first.author, 'eve')
+  assert.equal(first.title, 'Crash on login')
+  assert.equal(first.url, 'https://github.com/o/r/issues/7')
+  assert.equal(first.triage.verdict, 'actionable')
+  assert.equal(first.triage.summary, 'clear bug, small scope')
+  assert.equal(first.triage.commentUrl, 'https://github.com/o/r/issues/7#issuecomment-100')
+  assert.equal(second.url, 'https://gitlab.example/g/p/-/issues/9')
+  assert.equal(second.triage.summary, 'needs repro')
+})
+
+test('admin approve and reject ask the service and report success, refusal and invalid requests', async () => {
+  const calls = []
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: { allBindings: () => [], activeRuns: () => [], queuedRuns: () => [], ticketsOfState: () => [] },
+      approveTicket: async (ticketId) => {
+        calls.push(['approve', ticketId])
+        return { admit: true, reason: 'approved', ticketId, runId: 'run-12', workspaceId: 'w1' }
+      },
+      rejectTicket: async (ticketId) => {
+        calls.push(['reject', ticketId])
+        return { admit: true, reason: 'rejected', ticketId, workspaceId: 'w1' }
+      },
+    }),
+  })
+  const approved = await admin.handle('approve', { ticketId: 'w1|o/r|issue|7' })
+  assert.deepEqual(approved.value, { approved: true, ticketId: 'w1|o/r|issue|7', runId: 'run-12' })
+  const rejected = await admin.handle('reject', { ticketId: 'w1|o/r|issue|8' })
+  assert.deepEqual(rejected.value, { rejected: true, ticketId: 'w1|o/r|issue|8' })
+  assert.deepEqual(calls, [['approve', 'w1|o/r|issue|7'], ['reject', 'w1|o/r|issue|8']])
+  assert.equal((await admin.handle('approve', {})).error.code, 'superagent/invalid-request')
+  assert.equal((await admin.handle('reject', {})).error.code, 'superagent/invalid-request')
+
+  const { admin: refusing } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: { allBindings: () => [], activeRuns: () => [], queuedRuns: () => [], ticketsOfState: () => [] },
+      approveTicket: async () => ({ admit: false, reason: 'not-awaiting-approval' }),
+      rejectTicket: async () => ({ admit: false, reason: 'ticket-missing' }),
+    }),
+  })
+  const refused = await refusing.handle('approve', { ticketId: 'w1|o/r|issue|7' })
+  assert.equal(refused.ok, false)
+  assert.equal(refused.error.code, 'superagent/approve-refused')
+  assert.equal(refused.error.details.reason, 'not-awaiting-approval')
+  const missing = await refusing.handle('reject', { ticketId: 'nope' })
+  assert.equal(missing.error.code, 'superagent/ticket-missing')
+  assert.equal((await refusing.handle('approve', { ticketId: 'x' })).error.code, 'superagent/approve-refused')
+})
+
+test('normalizeDraft saves and clears approveExternalIssues and maxAwaitingApproval; defaults keep the approval gate on', () => {
+  const config = { ...baseConfig }
+  // Defaults: approveExternalIssues is true (approval on) and maxAwaitingApproval is 20.
+  const defaults = normalizeDraft({ ...config }, config)
+  assert.equal(Object.hasOwn(defaults.workspaces[0], 'approveExternalIssues'), false)
+  assert.equal(Object.hasOwn(defaults.workspaces[0], 'maxAwaitingApproval'), false)
+  assert.equal(Config(defaults).workspaces[0].approveExternalIssues, true)
+  assert.equal(Config(defaults).workspaces[0].maxAwaitingApproval, 20)
+
+  const off = normalizeDraft({ ...config, workspaces: [{ ...config.workspaces[0], approveExternalIssues: false }] }, config)
+  assert.equal(off.workspaces[0].approveExternalIssues, false)
+  const limited = normalizeDraft({ ...config, workspaces: [{ ...config.workspaces[0], maxAwaitingApproval: 5 }] }, config)
+  assert.equal(limited.workspaces[0].maxAwaitingApproval, 5)
+  assert.equal((() => {
+    const none = normalizeDraft({ ...config, workspaces: [{ ...config.workspaces[0], maxAwaitingApproval: 0 }] }, config)
+    return none.workspaces[0].maxAwaitingApproval
+  })(), 0)
+  assert.throws(
+    () => normalizeDraft({ ...config, workspaces: [{ ...config.workspaces[0], approveExternalIssues: 'yes' }] }, config),
+    (error) => error.code === 'superagent/invalid-config'
+      && error.details.issues.some(issue => issue.path === 'workspaces.0.approveExternalIssues'),
+  )
+  assert.throws(
+    () => normalizeDraft({ ...config, workspaces: [{ ...config.workspaces[0], maxAwaitingApproval: -1 }] }, config),
+    (error) => error.code === 'superagent/invalid-config'
+      && error.details.issues.some(issue => issue.path === 'workspaces.0.maxAwaitingApproval'),
+  )
+})
+
+test('admin describe returns approveExternalIssues and maxAwaitingApproval as configured', async () => {
+  const configured = {
+    ...baseConfig,
+    workspaces: [{ ...baseConfig.workspaces[0], approveExternalIssues: false, maxAwaitingApproval: 3 }],
+  }
+  const admin = createAdmin({
+    config: configured,
+    revision: () => revisionOf(configured),
+    isWritable: () => true,
+    service: () => undefined,
+    workspaces: () => [],
+    presets: async () => [],
+    credentials: async () => undefined,
+  })
+  const result = await admin.handle('describe', {})
+  assert.equal(result.ok, true)
+  assert.equal(result.value.config.workspaces[0].approveExternalIssues, false)
+  assert.equal(result.value.config.workspaces[0].maxAwaitingApproval, 3)
 })
