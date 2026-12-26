@@ -105,9 +105,10 @@ window.__ModuleLoader__.load({
       'retry': '重试',
       'readOnly': '当前 profile 无法保存配置（没有配置编辑器或该插件被更高层固定）。',
       'poll.title': 'Git 事件轮询',
-      'poll.hint': '定期向 Git 平台检查新事件，设为 0 可关闭轮询。',
-      'poll.interval': '轮询间隔（毫秒）',
-      'poll.intervalInvalid': '请填写不小于 0 的整数。',
+      'poll.hint': '定期向 Git 平台检查新事件。可写 30s、1m、1h，不带单位按毫秒；0 表示关闭轮询。',
+      'poll.interval': '轮询间隔',
+      'duration.invalid': '请输入时长，例如 30s、5m、1h、24h（不带单位按毫秒）。',
+      'duration.tooSmall': '时长至少为 {min} 毫秒。',
       'autoArchive.title': '自动归档',
       'autoArchive.hint': '每小时检查一次，只归档本插件创建且已空闲超过 24 小时的会话。消息和日志会保留，可随时取消归档。',
       'autoArchive.enable': '自动归档空闲会话',
@@ -164,8 +165,8 @@ window.__ModuleLoader__.load({
       'field.agentPreset': 'Agent 预设',
       'field.baseBranch': '基础分支',
       'field.worktreeDir': 'Worktree 目录',
-      'field.sessionTimeoutMs': 'Session 超时（毫秒）',
-      'field.sessionTimeoutMsHint': '所有 Session 通用的轮次超时，默认 24 小时（86400000 毫秒）。',
+      'field.sessionTimeoutMs': 'Session 超时',
+      'field.sessionTimeoutMsHint': '所有 Session 通用的轮次超时，默认 24 小时（24h）。可写 1s、5m、1h、24h，不带单位按毫秒；最小 1 毫秒。',
       'field.reviewExternalPr': '只读审查外部 PR',
       'field.approveExternalIssues': '外部 Issue 需先分诊并审批',
       'field.approveExternalIssuesHint': '默认开启。创建者不是仓库 owner/maintainer 的外部 Issue 只先做一次只读分诊并等待在面板批准，批准后才启动 work Run；创建者为 owner/maintainer、来自 IM 授权用户或插件创建的 Issue 直接进入 work Run。关闭后外部 Issue 恢复直接开发。',
@@ -173,7 +174,8 @@ window.__ModuleLoader__.load({
       'field.maxAwaitingApprovalHint': '待审批 Issue 达到该数量后，新的外部 Issue 不再启动分诊 Run（分诊本身也消耗 LLM 调用）；批准或拒绝后恢复。0 表示不限制。默认 20。',
       'field.reclaimWorktrees': '自动回收 worktree',
       'field.release': '合并后打 tag 并发布 Release',
-      'field.releaseWindowMs': '发布窗口（毫秒）',
+      'field.releaseWindowMs': '发布窗口',
+      'field.releaseWindowMsHint': '合并后收集发布的时间窗口，默认 5 分钟（5m）。可写 30s、5m、1h，不带单位按毫秒；0 表示立即发布。',
       'field.releaseHint': '人工合并内部 PR 到基础分支后，在发布窗口（默认 5 分钟）内收集所有合并，窗口结束时统一创建一个 tag 和 Release。目标版本取窗口内各 PR 在顶层 VERSION 文件中已声明的最高版本（必须高于最新 tag）；所有 PR 的 VERSION 都不高于最新 tag 时窗口直接结束且不发布。若最后合并提交的 VERSION 不等于目标版本，会先由 Worker 打开版本同步 PR，人工合并后再打 tag。默认开启。',
       'field.model': '模型',
       'field.modelHint': '留空则跟随主机默认模型。',
@@ -329,9 +331,10 @@ window.__ModuleLoader__.load({
       'retry': 'Try again',
       'readOnly': 'Configuration cannot be saved in this profile (no configuration editor, or a higher layer pins this plugin).',
       'poll.title': 'Git event polling',
-      'poll.hint': 'Check the Git platform for new events. Set the interval to 0 to turn polling off.',
-      'poll.interval': 'Poll interval (ms)',
-      'poll.intervalInvalid': 'Enter a whole number >= 0.',
+      'poll.hint': 'Check the Git platform for new events. Write 30s, 1m or 1h; a plain number is milliseconds. 0 turns polling off.',
+      'poll.interval': 'Poll interval',
+      'duration.invalid': 'Enter a duration such as 30s, 5m, 1h or 24h (a plain number is milliseconds).',
+      'duration.tooSmall': 'A duration must be at least {min} ms.',
       'autoArchive.title': 'Automatic archiving',
       'autoArchive.hint': 'Checks hourly for plugin sessions idle for over 24 hours. Messages and logs are retained. You can unarchive sessions at any time.',
       'autoArchive.enable': 'Archive idle sessions automatically',
@@ -388,8 +391,8 @@ window.__ModuleLoader__.load({
       'field.agentPreset': 'Agent preset',
       'field.baseBranch': 'Base branch',
       'field.worktreeDir': 'Worktree directory',
-      'field.sessionTimeoutMs': 'Session timeout (ms)',
-      'field.sessionTimeoutMsHint': 'Turn timeout used by every Session; default 24 hours (86400000 ms).',
+      'field.sessionTimeoutMs': 'Session timeout',
+      'field.sessionTimeoutMsHint': 'Turn timeout used by every Session; default 24 hours (24h). Write 1s, 5m, 1h or 24h; a plain number is milliseconds; minimum 1 ms.',
       'field.reviewExternalPr': 'Read-only review of external PRs',
       'field.approveExternalIssues': 'External Issues need triage and approval',
       'field.approveExternalIssuesHint': 'On by default. An external Issue (its creator is not the repository owner/maintainer) gets one read-only triage Run and then waits for approval in the panel before any work Run; an Issue created by the owner/maintainer, from an authorized IM user, or by the plugin goes straight to a work Run. Turning this off restores direct development of external Issues.',
@@ -397,7 +400,8 @@ window.__ModuleLoader__.load({
       'field.maxAwaitingApprovalHint': 'Once this many Issues await approval, a new external Issue starts no triage Run (triage itself costs LLM calls) until one is approved or rejected. 0 means unlimited. Default 20.',
       'field.reclaimWorktrees': 'Reclaim worktrees automatically',
       'field.release': 'Tag and release after merge',
-      'field.releaseWindowMs': 'Release window (ms)',
+      'field.releaseWindowMs': 'Release window',
+      'field.releaseWindowMsHint': 'Time window after a merge to collect releases; default 5 minutes (5m). Write 30s, 5m or 1h; a plain number is milliseconds; 0 releases immediately.',
       'field.releaseHint': 'After a human merges internal PRs into the base branch, collect every merge in the release window (5 minutes by default) and create one tag and Release when the window closes. The target is the highest version declared in the top-level VERSION file among the window’s PRs that is above the latest tag; when no PR declares a higher version, the window closes without a release. If the last merged commit’s VERSION differs from that target, a Worker opens a version sync PR first and the tag is created after a human merges it. On by default.',
       'field.model': 'Model',
       'field.modelHint': 'Empty follows the host default model.',
@@ -627,6 +631,61 @@ window.__ModuleLoader__.load({
     const listText = (value) => (Array.isArray(value) ? value.join(', ') : '')
     const parseList = (text) => String(text ?? '').split(',').map(item => item.trim()).filter(item => item !== '')
 
+    // Duration fields (poll interval, Session timeout, release window) accept
+    // `30s`, `5m`, `1h`, `24h`, `1h30m` or a plain number of milliseconds.
+    // The browser bundle cannot import lib/, so this mirrors
+    // lib/util/duration.js; test/duration.test.mjs keeps the two in step.
+    // BEGIN duration helpers
+    const DURATION_UNITS = { ms: 1, s: 1000, m: 60 * 1000, h: 60 * 60 * 1000, d: 24 * 60 * 60 * 1000 }
+    const DURATION_PARTS = [
+      ['h', DURATION_UNITS.h],
+      ['m', DURATION_UNITS.m],
+      ['s', DURATION_UNITS.s],
+      ['ms', DURATION_UNITS.ms],
+    ]
+    function parseDuration(value) {
+      if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : null
+      if (typeof value !== 'string') return null
+      const text = value.trim().toLowerCase()
+      if (text === '') return null
+      if (/^\d+$/.test(text)) {
+        const ms = Number(text)
+        return Number.isSafeInteger(ms) ? ms : null
+      }
+      let total = 0
+      let rest = text
+      while (rest !== '') {
+        const match = /^(\d+)(ms|s|m|h|d)/.exec(rest)
+        if (match === null) return null
+        const ms = Number(match[1]) * DURATION_UNITS[match[2]]
+        if (!Number.isSafeInteger(ms) || !Number.isSafeInteger(total + ms)) return null
+        total += ms
+        rest = rest.slice(match[0].length)
+      }
+      return total
+    }
+    function formatDuration(ms) {
+      if (!Number.isSafeInteger(ms) || ms < 0) return String(ms)
+      if (ms === 0) return '0'
+      let rest = ms
+      let out = ''
+      for (const [unit, size] of DURATION_PARTS) {
+        const amount = Math.floor(rest / size)
+        if (amount === 0) continue
+        out += `${amount}${unit}`
+        rest -= amount * size
+      }
+      return out
+    }
+    /** Field-level error text for one duration input, or undefined when valid. */
+    function durationError(text, min, t) {
+      const ms = parseDuration(text)
+      if (ms === null) return t('duration.invalid')
+      if (ms < min) return t('duration.tooSmall', { min })
+      return undefined
+    }
+    // END duration helpers
+
     // One option value carries both ids, like the DSH model selector, so a
     // provider or model id may contain anything but NUL.
     const MODEL_KEY_SEP = '\u0000'
@@ -672,7 +731,7 @@ window.__ModuleLoader__.load({
         return typeof defaultPrompts?.[role] === 'string' ? defaultPrompts[role] : ''
       }
       return {
-        pollIntervalMs: String(config?.pollIntervalMs ?? 60000),
+        pollIntervalMs: formatDuration(Number(config?.pollIntervalMs ?? 60000)),
         autoArchiveSessions: config?.autoArchiveSessions === true,
         prompts: {
           worker: promptOf('worker'),
@@ -704,13 +763,13 @@ window.__ModuleLoader__.load({
         agentPreset: row.agentPreset ?? 'standard',
         baseBranch: row.baseBranch ?? 'main',
         worktreeDir: row.worktreeDir ?? '.worktrees',
-        sessionTimeoutMs: String(row.sessionTimeoutMs ?? 86400000),
+        sessionTimeoutMs: formatDuration(Number(row.sessionTimeoutMs ?? 86400000)),
         reviewExternalPr: row.reviewExternalPr !== false,
         approveExternalIssues: row.approveExternalIssues !== false,
         maxAwaitingApproval: String(row.maxAwaitingApproval ?? 20),
         reclaimWorktrees: row.reclaimWorktrees !== false,
         release: row.release !== false,
-        releaseWindowMs: String(row.releaseWindowMs ?? 300000),
+        releaseWindowMs: formatDuration(Number(row.releaseWindowMs ?? 300000)),
         modelKey: modelKeyOf(row.model?.provider, row.model?.model),
         modelEffort: typeof row.model?.reasoningEffort === 'string' ? row.model.reasoningEffort : '',
         bot: bot !== null,
@@ -723,6 +782,13 @@ window.__ModuleLoader__.load({
     }
 
     function toConfig(form, defaultPrompts) {
+      // A valid duration is saved as its millisecond integer; anything else is
+      // passed through unchanged so the Host rejects it with a field error
+      // instead of the panel silently storing NaN or a default.
+      const durationValue = (text) => {
+        const ms = parseDuration(text)
+        return ms === null ? String(text ?? '').trim() : ms
+      }
       const prompts = {}
       for (const role of ['worker', 'review', 'triage', 'task', 'im']) {
         const value = form.prompts?.[role]
@@ -734,7 +800,7 @@ window.__ModuleLoader__.load({
         prompts[role] = value
       }
       const out = {
-        pollIntervalMs: form.pollIntervalMs.trim() === '' ? undefined : form.pollIntervalMs.trim(),
+        pollIntervalMs: durationValue(form.pollIntervalMs),
         autoArchiveSessions: form.autoArchiveSessions === true,
         ...(Object.keys(prompts).length > 0 ? { prompts } : {}),
         workspaces: form.workspaces.map(row => {
@@ -752,13 +818,13 @@ window.__ModuleLoader__.load({
             agentPreset: row.agentPreset.trim(),
             baseBranch: row.baseBranch.trim(),
             worktreeDir: row.worktreeDir.trim(),
-            sessionTimeoutMs: row.sessionTimeoutMs.trim() === '' ? undefined : row.sessionTimeoutMs.trim(),
+            sessionTimeoutMs: durationValue(row.sessionTimeoutMs),
             reviewExternalPr: row.reviewExternalPr,
             approveExternalIssues: row.approveExternalIssues,
             maxAwaitingApproval: row.maxAwaitingApproval.trim() === '' ? undefined : row.maxAwaitingApproval.trim(),
             reclaimWorktrees: row.reclaimWorktrees,
             release: row.release,
-            releaseWindowMs: (row.releaseWindowMs ?? '').trim() === '' ? undefined : row.releaseWindowMs.trim(),
+            releaseWindowMs: durationValue(row.releaseWindowMs ?? ''),
           }
           if (row.proxyUrl.trim() !== '') {
             next.proxy = {
@@ -1638,8 +1704,9 @@ window.__ModuleLoader__.load({
               (() => {
                 const id = makeId(prefix, 'pollIntervalMs')
                 const value = form.pollIntervalMs
-                const invalid = value.trim() === '' || !/^\d+$/.test(value.trim())
-                return h(Field, { id, label: t('poll.interval'), error: invalid ? t('poll.intervalInvalid') : undefined },
+                const error = durationError(value, 0, t)
+                const invalid = error !== undefined
+                return h(Field, { id, label: t('poll.interval'), error },
                   textInput(id, value, v => updateGlobal('pollIntervalMs', v), { invalid }),
                 )
               })(),
@@ -1781,14 +1848,14 @@ window.__ModuleLoader__.load({
                 const id = makeId(rowPrefix, name)
                 const value = row[name]
                 const hint = opts.hint
-                const error = opts.error
+                const error = opts.durationMin === undefined ? undefined : durationError(value, opts.durationMin, t)
                 const credential = opts.credentialKey ? credentialBadge(row[opts.credentialKey]) : undefined
                 if (opts.kind === 'select') {
                   return h(Field, { key: name, id, label, hint, error, wide: opts.wide, credential },
                     selectInput(id, value, opts.options, v => updateRow(index, name, v)))
                 }
                 return h(Field, { key: name, id, label, hint, error, wide: opts.wide, credential },
-                  textInput(id, value, v => updateRow(index, name, v), { placeholder: opts.placeholder, type: opts.kind === 'secret' ? 'password' : undefined }))
+                  textInput(id, value, v => updateRow(index, name, v), { placeholder: opts.placeholder, invalid: error !== undefined, type: opts.kind === 'secret' ? 'password' : undefined }))
               }
               const presetChoices = presetOptions.includes(row.agentPreset) ? presetOptions : [...presetOptions, row.agentPreset]
 
@@ -1904,14 +1971,14 @@ window.__ModuleLoader__.load({
                   field('maxConcurrency', t('field.maxConcurrency'), {}),
                   field('retryLimit', t('field.retryLimit'), {}),
                   field('agentPreset', t('field.agentPreset'), { kind: 'select', options: presetChoices.map(id => ({ value: id, label: id })) }),
-                  field('sessionTimeoutMs', t('field.sessionTimeoutMs'), { hint: t('field.sessionTimeoutMsHint') }),
+                  field('sessionTimeoutMs', t('field.sessionTimeoutMs'), { hint: t('field.sessionTimeoutMsHint'), durationMin: 1 }),
                   field('worktreeDir', t('field.worktreeDir'), {}),
                   h('div', { className: 'wsa-field-wide' }, modelFields),
                 ]),
                 detailsGroup(t('panel.release'), [
                   switchField('reclaimWorktrees', t('field.reclaimWorktrees')),
                   switchField('release', t('field.release')),
-                  field('releaseWindowMs', t('field.releaseWindowMs'), {}),
+                  field('releaseWindowMs', t('field.releaseWindowMs'), { hint: t('field.releaseWindowMsHint'), durationMin: 0 }),
                   h('p', { className: 'wsa-hint', style: { gridColumn: '1 / -1' } }, t('field.releaseHint')),
                 ]),
                 h('div', { className: 'wsa-section' },

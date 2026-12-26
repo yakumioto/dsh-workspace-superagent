@@ -118,7 +118,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
           enabled: true
 ```
 
-工作区的 `sessionTimeoutMs` 是插件 Session 的统一轮次超时（默认 24 小时 = 86400000 毫秒）；所有 Session 无论由 IM 消息、Issue/PR 事件、review 还是 release 触发都使用它。
+工作区的 `sessionTimeoutMs` 是插件 Session 的统一轮次超时（默认 24 小时）；所有 Session 无论由 IM 消息、Issue/PR 事件、review 还是 release 触发都使用它。配置文件中的时长字段用毫秒整数；控制面板里的同类字段（`pollIntervalMs`、`sessionTimeoutMs`、`releaseWindowMs`）接受人类可读写法：`30s`、`5m`、`1h`、`24h`、`7d`，也可组合为 `1h30m`，不带单位的纯数字按毫秒解释（兼容旧配置），单位不区分大小写。面板展示时把已保存的毫秒值格式化成可读写法（如 `1m`、`5m`、`24h`，`0` 显示为 `0`），保存时再写回毫秒整数。`pollIntervalMs` 的 `0` 表示关闭轮询，`releaseWindowMs` 的 `0` 表示立即发布，`sessionTimeoutMs` 最小为 1 毫秒；无法解析、负数或不支持单位的输入会在字段上报错，不会被保存。
 
 `approveExternalIssues` 默认 `true`：**升级后默认行为会变化**——创建者不是仓库 owner/maintainer 的外部 Issue 不再直接启动 work Run，而是先做一次只读分诊并停在 `awaiting_approval`，等操作者在配置页点击「批准开发」后才启动。设为 `false` 恢复旧行为（外部 Issue 直接进入 work Run，与 base v0.31.0 及以前一致）。`maxAwaitingApproval` 默认 `20`：某工作区里 `awaiting_approval` 的 Issue 达到这个数量后，新的外部 Issue 不再启动分诊 Run（分诊本身也要消耗一次 LLM 调用），直到有 Issue 被批准或拒绝；`0` 表示不限制。详见「外部 Issue 分诊与审批」。
 
