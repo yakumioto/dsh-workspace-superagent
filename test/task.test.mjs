@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  taskBranchFor, taskTicketId, taskTicketFor, resolveTaskTarget, taskReportText, taskSummary,
+  taskBranchFor, taskTicketId, taskTicketFor, taskReportText, taskSummary,
   isTaskBranch, TASK_BRANCH_PREFIX,
 } from '../lib/core/task.js'
 
@@ -21,17 +21,24 @@ test('a task Run gets its own branch and synthetic ticket id', () => {
   assert.equal(isTaskBranch('agent/issue-1'), false)
 })
 
-test('a task target must be an enabled configured workspace repository', () => {
-  const bindings = [
-    binding({ workspaceId: 'w1' }),
-    binding({ workspaceId: 'w2', project: { forge: 'github', host: 'github.com', repository: 'Other/Repo' } }),
-    binding({ workspaceId: 'w3', project: { forge: 'github', host: 'github.com', repository: 'Disabled/Repo' }, enabled: false }),
-  ]
-  assert.equal(resolveTaskTarget(bindings, 'o/r')?.workspaceId, 'w1')
-  assert.equal(resolveTaskTarget(bindings, 'other/repo')?.workspaceId, 'w2', 'case-insensitive owner/repo')
-  assert.equal(resolveTaskTarget(bindings, 'Disabled/Repo'), null)
-  assert.equal(resolveTaskTarget(bindings, 'unknown/repo'), null)
-  assert.equal(resolveTaskTarget(bindings, ''), null)
+test('a task is not tied to a configured workspace repository: any hint is just a hint', () => {
+  const task = {
+    taskId: 'task-1', repository: 'awesome-dsh-plugin/awesome-dsh-plugin',
+    instruction: 'Remove the stale entry and open a PR.',
+  }
+  // The synthetic ticket lives in the workspace the task Run belongs to; the
+  // task's own target repository is an optional hint on the Task record.
+  const ticket = taskTicketFor(
+    { runId: 'run-1', ticketId: 'task:run-1', taskId: 'task-1', branch: 'task/abcdef12' },
+    binding(), task,
+  )
+  assert.equal(ticket.repository, 'o/r')
+  assert.equal(ticket.taskId, 'task-1')
+  // Without a binding the hint is used, and without either it is empty.
+  assert.equal(taskTicketFor(
+    { runId: 'run-1', ticketId: 'task:run-1', taskId: 'task-1', branch: 'task/abcdef12' },
+    null, task,
+  ).repository, 'awesome-dsh-plugin/awesome-dsh-plugin')
 })
 
 test('the synthetic task ticket carries the instruction as its body', () => {
@@ -75,4 +82,12 @@ test('a task result message reports the outcome, repository, branch and links fo
   const cancelled = taskReportText({ run: { taskId: 'task-2', status: 'cancelled', error: 'cancelled by the operator' }, repository: 'o/r' })
   assert.match(cancelled, /cancelled by the operator/)
   assert.match(cancelled, /ended without a report|report: the task ended without a report/i)
+})
+
+test('a task report names the optional target repository only when the task gave one', () => {
+  const run = { taskId: 'task-1', status: 'succeeded' }
+  const withHint = taskReportText({ run, repository: 'awesome-dsh-plugin/awesome-dsh-plugin' })
+  assert.match(withHint, /awesome-dsh-plugin\/awesome-dsh-plugin/)
+  const without = taskReportText({ run, repository: '' })
+  assert.doesNotMatch(without, /^- repository:/m)
 })

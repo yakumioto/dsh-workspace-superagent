@@ -2,6 +2,10 @@
 
 Date: 2026-12-26 · Status: accepted
 
+Amended: 2026-12-26 (issue #164 — a task is no longer limited by project or
+git repository; it runs in the conversation's own workspace, and the
+configured-workspace target list is no longer an authorization boundary).
+
 See ADR 0016 on the temporary Session lifecycle and ADR 0023 on the IM
 conversation Session.
 
@@ -20,30 +24,42 @@ workspace nor a legitimate Issue here.
 
 A one-off task is a durable Task record plus a temporary Run with purpose
 `task`, started by the IM conversation Session with
-`superagent_start_task(repository, instruction)` and cancelled with
+`superagent_start_task(instruction, repository?)` and cancelled with
 `superagent_cancel_task`. A task is not bound to a platform Ticket: its
 synthetic ticket id is `task:<runId>`, like a release Run's.
 
-The **target repository must be one of the enabled workspaces configured by
-the operator**; the plugin resolves it from the configuration table, so an
-unconfigured repository is refused by code, not by prompt text. The task target must
-be a different workspace than the conversation's own (a change to this project
-is an Issue, not a task). The IM prompt lists the other configured repositories
-that tasks may target. The workspace list is the authorization boundary and
-the place credentials come from; a repository outside it needs the operator to
-add a workspace first. The originating message was already authorized by that
-workspace's IM grant; the operator's decision to have another workspace
-configured is what makes its repositories and credentials reachable by tasks
-from other conversations, so there is no second per-workspace grant check.
+A task is **not limited by project or git repository**. The only placement
+rule is that its Session is created in the **workspace of the conversation
+that started it** (`workspaceId = record.workspaceId`, cwd in that workspace's
+task worktree), using that workspace's preset, model, proxy, timeout and full
+tool set. `repository` is an optional hint from the instruction, recorded on
+the Task for the prompt and the result report; the plugin
+neither validates it against the configured workspaces nor rejects the
+conversation's own repository. The task may work on any repository (including
+one that is not a configured workspace), on this workspace's project, or on
+no repository at all (lookup, operations); the worker makes its own checkout
+of another repository outside this workspace's checkout (for example
+`git clone` into a temporary directory, keeping the task worktree clean) and
+opens a PR there with git/gh, because `superagent_push` /
+`superagent_create_pr` only operate on this workspace's Run branch. The
+plugin never modifies the user's checkout, and a dirty task worktree is never
+force-reclaimed (the prompt tells the worker to keep it clean).
 
-Each task Run works in the target workspace's own worktree on a fresh branch
-`task/<8 hex>`, using the target workspace's preset, model, proxy, timeout and
-full tool set. One task runs per target workspace at a time. The task Session
-is a separate temporary Session, not the originating conversation Session, so
-it does not reuse or pollute the conversation binding.
+Why this is not a new authorization hole: the originating message was already
+authorized by that workspace's IM grant, and the task runs with the same
+reach as the workspace's own Worker — full tool set, shell, git and `gh`. The
+authorization boundary is therefore "an authorized IM user may run a one-off
+task in this workspace", not a list of repositories. There is no second
+per-workspace grant check and no configured-workspace target list.
+
+Each task Run works in the originating workspace's own worktree on a fresh
+branch `task/<8 hex>`. One task runs per originating workspace at a time. The
+task Session is a separate temporary Session, not the originating
+conversation Session, so it does not reuse or pollute the conversation
+binding.
 
 A task PR is recorded with `source.kind = 'task'`; it is not an internal
-development PR of the target workspace, so it triggers no release, base sync,
+development PR of that workspace, so it triggers no release, base sync,
 conflict repair, review, review trigger or VERSION check. Its worktree is
 reclaimed after the PR is merged or closed, or after the retention window when
 there is no PR.
@@ -63,12 +79,18 @@ startup.
 ## Consequences
 
 - Starting a task is a tool call made by the IM Session, not a slash command:
-  the Session judges what belongs to this project's codebase and what is a
-  one-off task. The enforced gate is the configured-workspace target list, not
-  the judgement.
-- A task may change a repository the operator has configured, so the operator
-  controls the reachable set by the workspace list and its credentials. There
-  is no per-task approval; the task is a normal authorized IM user's request.
-- Only one task per target workspace at a time keeps the execution entry
+  the Session judges what is a one-off task from the instruction. The enforced
+  rule is only where the Session runs (the originating workspace), not which
+  repository it may touch.
+- A task has the same reach as this workspace's own Worker: it may change any
+  repository the credentials on the host allow, exactly as a Worker could. The
+  authorization boundary is the workspace's IM grant, not a repository list;
+  there is no per-task approval. The IM Session still directs work that is a
+  bug or feature of this workspace project to an Issue by default, but that
+  is prompt convention, not a tool restriction.
+- Only one task per originating workspace at a time keeps the execution entry
   bounded without a new concurrency setting; the existing `maxConcurrency`
   also applies.
+- A task that targets another repository must clone or locate it itself
+  outside this workspace's checkout; the plugin provides no clone location
+  or credentials beyond what the host's git/gh already has.
