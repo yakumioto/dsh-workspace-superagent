@@ -215,9 +215,9 @@ test('normalizeDraft validates the workspace Session timeout and keeps only prom
   const current = { ...baseConfig }
   const next = normalizeDraft({
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: '9999' }],
-    prompts: { worker: 'W', review: 'R', triage: 'T', im: 'IM', other: 'ignored' },
+    prompts: { worker: 'W', review: 'R', triage: 'T', task: 'TA', im: 'IM', other: 'ignored' },
   }, current, { directoryExists: () => true })
-  assert.deepEqual(next.prompts, { worker: 'W', review: 'R', triage: 'T', im: 'IM' })
+  assert.deepEqual(next.prompts, { worker: 'W', review: 'R', triage: 'T', task: 'TA', im: 'IM' })
   assert.equal(next.workspaces[0].sessionTimeoutMs, 9999)
 
   // The 24-hour default is omitted; an explicit custom value is kept.
