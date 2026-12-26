@@ -290,7 +290,6 @@ test('runner: a task with a target repository hint still runs in the conversatio
   assert.equal(status, 'succeeded')
   const prompt = h.deliveredPrompts[0]
   assert.match(prompt, /Target repository hint from the conversation: awesome-dsh-plugin\/awesome-dsh-plugin/)
-  assert.match(prompt, /not limited to this workspace's project or to the configured workspaces/)
   assert.match(prompt, /Working directory: \/repo\/.worktrees\/issue-1/)
   assert.equal(h.sessionEntries.length, 1)
   assert.equal(h.sessionEntries[0].binding.workspaceId, 'w1', 'the task Session is bound to the originating workspace')

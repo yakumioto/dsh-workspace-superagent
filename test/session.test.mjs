@@ -198,6 +198,15 @@ async function makeService({
   return { service, adapter, sent, domain, workspace, workspacesById, created, resumed, cancelCauses, live, idleAgents, titles, emit, send, turnStart, turnEnd, archiveCalls, archivedIds, persisted, setFailCreate: value => { failCreate = value }, setFailResume: value => { failResume = value } }
 }
 
+/** Stub the task Run's worktree and reclaim calls so tests need no real git. */
+function stubTaskWorktrees(service) {
+  service.worktrees.ensure = async (binding_, ticket_, branch) => ({
+    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
+    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
+  })
+  service.worktrees.reclaimWorkspace = async () => ({})
+}
+
 test('an IM message runs in a fresh temporary Session and is disposed after its turn', async () => {
   const { service, workspace, created, send, turnStart, turnEnd } = await makeService()
   await send('m1', '你好')
@@ -975,11 +984,7 @@ test('an IM Session starts a one-off task: the task Run is created in the origin
   await send('m1', '请帮我去插件市场删掉那段过时说明')
   const imSession = created[0]
   turnStart(imSession)
-  service.worktrees.ensure = async (binding_, ticket_, branch) => ({
-    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
-    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
-  })
-  service.worktrees.reclaimWorkspace = async () => ({})
+  stubTaskWorktrees(service)
   const started = await service.tool.startTask(
     { repository: 'awesome/plugins', instruction: 'Remove the stale note from the market entry and open a PR.' },
     { agent: { id: imSession.id } },
@@ -1035,11 +1040,7 @@ test('a task may target any repository, even one that is not a configured worksp
   await send('m1', '去 awesome-dsh-plugin 改条目并开 PR')
   const imSession = created[0]
   turnStart(imSession)
-  service.worktrees.ensure = async (binding_, ticket_, branch) => ({
-    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
-    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
-  })
-  service.worktrees.reclaimWorkspace = async () => ({})
+  stubTaskWorktrees(service)
   const started = await service.tool.startTask(
     { repository: 'awesome-dsh-plugin/awesome-dsh-plugin', instruction: 'Remove the stale entry and open a PR.' },
     { agent: { id: imSession.id } },
@@ -1075,11 +1076,7 @@ test('a task may start without a repository hint and still runs in the originati
   await send('m1', '查一下线上那个服务的状态')
   const imSession = created[0]
   turnStart(imSession)
-  service.worktrees.ensure = async (binding_, ticket_, branch) => ({
-    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
-    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
-  })
-  service.worktrees.reclaimWorkspace = async () => ({})
+  stubTaskWorktrees(service)
   // The repository hint is optional, and the conversation's own repository is
   // allowed: a task is not limited by project or git repository.
   const started = await service.tool.startTask(
@@ -1101,11 +1098,7 @@ test('a task may target the conversation\'s own repository (a change to this pro
   await send('m1', '改一下本项目的 docs')
   const imSession = created[0]
   turnStart(imSession)
-  service.worktrees.ensure = async (binding_, ticket_, branch) => ({
-    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
-    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
-  })
-  service.worktrees.reclaimWorkspace = async () => ({})
+  stubTaskWorktrees(service)
   const started = await service.tool.startTask(
     { repository: 'o/r', instruction: 'Do something in this project' },
     { agent: { id: imSession.id } },
@@ -1128,11 +1121,7 @@ test('only an IM conversation Session may start a task; a Run-owned Session is r
   await send('m1', 'hello')
   const imSession = created[0]
   turnStart(imSession)
-  service.worktrees.ensure = async (binding_, ticket_, branch) => ({
-    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
-    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
-  })
-  service.worktrees.reclaimWorkspace = async () => ({})
+  stubTaskWorktrees(service)
   const started = await service.tool.startTask(
     { repository: 'awesome/plugins', instruction: 'Update docs' },
     { agent: { id: imSession.id } },
@@ -1164,11 +1153,7 @@ test('a task finished while the IM conversation is busy waits for its turn and t
   await send('m1', 'go do the task')
   const imSession = created[0]
   turnStart(imSession)
-  service.worktrees.ensure = async (binding_, ticket_, branch) => ({
-    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
-    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
-  })
-  service.worktrees.reclaimWorkspace = async () => ({})
+  stubTaskWorktrees(service)
   const started = await service.tool.startTask(
     { repository: 'awesome/plugins', instruction: 'Update docs' },
     { agent: { id: imSession.id } },
@@ -1253,11 +1238,7 @@ test('a task interrupted by a planned plugin stop resumes once as a new Run on t
   await first.send('m1', 'go')
   const imSession = first.created[0]
   first.turnStart(imSession)
-  first.service.worktrees.ensure = async (binding_, ticket_, branch) => ({
-    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
-    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
-  })
-  first.service.worktrees.reclaimWorkspace = async () => ({})
+  stubTaskWorktrees(first.service)
   const started = await first.service.tool.startTask(
     { repository: 'awesome/plugins', instruction: 'Update docs' },
     { agent: { id: imSession.id } },
