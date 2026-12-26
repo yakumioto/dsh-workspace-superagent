@@ -342,6 +342,25 @@ test('defaultDshCommand runs the DSH entry through Node, and wraps a bare dsh in
   )
 })
 
+test('defaultDshCommand runs the bundled CLI when started as the DSH Desktop host', () => {
+  const posixEntry = '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js'
+  assert.deepEqual(
+    defaultDshCommand(['node', posixEntry, '/runtime', '/profile'], 'darwin', {}),
+    [
+      process.execPath,
+      '--expose-internals',
+      resolve('/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'),
+    ],
+  )
+  const windowsEntry = 'C:\\Users\\me\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\index.js'
+  const windows = defaultDshCommand(['DeepSeek Harness.exe', windowsEntry, 'runtime', 'profile'], 'win32', {})
+  assert.equal(windows[0], process.execPath)
+  assert.deepEqual(windows.slice(1), [
+    '--expose-internals',
+    'C:\\Users\\me\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js',
+  ])
+})
+
 test('commitFromLock reads the commit for the named dependency only', () => {
   assert.equal(commitFromLock(LOCK, '@yakumioto/dsh-workspace-superagent'), OLD)
   assert.equal(commitFromLock(LOCK, 'other-pkg'), null)
@@ -502,6 +521,20 @@ test('update passes DSH_HOME and CI to the dsh plugin command when the home is k
   const command = calls.find(call => call.argv[0] === 'node')
   assert.equal(command.options.env.DSH_HOME, '/home/mioto/.dsh')
   assert.equal(command.options.env.CI, 'true')
+})
+
+test('update runs the Electron executable in Node mode when the host is Electron', async () => {
+  const { updater, calls } = makeUpdater({ dshCommand: [process.execPath, '/opt/cli.js'] })
+  const previous = process.versions.electron
+  process.versions.electron = previous ?? '0.3.0-rc.5'
+  try {
+    await updater.update()
+  } finally {
+    if (previous === undefined) delete process.versions.electron
+    else process.versions.electron = previous
+  }
+  const command = calls.find(call => call.argv[0] === process.execPath)
+  assert.equal(command.options.env.ELECTRON_RUN_AS_NODE, '1')
 })
 
 test('update reports unchanged when the command exits 0 but the lock commit stays the same', async () => {

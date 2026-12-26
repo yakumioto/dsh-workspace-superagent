@@ -84,3 +84,29 @@ DSH 的 `ambiguous-install` 判断在 DSH 插件管理器自身（`installBundle
 `github.com/dsh-market/dsh-market@5e80c1c` 的 `src/routes.ts:5629-5660` 与
 `src/profile.ts:386` 的 `declareProfileDependency`），但那是第三方市场的内部流程，
 本插件不应照抄去写 profile 的 `package.json`。
+
+## DSH Desktop 的宿主入口与自带 CLI（issue #158）
+
+日期：2026-12-26（Asia/Shanghai）。对照源码 tag `dsh-v0.3.0-rc.5` 与 `dsh-v0.4.0-alpha.1`，
+来源 `deepseek-ai/deepseek-harness`（`apps/desktop/cli/dsh.cmd`、`apps/desktop-host/src/cli.ts`、
+`apps/desktop/src/host-process.ts`、`apps/desktop/src/node-environment.ts`），以及 issue #158
+在 Windows 11 + DSH Desktop 0.3.0-rc.5 上的实测。
+
+- Desktop 的插件宿主进程由 Electron 以 Node 模式启动，`process.argv[1]` 是
+  `...\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\index.js`
+  （`host-process.ts` 拼出的 `entry`）。它不匹配 `lib/update.js` 原有的
+  `bin.js`/`bin`/`dsh` 入口正则，于是回退到 `cmd.exe /d /s /c dsh`，而 Desktop 不会把
+  `dsh` 放进 PATH，报 `'dsh' is not recognized`。
+- 安装包自带 CLI 的 Windows launcher 是 `resources\runtime\cli\bin\dsh.cmd`，它设置
+  `ELECTRON_RUN_AS_NODE=1` 后运行
+  `"%~dp0..\..\..\..\DeepSeek Harness.exe" --expose-internals "%~dp0..\..\..\app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js" %*`
+  （macOS/Linux 的 `bin/dsh` 同理）。
+- `dsh-desktop-host/lib/cli.js` 调用 `runCli({ manageDesktopProfile: true, packageManager: ... })`，
+  是 Desktop 保留 profile 的授权管理入口（普通 npm `dsh` 对 `--profile desktop` 报
+  `profile "desktop" is managed exclusively by the Electron application`），并带内置 pnpm。
+- 因此 `defaultDshCommand()` 识别 desktop-host 入口后返回
+  `[process.execPath, '--expose-internals', <同目录>/cli.js]`，并在 Electron 宿主下为子进程
+  设置 `ELECTRON_RUN_AS_NODE=1`。`--expose-internals` 与 Desktop launcher 一致（HMR 等内部
+  模块需要，见 `dsh-hmr/src/index.ts:311`）。
+- 未在真实 Windows Desktop 上执行升级命令；结论基于源码与单元测试。issue 提到的
+  `DSH_NODE_EXECUTABLE` 探测与配置项逃生口未采用：宿主入口识别已直接命中该场景。
