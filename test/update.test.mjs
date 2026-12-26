@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 import {
   headFromLsRemote, commitFromLock, versionFromLock, parseSource, createPluginUpdater,
-  versionFromVersionFile, versionTagsFromList, latestFromNpmView,
+  versionFromVersionFile, versionTagsFromList, latestFromRegistry, registryMetadataUrl,
+  defaultDshCommand,
 } from '../lib/update.js'
 
 const LOCK = `
@@ -63,13 +65,31 @@ test('versionFromLock reads the npm version for the named dependency only', () =
   assert.equal(versionFromLock(NPM_LOCK, 'absent'), null)
 })
 
-test('registry helpers read the latest npm version', () => {
-  assert.equal(latestFromNpmView('"0.17.0"\n'), '0.17.0')
-  assert.equal(latestFromNpmView('0.17.0\n'), '0.17.0')
-  assert.equal(latestFromNpmView('"next"'), null)
-  assert.equal(latestFromNpmView('not json'), null)
-  assert.equal(latestFromNpmView(''), null)
+test('lockfile parsing accepts CRLF line endings produced on Windows', () => {
+  const crlf = text => text.replace(/\n/g, '\r\n')
+  assert.equal(versionFromLock(crlf(NPM_LOCK), '@yakumioto/dsh-workspace-superagent'), '0.16.2')
+  assert.equal(versionFromLock(crlf(NPM_LOCK), 'other-pkg'), '1.0.0')
+  assert.equal(commitFromLock(crlf(LOCK), '@yakumioto/dsh-workspace-superagent'), OLD)
+  assert.equal(commitFromLock(crlf(LOCK), 'other-pkg'), null)
+  assert.equal(versionFromLock(crlf(NPM_LOCK), 'absent'), null)
 })
+
+test('registry metadata reads the named dist-tag from an npm registry document', () => {
+  const body = JSON.stringify({ name: 'p', 'dist-tags': { latest: '0.17.0', next: '0.18.0-rc.1' } })
+  assert.equal(latestFromRegistry(body), '0.17.0')
+  assert.equal(latestFromRegistry(body, 'latest'), '0.17.0')
+  assert.equal(latestFromRegistry(body, 'next'), null, 'prerelease is not a stable version')
+  assert.equal(latestFromRegistry(body, 'absent'), null)
+  assert.equal(latestFromRegistry('not json'), null)
+  assert.equal(latestFromRegistry(''), null)
+  assert.equal(registryMetadataUrl('https://registry.npmjs.org/', '@yakumioto/dsh-workspace-superagent'),
+    'https://registry.npmjs.org/@yakumioto/dsh-workspace-superagent')
+  assert.equal(registryMetadataUrl('https://r.example/base', 'pkg'), 'https://r.example/base/pkg')
+})
+
+function registryDocument(tags) {
+  return { ok: true, status: 200, text: async () => JSON.stringify({ 'dist-tags': tags }) }
+}
 
 function makeNpmUpdater(overrides = {}) {
   const {
@@ -77,7 +97,9 @@ function makeNpmUpdater(overrides = {}) {
     specifier = '^0.16.2',
     initialVersion = '0.16.2',
   } = overrides
+  const tag = parseSource(specifier)?.tag ?? 'latest'
   const calls = []
+  const requests = []
   let lock = NPM_LOCK
     .replace('specifier: ^0.16.2', `specifier: ${specifier}`)
     .replace('version: 0.16.2', `version: ${initialVersion}`)
@@ -91,14 +113,17 @@ function makeNpmUpdater(overrides = {}) {
     dshCommand: ['node', '/opt/dsh/lib/bin.js'],
     readLock: () => lock,
     readInstalled: () => installed,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init })
+      return registryDocument({ [tag]: latest })
+    },
     run: async (argv, options) => {
       calls.push({ argv, options })
-      if (argv[0] === 'npm') return { code: 0, stdout: JSON.stringify(latest), stderr: '' }
       if (argv[0] === 'gh') return { code: 0, stdout: JSON.stringify([
         { tag_name: 'v0.17.0', name: 'v0.17.0', body: '## v0.17.0\n\n- npm support' },
       ]), stderr: '' }
       if (argv.includes('add')) {
-        lock = lock.replace(`version: ${initialVersion}`, `version: ${latest}`)
+        lock = lock.replace(/version: [^\n]+/, `version: ${latest}`)
         installed = JSON.stringify({ version: latest })
         return { code: 0, stdout: 'done', stderr: '' }
       }
@@ -107,11 +132,11 @@ function makeNpmUpdater(overrides = {}) {
     reload: async () => { reloads += 1; return { reloaded: true } },
     ...overrides,
   })
-  return { updater, calls, lock: () => lock, installed: () => installed, reloads: () => reloads }
+  return { updater, calls, requests, lock: () => lock, installed: () => installed, reloads: () => reloads }
 }
 
 test('npm source: check asks the registry for the latest version and reports an available update', async () => {
-  const { updater, calls } = makeNpmUpdater()
+  const { updater, calls, requests } = makeNpmUpdater()
   assert.equal(updater.status().supported, true)
   assert.equal(updater.status().kind, 'npm')
   const status = await updater.check()
@@ -122,26 +147,32 @@ test('npm source: check asks the registry for the latest version and reports an 
   assert.equal(status.version, '0.17.0')
   assert.equal(status.notesSource, 'release')
   assert.match(status.notes, /npm support/)
-  const npmCall = calls.find(call => call.argv[0] === 'npm')
-  assert.deepEqual(npmCall.argv, ['npm', 'view', '@yakumioto/dsh-workspace-superagent', 'dist-tags.latest', '--registry', 'https://registry.npmjs.org', '--json'])
+  assert.equal(calls.filter(call => call.argv[0] === 'npm').length, 0, 'no npm executable is spawned')
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].url, 'https://registry.npmjs.org/@yakumioto/dsh-workspace-superagent')
+  assert.equal(requests[0].init.headers.accept, 'application/vnd.npm.install-v1+json')
 })
 
-test('npm source: a dist-tag dependency checks that dist-tag, and a prerelease latest is a check error', async () => {
-  const { updater, calls } = makeNpmUpdater({ source: 'next', run: async (argv) => {
-    calls.push({ argv })
-    return { code: 0, stdout: JSON.stringify('0.18.0-rc.1'), stderr: '' }
-  } })
+test('npm source: a dist-tag dependency reads that dist-tag over HTTP, and a prerelease is a check error', async () => {
+  const seen = []
+  const { updater } = makeNpmUpdater({
+    source: 'next',
+    fetchImpl: async (url) => {
+      seen.push(url)
+      return registryDocument({ latest: '0.17.0', next: '0.18.0-rc.1' })
+    },
+  })
   const status = await updater.check()
-  assert.ok(calls[0].argv.includes('dist-tags.next'))
+  assert.equal(seen.length, 1)
   assert.equal(status.available, false)
   assert.match(status.error, /no stable version/)
+  assert.match(status.error, /dist-tag next/)
 })
 
 test('npm source: update reports unchanged when the version moves but not to the target', async () => {
   let lock = NPM_LOCK
   const { updater, reloads } = makeNpmUpdater({
     run: async (argv) => {
-      if (argv[0] === 'npm') return { code: 0, stdout: JSON.stringify('0.17.0'), stderr: '' }
       if (argv.includes('add')) {
         lock = NPM_LOCK.replace('version: 0.16.2', 'version: 0.18.0')
         return { code: 0, stdout: 'done', stderr: '' }
@@ -176,22 +207,50 @@ test('npm source: check reports up to date when the installed version is the lat
   assert.equal(calls.filter(call => call.argv[0] === 'gh').length, 0)
 })
 
-test('npm source: check reports a registry failure and update keeps the check-error path', async () => {
-  let npmCalls = 0
+test('npm source: a registry failure keeps the installed version and update keeps the check-error path', async () => {
+  let fetches = 0
   const { updater } = makeNpmUpdater({
-    run: async (argv) => {
-      if (argv[0] === 'npm') npmCalls += 1
-      return argv[0] === 'npm'
-        ? { code: 1, stdout: '', stderr: 'npm ERR! E404' }
-        : { code: 0, stdout: '', stderr: '' }
+    fetchImpl: async () => {
+      fetches += 1
+      return { ok: false, status: 404, text: async () => '{"error":"Not found"}' }
     },
   })
   const status = await updater.check()
+  assert.equal(status.current, '0.16.2', 'the installed version is still reported when the check fails')
   assert.equal(status.available, false)
-  assert.match(status.error, /E404/)
+  assert.match(status.error, /404/)
   const result = await updater.update()
   assert.equal(result.reason, 'check-failed')
-  assert.equal(npmCalls, 2)
+  assert.equal(fetches, 2)
+})
+
+test('npm source: a failed re-check clears the stale latest version so the update button cannot be clicked', async () => {
+  let fail = false
+  const { updater } = makeNpmUpdater({
+    fetchImpl: async () => (fail
+      ? { ok: false, status: 503, text: async () => 'unavailable' }
+      : registryDocument({ latest: '0.17.0' })),
+  })
+  const before = await updater.check()
+  assert.equal(before.available, true)
+  assert.equal(before.latest, '0.17.0')
+  fail = true
+  const after = await updater.check()
+  assert.equal(after.available, false)
+  assert.equal(after.latest, null)
+  assert.equal(after.version, null)
+  assert.equal(after.current, '0.16.2')
+  assert.match(after.error, /503/)
+})
+
+test('npm source: an unreachable registry reports the network error but keeps the installed version', async () => {
+  const { updater } = makeNpmUpdater({
+    fetchImpl: async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:443') },
+  })
+  const status = await updater.check()
+  assert.equal(status.current, '0.16.2')
+  assert.equal(status.available, false)
+  assert.match(status.error, /ECONNREFUSED/)
 })
 
 test('npm source: update installs the target version with the exact spec and reloads', async () => {
@@ -229,9 +288,7 @@ test('npm source: update installs the target version across a version range that
 
 test('npm source: update reports unchanged when the installed version stays the same', async () => {
   const { updater, reloads } = makeNpmUpdater({
-    run: async (argv) => (argv[0] === 'npm'
-      ? { code: 0, stdout: JSON.stringify('0.17.0'), stderr: '' }
-      : { code: 0, stdout: 'Already up to date', stderr: '' }),
+    run: async () => ({ code: 0, stdout: 'Already up to date', stderr: '' }),
   })
   const result = await updater.update()
   assert.equal(result.reason, 'unchanged')
@@ -240,9 +297,7 @@ test('npm source: update reports unchanged when the installed version stays the 
 
 test('npm source: update reports a failed plugin command and does not reload', async () => {
   const { updater, reloads } = makeNpmUpdater({
-    run: async (argv) => (argv[0] === 'npm'
-      ? { code: 0, stdout: JSON.stringify('0.17.0'), stderr: '' }
-      : { code: 1, stdout: '', stderr: 'ERR_PNPM_FETCH_404' }),
+    run: async () => ({ code: 1, stdout: '', stderr: 'ERR_PNPM_FETCH_404' }),
   })
   const result = await updater.update()
   assert.equal(result.reason, 'command-failed')
@@ -254,10 +309,11 @@ test('npm source: start checks immediately on the interval and stops', async () 
   let runs = 0
   const { updater } = makeNpmUpdater({
     checkIntervalMs: 20,
-    run: async (argv) => {
-      if (argv[0] === 'npm') runs += 1
-      return argv[0] === 'npm' ? { code: 0, stdout: JSON.stringify('0.17.0'), stderr: '' } : { code: 0, stdout: '[]', stderr: '' }
+    fetchImpl: async () => {
+      runs += 1
+      return registryDocument({ latest: '0.17.0' })
     },
+    run: async () => ({ code: 0, stdout: '[]', stderr: '' }),
   })
   updater.start()
   await new Promise(resolve => setTimeout(resolve, 0))
@@ -270,6 +326,22 @@ test('npm source: start checks immediately on the interval and stops', async () 
   assert.equal(runs, stopped, 'no checks after stop')
 })
 
+test('defaultDshCommand runs the DSH entry through Node, and wraps a bare dsh in cmd.exe on Windows', () => {
+  assert.deepEqual(
+    defaultDshCommand(['node', '/opt/dsh/lib/bin.js', 'web'], 'linux', {}),
+    [process.execPath, resolve('/opt/dsh/lib/bin.js')],
+  )
+  const windowsEntry = 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js'
+  const windows = defaultDshCommand(['node', windowsEntry, 'web'], 'win32', {})
+  assert.equal(windows[0], process.execPath)
+  assert.match(windows[1], /npm[\\/]node_modules[\\/]@deepseek-ai[\\/]dsh[\\/]lib[\\/]bin\.js$/)
+  assert.deepEqual(defaultDshCommand(['node', '/some/other.js'], 'linux', {}), ['dsh'])
+  assert.deepEqual(
+    defaultDshCommand(['node', '/some/other.js'], 'win32', { ComSpec: 'C:\\Windows\\System32\\cmd.exe' }),
+    ['C:\\Windows\\System32\\cmd.exe', '/d', '/s', '/c', 'dsh'],
+  )
+})
+
 test('commitFromLock reads the commit for the named dependency only', () => {
   assert.equal(commitFromLock(LOCK, '@yakumioto/dsh-workspace-superagent'), OLD)
   assert.equal(commitFromLock(LOCK, 'other-pkg'), null)
@@ -278,6 +350,7 @@ test('commitFromLock reads the commit for the named dependency only', () => {
 
 test('headFromLsRemote reads the HEAD commit', () => {
   assert.equal(headFromLsRemote(LSR), NEW)
+  assert.equal(headFromLsRemote(LSR.replace('\n', '\r\n')), NEW)
   assert.equal(headFromLsRemote('not a ref'), null)
   assert.equal(headFromLsRemote(''), null)
 })
@@ -333,6 +406,16 @@ test('check reports a failure without throwing', async () => {
   const status = await updater.check()
   assert.equal(status.available, false)
   assert.match(status.error, /repository not found/)
+})
+
+test('check reports a lockfile read failure instead of throwing', async () => {
+  const { updater } = makeUpdater({
+    readLock: () => { throw new Error('EACCES: pnpm-lock.yaml') },
+    run: async () => ({ code: 0, stdout: LSR, stderr: '' }),
+  })
+  const status = await updater.check()
+  assert.equal(status.available, false)
+  assert.match(status.error, /EACCES/)
 })
 
 test('update re-resolves the dependency through dsh plugin and reloads', async () => {

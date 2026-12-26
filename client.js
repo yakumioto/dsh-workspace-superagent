@@ -95,6 +95,8 @@ window.__ModuleLoader__.load({
       'update.restartRequired': '已升级，需要重启 DSH 才能加载新版本。',
       'update.failed': '升级失败：{message}',
       'update.checkFailed': '检查更新失败：{message}',
+      'update.checkFailedHint': '可稍后重试，或在终端用 dsh plugin --profile <profile> add @yakumioto/dsh-workspace-superagent@latest --save-exact 手工升级。',
+      'update.checkFailedHintGit': '可稍后重试，或在终端用 dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent 手工升级。',
       'update.dirty': '请先保存或放弃未保存的修改，再升级插件。',
       'update.checkedAt': '上次检查：{time}',
       'update.pendingReload': '已安装 {version}，等待当前运行结束后重载。',
@@ -315,6 +317,8 @@ window.__ModuleLoader__.load({
       'update.restartRequired': 'Updated. Restart DSH to load the new version.',
       'update.failed': 'Update failed: {message}',
       'update.checkFailed': 'Update check failed: {message}',
+      'update.checkFailedHint': 'Try again later, or upgrade from a terminal: dsh plugin --profile <profile> add @yakumioto/dsh-workspace-superagent@latest --save-exact',
+      'update.checkFailedHintGit': 'Try again later, or upgrade from a terminal: dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent',
       'update.dirty': 'Save or discard your unsaved changes before updating the plugin.',
       'update.checkedAt': 'Last checked: {time}',
       'update.pendingReload': 'Installed {version}; waiting for active Runs and Session turns to end before reloading.',
@@ -1066,6 +1070,13 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // The check reports these two values when the network check succeeded but
+    // the local installed record could not be read; they are not failures.
+    function isCheckFailure(error) {
+      if (error === null || error === undefined || error === '') return false
+      return error !== 'installed-commit-unknown' && error !== 'installed-version-unknown'
+    }
+
     function makePage(ctx) {
       // Catalog text (badges) is LocalizedText; literal strings pass through.
       const resolveText = text => (text == null ? '' : ctx.locale.resolveText(text))
@@ -1662,6 +1673,9 @@ window.__ModuleLoader__.load({
                       : updateInfo.checkedAt
                         ? t('update.upToDate')
                         : t('update.unknown')),
+                  isCheckFailure(updateInfo.error)
+                    ? h('p', { className: 'wsa-hint' }, t(updateInfo.kind === 'npm' ? 'update.checkFailedHint' : 'update.checkFailedHintGit'))
+                    : null,
                   updateInfo.available && (updateInfo.tag || updateInfo.version || updateInfo.notes)
                     ? h('div', { className: 'wsa-update-info' },
                         updateInfo.tag || updateInfo.version
