@@ -38,7 +38,7 @@ AI follows up on the same pull request. Compare the changes and merge when youâ€
 
 - **Work in parallel.** Ask AI to add search filters while it fixes the Save button. Each task gets its own working directory and a separate set of changes to review.
 - **Follow up on failed checks.** If a check fails or someone merges other changes first, the plugin asks AI to try a fix or bring the branch up to date and run checks again.
-- **Start from an issue.** Open a new issue directly on GitHub, GitLab, or Gitea. The chat bot is optional.
+- **Start from an issue.** Open a new issue directly on GitHub, GitLab, Gitea, or Gitee. The chat bot is optional.
 
 ## Try it out
 

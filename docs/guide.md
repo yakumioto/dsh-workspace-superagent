@@ -12,7 +12,7 @@
 
 - **端到端主流程**：DingTalk Stream 机器人 → IM 触发的临时 Session 创建 Issue → 准入 → Run → Worker 创建 GitHub PR → 评审事件触发新 Run，恢复原开发会话 → 人工合并。
 - **独立评审与异常处理**：在独立树上评审外部 PR；PR 来源严格依据 CallIntent 账本（含回执丢失的合并场景）；事件去重与过期版本过滤；按 Ticket 和分支加锁并限制排队并发；待处理事件合并为下一次 Run；崩溃恢复（中断、副作用核对、入站重放）；失败上限与「等待而不重试」；安全回收 worktree（绝不使用 `--force`）。
-- **三个 Git 平台**：同一套核心流程支持 GitHub（`gh`）、GitLab（REST v4）和 Gitea（REST v1），每个平台各有自己的 ForgePort。
+- **四个 Git 平台**：同一套核心流程支持 GitHub（`gh`）、GitLab（REST v4）、Gitea（REST v1）和 Gitee（Open API v5），每个平台各有自己的 ForgePort。
 - **仅出站轮询**：插件主动轮询各平台 API（`lib/core/poller.js`、`lib/forge/poll-events.js`），没有入站 webhook 路由，也不需要 webhook secret。
 
 完整设计见 [docs/design/workspace-superagent-design.md](design/workspace-superagent-design.md)，阶段决策见 [docs/adr/0002-stage2-review-and-recovery.md](adr/0002-stage2-review-and-recovery.md) 与 [docs/adr/0003-three-git-platforms.md](adr/0003-three-git-platforms.md)，宿主实验依据见 [docs/research/stage0-host-experiments.md](research/stage0-host-experiments.md)。轮询端点、限制与理由见 [docs/research/polling-git-platforms.md](research/polling-git-platforms.md) 与 [docs/adr/0005-poll-git-platforms.md](adr/0005-poll-git-platforms.md)。
@@ -89,12 +89,12 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
       im: '...'                              # {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}
     workspaces:
       - workspacePath: /path/to/project        # 已存在的目录，注册为 DSH Workspace
-        forge: github                          # github（默认）| gitlab | gitea
-        host: github.com                       # gitlab/gitea 必填（如 git.example.com）
-        apiUrl: https://git.example/api/v4     # 可选；默认 https://<host>/api/v4 或 /api/v1
+        forge: github                          # github（默认）| gitlab | gitea | gitee
+        host: github.com                       # gitlab/gitea/gitee 必填（如 git.example.com）
+        apiUrl: https://git.example/api/v4     # 可选；默认 https://<host>/api/v4、/api/v1 或 /api/v5
         proxy: http://127.0.0.1:7890           # 可选；该工作区经此代理访问 Git 平台（http:// 或 socks5://），也可写 { url, noProxy }
         repository: owner/name                 # 仓库路径（GitLab 为 namespace/project）
-        tokenRef: GIT_TOKEN                    # gitlab/gitea 的 API token：凭据引用/环境变量名或直接令牌值（github 使用 gh 登录）
+        tokenRef: GIT_TOKEN                    # gitlab/gitea/gitee 的 API token：凭据引用/环境变量名或直接令牌值（github 使用 gh 登录）
         triggerLabels: []                      # 留空 = 打开的 Issue 即启动 Run
         allowedIdentities: []                  # 留空 = 任意操作者
         maxConcurrency: 2
@@ -126,7 +126,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
 
 一个工作区最多绑定一个机器人。机器人凭据直接存放在 bot 配置的 `clientId` / `clientSecret` 字段中；仍使用旧字段名 `clientIdRef` / `clientSecretRef` 的现有配置会按值读取，无需迁移。机器人凭据不会进入 ticket、日志或模型上下文（对外传递时经过 `redact`）。Git/forge 的凭据引用（`tokenRef`、`webhookSecretRef`、`webhookSigningTokenRef`）仍通过 `ctx.credentials` 解析（找不到时回退到环境变量）。其中 `tokenRef` 也可以是直接填写的平台令牌值（如 `glpat-…`）；凭据引用名/环境变量名仍按引用解析（解析不到时不发送令牌），其余非空值作为直接令牌使用。配置页的 `tokenRef` 是密码输入框，直接令牌在 describe 响应与页面上只返回脱敏预览（沿用 `redact`，如 `glpat-***`）；未修改直接保存该预览会保留原令牌。
 
-每个工作区可以配置可选代理 `proxy`（`http://` 或 `socks5://`，也可写成 `{ url, noProxy? }`；`noProxy` 是逗号分隔的主机名/域名后缀，命中的目标直连）。该工作区的 Git 平台 API（GitLab/Gitea REST、GitHub 的 `gh`）、polling/readiness/release、以及插件为该工作区执行的 `git`/`gh` 子进程（fetch、push、ls-remote 等）都会走这个代理；未配置时行为不变（沿用环境变量或直连）。代理只注入到该工作区的请求和子进程，不会泄漏到其他工作区；配置页对应的工作区卡片可以填写代理地址和不走代理的地址。
+每个工作区可以配置可选代理 `proxy`（`http://` 或 `socks5://`，也可写成 `{ url, noProxy? }`；`noProxy` 是逗号分隔的主机名/域名后缀，命中的目标直连）。该工作区的 Git 平台 API（GitLab/Gitea/Gitee REST、GitHub 的 `gh`）、polling/readiness/release、以及插件为该工作区执行的 `git`/`gh` 子进程（fetch、push、ls-remote 等）都会走这个代理；未配置时行为不变（沿用环境变量或直连）。代理只注入到该工作区的请求和子进程，不会泄漏到其他工作区；配置页对应的工作区卡片可以填写代理地址和不走代理的地址。
 
 IM 访问由**配对码授权**控制，而不是白名单。没有授权的用户或群发来的消息会被记录，但不会投递给临时 Session；机器人会在同一会话中回复一次性授权码：
 
@@ -180,7 +180,7 @@ IM 对话里可以发起一次性、可能跨项目的工作（例如到另一�
 
 ### Git 轮询
 
-`pollIntervalMs`（默认 60 秒）：插件自己调用平台 API（`issues?since=/updated_after=`、评论、仍在跟踪且未终态的 PR 的评审、其 head commit 的 CI），把每个 Issue/PR 与上次快照做 diff，并把变化转成与之前相同的归一化事件，按稳定的事件 id 只存一次。已关闭的 Issue 与已合并/已关闭的 PR 属于终态，不再被跟踪，也不再请求它们的评审与 CI（`processed` 的 Issue 仍打开，继续跟踪）；重新打开后从平台列表重新出现并恢复跟踪。各工作区并行轮询，同一工作区不重叠，慢的或失败的工作区不会拖住其他工作区。Ticket 在下一次轮询时更新；只有通过准入才会启动 Run。首次轮询记录打开的 Issue/PR 基线，而不是重放历史活动；但本工作区通过 `superagent_create_issue` 创建（有 confirmed CallIntent）且尚无 Ticket 的 Issue 不算历史，即使它创建于基线之前，下一次轮询也会补发一次 `issue_opened` 并按准入规则决定是否启动 Run；失败时保留游标并按 2 倍退避（上限 15 分钟）。不注册入站路由，也不需要 webhook secret。GitHub 使用 `gh` 登录（classic token / App token；细粒度 PAT 无法读取 check runs），GitLab 需要 `api`（写）权限，Gitea 需要 `read:issue` + `read:repository`（以及写权限）。
+`pollIntervalMs`（默认 60 秒）：插件自己调用平台 API（`issues?since=/updated_after=`、评论、仍在跟踪且未终态的 PR 的评审、其 head commit 的 CI），把每个 Issue/PR 与上次快照做 diff，并把变化转成与之前相同的归一化事件，按稳定的事件 id 只存一次。已关闭的 Issue 与已合并/已关闭的 PR 属于终态，不再被跟踪，也不再请求它们的评审与 CI（`processed` 的 Issue 仍打开，继续跟踪）；重新打开后从平台列表重新出现并恢复跟踪。各工作区并行轮询，同一工作区不重叠，慢的或失败的工作区不会拖住其他工作区。Ticket 在下一次轮询时更新；只有通过准入才会启动 Run。首次轮询记录打开的 Issue/PR 基线，而不是重放历史活动；但本工作区通过 `superagent_create_issue` 创建（有 confirmed CallIntent）且尚无 Ticket 的 Issue 不算历史，即使它创建于基线之前，下一次轮询也会补发一次 `issue_opened` 并按准入规则决定是否启动 Run；失败时保留游标并按 2 倍退避（上限 15 分钟）。不注册入站路由，也不需要 webhook secret。GitHub 使用 `gh` 登录（classic token / App token；细粒度 PAT 无法读取 check runs），GitLab 需要 `api`（写）权限，Gitea 需要 `read:issue` + `read:repository`（以及写权限），Gitee 使用私人令牌（`Authorization: Bearer`），令牌需具备仓库与 Issue 的读写权限。Gitee 的 Issue 编号是字符串（如 `IL67YF`，区分大小写），PR 编号才是整数：分支名、worktree 目录、Ticket key、链接和 `Closes #IL67YF` 引用都按字符串处理；纯正整数的 Issue 编号仍规范化为数字以兼容其他平台。
 
 ### 准入
 
@@ -192,7 +192,7 @@ IM 对话里可以发起一次性、可能跨项目的工作（例如到另一�
 
 谁能直接让 Issue 进入开发由 **Issue 的创建者** 决定，与后来评论的人无关：
 
-- 直接进入 work Run：`source.kind === 'im'`（IM 授权用户通过会话创建）、`source.kind === 'agent'`（插件或 Worker 创建）、创建者是仓库 owner/maintainer 的外部 Issue（`source.trusted === true`），以及已有 work Run 的旧 Ticket。平台判定：GitHub 用 Issue 的 `author_association`（`OWNER` / `MEMBER` / `COLLABORATOR` 可信，`CONTRIBUTOR` / `NONE` 等外部）；GitLab 查项目成员 `access_level >= 30`（Developer 及以上）；Gitea 查仓库 owner 或 collaborator 权限（`write` / `admin`）；拿不到成员信息、查询失败或 404 一律按外部处理。判定结果随快照记在 `ticket.source.trusted`，并缓存作者查询结果。
+- 直接进入 work Run：`source.kind === 'im'`（IM 授权用户通过会话创建）、`source.kind === 'agent'`（插件或 Worker 创建）、创建者是仓库 owner/maintainer 的外部 Issue（`source.trusted === true`），以及已有 work Run 的旧 Ticket。平台判定：GitHub 用 Issue 的 `author_association`（`OWNER` / `MEMBER` / `COLLABORATOR` 可信，`CONTRIBUTOR` / `NONE` 等外部）；GitLab 查项目成员 `access_level >= 30`（Developer 及以上）；Gitea 查仓库 owner 或 collaborator 权限（`write` / `admin`）；Gitee 查仓库 owner 或 collaborator 权限（`admin` / `write` / `push`）；拿不到成员信息、查询失败或 404 一律按外部处理。判定结果随快照记在 `ticket.source.trusted`，并缓存作者查询结果。
 - 其余外部 Issue 不启动 work Run：第一次触发只创建一个 `purpose: 'triage'` 的只读分诊 Run——没有分支、没有开发 worktree，只用一份 detached 的 base 分支快照（`.worktrees/base-<commit>`，与 IM 快照相同，结束即释放）读代码；提示词（`prompts.triage`）要求它读 Issue 标题/正文/评论，判断是否明确可执行、缺什么信息、大致影响范围并写一段给作者的回复。
 - 分诊结束后，插件从 Run 报告生成一条 Issue 评论（CallIntent `superagent_triage_comment`，结论与回复文本相同的评论只发一次，其 `commentId` 用于 `self-event` 回显抑制，不会被轮询当成新事件再次触发），把结论（`verdict` / `summary` / 评论 id 与链接）记在 Ticket 的 `triage` 上，Ticket 进入 **`awaiting_approval`**。分诊 Run 失败、中断或没有报告时 Ticket 进入 `needs_human`（不消耗 work 的重试次数），操作者「重新排队」会再跑一次只读分诊。
 - `awaiting_approval` 期间 Issue 上的普通评论、编辑、标签事件既不启动 work Run，也不重复分诊刷评论。配置页总览的「待办事项」列表（类型为「待审批」）列出标题、作者、分诊结论与 Issue 链接，提供「批准开发」「拒绝」按钮（管理 RPC `approve` / `reject`，`{ ticketId }`）。**批准**（`approve`）把 Ticket 置回 `tracking`、写入 `approval.at`，并在 Issue 分支（`agent/issue-<N>`）上创建 work Run——分支和 worktree 只在批准之后才创建；**拒绝**（`reject`）进入 `rejected`，之后不会再自动启动 work Run。
@@ -213,7 +213,7 @@ IM 对话里可以发起一次性、可能跨项目的工作（例如到另一�
 
 并行开发时，未合并的内部 PR 会落队。就绪轮询还会报告每个打开的内部 PR 是否落后于 base 分支（`behindBase`）：落后时生成合成的 `pr_base_sync` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 把最新 `origin/<baseBranch>` 合入 PR 分支、解决冲突、运行检查并推送；推送会让平台重新对该 PR 运行 CI。相同 `(head, base)` 的重复轮询由路由去重，新的 head 或 base 会再次触发；PR 合并或关闭后不再跟踪；仅覆盖插件创建的内部 PR（`source.kind === 'run'`），外部 PR 不会被改写分支（冲突或落后时改为发评论提示作者，见下文「外部 PR 评审」），版本同步 PR（`release/vX.Y.Z`）豁免。解冲突失败会落到 `pr_conflict_detected` 流程，CI 失败会落到 `pr_check_failed` 流程，通过后等待人工合并。本实现用 Worker Run 而不是平台 update-branch 接口（GitLab 没有等价 REST 接口，GitHub 的接口遇冲突返回 422 仍需 Worker 解冲突）。
 
-平台支持：GitHub 通过 compare API（`behind_by > 0`，不使用仅在严格分支保护规则下才出现的 `mergeStateStatus=BEHIND`，`baseRefOid` 只是记录时的 base 提交，当前 base head 另行读取）；GitLab 通过 MR 的 `diverged_commits_count > 0`；Gitea 通过 pull 的 `merge_base` 与 `base.sha` 不同。读取失败或平台不返回该字段时为 `null`（未知），不会触发同步，降级为只在出现真实冲突时走 `pr_conflict_detected`，Worker 提示词仍要求先合并落后于 `origin/<baseBranch>` 的 base。
+平台支持：GitHub 通过 compare API（`behind_by > 0`，不使用仅在严格分支保护规则下才出现的 `mergeStateStatus=BEHIND`，`baseRefOid` 只是记录时的 base 提交，当前 base head 另行读取）；GitLab 通过 MR 的 `diverged_commits_count > 0`；Gitea 通过 pull 的 `merge_base` 与 `base.sha` 不同；Gitee 通过 compare 的 `base_commit.sha` 与 `merge_base_commit.sha` 不同（读取失败为 `null`）。读取失败或平台不返回该字段时为 `null`（未知），不会触发同步，降级为只在出现真实冲突时走 `pr_conflict_detected`，Worker 提示词仍要求先合并落后于 `origin/<baseBranch>` 的 base。
 
 ### Run / Worker
 
@@ -271,7 +271,7 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 
 ### 合并后发布
 
-`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，合并先进入一个**发布窗口**（`releaseWindowMs`，默认 5 分钟，可按工作区设置；`0` 表示立即发布）。窗口从第一个合并开始计时，后续合并不延长窗口；窗口结束时插件为窗口内所有合并统一创建一个 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release），说明列出自上一个已发布窗口以来的全部 PR 及其关联 Issue（含此前以 `no_release` 结束的窗口中的 PR，按合并顺序、每个 PR 只出现一次，版本同步 PR 不列出），因此 tag 区间内的每个 PR 都会出现在覆盖它的 Release 中。每个 PR 在合并提交处顶层 `VERSION` 文件（严格 `X.Y.Z`；可选的 `v` 前缀和前后空白会被归一化；tag 为 `vX.Y.Z`，遵循 v0.0.0 规则）中声明自己的具体版本；高于最新 `vX.Y.Z` tag 的声明构成一次升级，等于或低于最新 tag 的声明不构成升级。窗口目标直接取窗口内已声明的最高版本（要求高于最新 tag；已存在的 tag 或其他未完成窗口保留的版本会被跳过，但窗口最后合并提交已声明该版本时直接发布，不因保留而顺延）。例如 10:00 合并声明 0.14.1 的 PR、10:01 合并声明 0.15.0 的 PR、10:03 合并声明 0.14.1 的 PR，10:05 的目标取最高声明 `v0.15.0`。若窗口内没有任何高于最新 tag 的声明，窗口直接结束为 `no_release`，不创建版本同步 PR、不打 tag、不创建 Release。窗口目标高于最新 tag 时，合并提交的 `VERSION`（以及仓库存在时的 `package.json`）若已经等于目标版本，插件直接在该合并提交打 tag；否则窗口进入 `version_pr`，由一个 Worker Run 在固定分支 `release/vX.Y.Z` 上把 `VERSION`（以及 `package.json`、lockfile 等按仓库约定同步的文件）改成目标版本、提交并打开版本同步 PR。人工合并该 PR 后，插件在这个**版本 PR 的合并提交**上创建 `vX.Y.Z` tag（版本取自该提交的 `VERSION`，合并后不再重算）和对应的平台 Release；版本同步 PR 本身作为发布 PR 不会进入新的发布窗口。缺失或无效的 `VERSION` 会在对应 PR 上评论一次（点名 `VERSION`），并按 patch 回退计入窗口，不再阻止整个窗口；绝不回退读取 `package.json` 作为版本来源。就绪检查仍在合并前读取 PR head 的 `VERSION` 并作为提前提醒（见「已处理标记」），但它不是合并门禁。每次写入都经过持久化的窗口记录（`open → pending → version_pr → tagged → released`，无需发布时为 `no_release`，版本同步 PR 重试耗尽且仍有升级时为终态 `blocked`），因此重启或重试可以继续未完成的发布：复用已打开的版本同步 PR 而不是重复创建，不重复打 tag 或重复创建 Release；版本同步 PR 重试耗尽后会按当前声明重判（无升级则关闭为 `no_release`，否则进入终态 `blocked`、保留错误并释放版本保留，不再阻塞后续窗口，遗留死窗口也会在下次 tick 自动重判）；任何情况下都不会创建 tag 版本与 tag 指向提交的 `VERSION`/`package.json` 不一致的发布（发现不一致时停留在 `version_pr` 状态、不创建 tag，并评论/记录原因）；不同 commit 上的 tag 永远不会被移动（版本被抢占时窗口顺延到下一个可用 patch 版本，并通过新的版本同步 PR 落盘）。多个窗口按顺序发布：版本同步 PR 打开期间合并的新业务 PR 会开启后续窗口，后者等前一个窗口发布完成后再基于新 tag 计算版本。在工作区卡片中关闭 `release: false` 即可禁用。
+`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，合并先进入一个**发布窗口**（`releaseWindowMs`，默认 5 分钟，可按工作区设置；`0` 表示立即发布）。窗口从第一个合并开始计时，后续合并不延长窗口；窗口结束时插件为窗口内所有合并统一创建一个 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release / Gitee Release），说明列出自上一个已发布窗口以来的全部 PR 及其关联 Issue（含此前以 `no_release` 结束的窗口中的 PR，按合并顺序、每个 PR 只出现一次，版本同步 PR 不列出），因此 tag 区间内的每个 PR 都会出现在覆盖它的 Release 中。每个 PR 在合并提交处顶层 `VERSION` 文件（严格 `X.Y.Z`；可选的 `v` 前缀和前后空白会被归一化；tag 为 `vX.Y.Z`，遵循 v0.0.0 规则）中声明自己的具体版本；高于最新 `vX.Y.Z` tag 的声明构成一次升级，等于或低于最新 tag 的声明不构成升级。窗口目标直接取窗口内已声明的最高版本（要求高于最新 tag；已存在的 tag 或其他未完成窗口保留的版本会被跳过，但窗口最后合并提交已声明该版本时直接发布，不因保留而顺延）。例如 10:00 合并声明 0.14.1 的 PR、10:01 合并声明 0.15.0 的 PR、10:03 合并声明 0.14.1 的 PR，10:05 的目标取最高声明 `v0.15.0`。若窗口内没有任何高于最新 tag 的声明，窗口直接结束为 `no_release`，不创建版本同步 PR、不打 tag、不创建 Release。窗口目标高于最新 tag 时，合并提交的 `VERSION`（以及仓库存在时的 `package.json`）若已经等于目标版本，插件直接在该合并提交打 tag；否则窗口进入 `version_pr`，由一个 Worker Run 在固定分支 `release/vX.Y.Z` 上把 `VERSION`（以及 `package.json`、lockfile 等按仓库约定同步的文件）改成目标版本、提交并打开版本同步 PR。人工合并该 PR 后，插件在这个**版本 PR 的合并提交**上创建 `vX.Y.Z` tag（版本取自该提交的 `VERSION`，合并后不再重算）和对应的平台 Release；版本同步 PR 本身作为发布 PR 不会进入新的发布窗口。缺失或无效的 `VERSION` 会在对应 PR 上评论一次（点名 `VERSION`），并按 patch 回退计入窗口，不再阻止整个窗口；绝不回退读取 `package.json` 作为版本来源。就绪检查仍在合并前读取 PR head 的 `VERSION` 并作为提前提醒（见「已处理标记」），但它不是合并门禁。每次写入都经过持久化的窗口记录（`open → pending → version_pr → tagged → released`，无需发布时为 `no_release`，版本同步 PR 重试耗尽且仍有升级时为终态 `blocked`），因此重启或重试可以继续未完成的发布：复用已打开的版本同步 PR 而不是重复创建，不重复打 tag 或重复创建 Release；版本同步 PR 重试耗尽后会按当前声明重判（无升级则关闭为 `no_release`，否则进入终态 `blocked`、保留错误并释放版本保留，不再阻塞后续窗口，遗留死窗口也会在下次 tick 自动重判）；任何情况下都不会创建 tag 版本与 tag 指向提交的 `VERSION`/`package.json` 不一致的发布（发现不一致时停留在 `version_pr` 状态、不创建 tag，并评论/记录原因）；不同 commit 上的 tag 永远不会被移动（版本被抢占时窗口顺延到下一个可用 patch 版本，并通过新的版本同步 PR 落盘）。多个窗口按顺序发布：版本同步 PR 打开期间合并的新业务 PR 会开启后续窗口，后者等前一个窗口发布完成后再基于新 tag 计算版本。在工作区卡片中关闭 `release: false` 即可禁用。
 
 ### 恢复
 
@@ -301,6 +301,7 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定开关）�
 - Gitea 1.22 没有 CI 状态 webhook，这已不重要：每次轮询都会通过 commit status API 读取 CI；Gitea 上失败的 CI 现在确实会触发修复 Run。就绪轮询会读取其合并 commit status。
 - 项目要求评审批准时，就绪检查需要一次评审批准；插件只检查 CI 和合并冲突。
 - GitLab 核心流程已在真实的本地 GitLab CE 17.10.0 上验证；离线回归仍保留 stub harness。
+- Gitee 通过 Open API v5 适配：PR 响应没有 `merge_commit_sha`，插件在 base 分支合并时间窗口的提交里按 `!N` 消息或包含 PR head 的父提交识别合并提交；Gitee 也没有仓库级 PR 评论 feed，因此逐个读取仍在跟踪的 PR 评论并按其 head 的 check-runs 读 CI；Gitee 的标签接口 `PUT` 会替换全部标签，`addLabel` 用 `POST` 追加；Gitee 的 Issue 还有 `progressing`（进行中）状态，基线轮询会同时拉取 `open` 与 `progressing`；默认 API 地址为 `https://<host>/api/v5`，`host` 必填。Gitee 适配器未在真实 Gitee 实例上做端到端的有效令牌写入验证（坏令牌的 401 行为已实测）。
 - 崩溃后评论结果的核对是保守的：未确认的评论保持 `unknown`（绝不重复发布），而不会到平台上搜索。
 - 集成 harness 不调用真实的 GitHub API 和真实的 DingTalk 网关（假的 `gh`、注入的 IM；网关已在 stage 0 验证）。
 - 微信 iLink 没有群聊，且只处理文本消息（媒体会被跳过）；绑定使用配置页上的扫码登录。
@@ -332,7 +333,7 @@ lib/admin.js          操作者 RPC（config、grants、requeue、review）
 lib/update.js         插件自更新（Git 远程 HEAD / npm registry 版本与 lockfile 比较，dsh plugin update / add）
 lib/store/            存储域（zod）+ 仓库访问
 lib/im/               IM 契约 + DingTalk Stream 与微信 iLink 适配器
-lib/forge/            GitHub/Gitea/GitLab ForgePort + 轮询事件合成
+lib/forge/            GitHub/Gitea/GitLab/Gitee ForgePort + 轮询事件合成
 lib/core/             service、router/准入、runner、worktrees、session host、prompts、release、
                       provenance（CallIntent 匹配）
 lib/tools/            插件工具注册

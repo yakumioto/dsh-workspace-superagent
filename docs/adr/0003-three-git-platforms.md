@@ -3,6 +3,8 @@
 Date: 2026-12-19 · Status: accepted · Stage: 3 (GitHub, GitLab, Gitea compatibility)
 
 > **Update (2026-12-23, issue #106):** `tokenRef` may hold a direct platform token as well as a credential reference; see ADR 0021 for the resolution order and masking rules.
+>
+> **Amended (2026-12-26, issue #160):** a fourth platform, Gitee, joins the ForgePort; see ADR 0029.
 
 ## Context
 

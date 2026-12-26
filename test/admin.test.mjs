@@ -942,3 +942,38 @@ test('admin describe returns approveExternalIssues and maxAwaitingApproval as co
   assert.equal(result.value.config.workspaces[0].approveExternalIssues, false)
   assert.equal(result.value.config.workspaces[0].maxAwaitingApproval, 3)
 })
+
+test('admin save accepts gitee with a host and requires the host; forge list includes gitee', () => {
+  const accepted = normalizeDraft({
+    pollIntervalMs: 60000,
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitee', host: 'gitee.com', tokenRef: 'GITEE_TOKEN' }],
+  }, baseConfig)
+  assert.equal(accepted.workspaces[0].forge, 'gitee')
+  assert.equal(accepted.workspaces[0].host, 'gitee.com')
+  assert.throws(() => normalizeDraft({
+    pollIntervalMs: 60000,
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitee' }],
+  }, baseConfig), (error) => error.details?.issues?.some(issue => issue.path === 'workspaces.0.host'))
+})
+
+test('admin status builds the Gitee Issue link from the string issue id', async () => {
+  const giteeAwaiting = {
+    ticketId: 'w3|o/r|issue|IL67YF', workspaceId: 'w3', objectType: 'issue', number: 'IL67YF', repository: 'o/r',
+    title: 'Gitee issue', state: 'awaiting_approval', source: { kind: 'external', actor: 'eve', trusted: false },
+    triage: { at: 't', verdict: 'actionable', summary: 's' }, labels: [], links: [],
+  }
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: {
+        allBindings: () => [{ workspaceId: 'w3', project: { forge: 'gitee', host: 'gitee.com', repository: 'o/r' } }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+        ticketsOfState: (workspaceId, state) => (state === 'awaiting_approval' ? [giteeAwaiting] : []),
+      },
+    }),
+  })
+  const result = await admin.handle('status', {})
+  assert.equal(result.value.awaitingApproval[0].url, 'https://gitee.com/o/r/issues/IL67YF')
+  assert.equal(result.value.awaitingApproval[0].number, 'IL67YF')
+})
