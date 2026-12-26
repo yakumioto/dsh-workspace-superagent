@@ -61,6 +61,14 @@ test('external PR admits a read-only review attempt only on open/synchronize/reo
   assert.equal(evaluateAdmission({ ticket: internal, event: opened, policy }).admit, false)
 })
 
+test('a task PR is never admitted: it is not an internal development PR and gets no review', () => {
+  const taskPr = { ticketId: 'p1', objectType: 'pr', number: 5, repository: 'o/r', state: 'tracking', externalState: 'open', source: { kind: 'task', runId: 'r1' } }
+  for (const kind of ['pr_opened', 'pr_synchronized', 'pr_reopened', 'pr_comment', 'pr_review_submitted']) {
+    const event = { kind, objectType: 'pr', number: 5, repository: 'o/r', actor: 'alice', headRef: 'task/abcdef12' }
+    assert.equal(evaluateAdmission({ ticket: taskPr, event, policy }).admit, false, kind)
+  }
+})
+
 test('admission: a closed or merged PR ticket is never admitted again', () => {
   const internal = { ticketId: 'p1', objectType: 'pr', number: 5, repository: 'o/r', state: 'tracking', externalState: 'open', source: { kind: 'run', runId: 'r1' } }
   const comment = { kind: 'pr_comment', objectType: 'pr', number: 5, repository: 'o/r', actor: 'alice' }

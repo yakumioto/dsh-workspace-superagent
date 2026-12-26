@@ -790,3 +790,23 @@ test('router: an IM-created Issue opens straight to work (no triage), like any t
   const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
   assert.equal(ticket.source.kind, 'im')
 })
+
+test('router: a PR on a task Run branch is a task PR and is never admitted as work or review', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  await repo.runs.put('run-task', {
+    runId: 'run-task', workspaceId: 'w1', ticketId: 'task:run-task', taskId: 'task-1',
+    purpose: 'task', branch: 'task/abcdef12', status: 'succeeded', triggerEventIds: [], sessionId: '', startedAt: 't',
+  })
+  const created = []
+  const router = createRouter({ repo, createRun: async args => { created.push(args); return { runId: `run-${created.length}` } } })
+  const res = await router.handleEvent(binding, {
+    providerEventId: 'p1', repository: 'o/r', objectType: 'pr', number: 9, kind: 'pr_opened', actor: 'bob',
+    version: 'v1', title: 'task PR', state: 'open', labels: [], headRef: 'task/abcdef12',
+  })
+  const ticket = repo.ticketOf('w1', 'o/r', 'pr', 9)
+  assert.equal(ticket.source.kind, 'task')
+  assert.equal(ticket.source.runId, 'run-task')
+  assert.equal(res.admit, false)
+  assert.equal(created.length, 0)
+})

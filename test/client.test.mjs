@@ -819,7 +819,7 @@ test('configuration page shows built-in default prompts, saves overrides and res
   const react = makeReact()
   const mod = makeModule(react)
   const calls = []
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', im: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', task: 'DEFAULT TA', im: 'DEFAULT M' }
   const state = {
     config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'W0' } },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -874,7 +874,7 @@ test('saving prompts that still equal the defaults stores no custom override', a
   const react = makeReact()
   const mod = makeModule(react)
   const calls = []
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', im: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', task: 'DEFAULT TA', im: 'DEFAULT M' }
   const state = {
     config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'DEFAULT W' } },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -1317,7 +1317,7 @@ test('collapse labels exist in both locales', () => {
 test('prompt editors are collapsible, collapsed by default, with accessible controls', async () => {
   const react = makeReact()
   const mod = makeModule(react)
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', im: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', task: 'DEFAULT TA', im: 'DEFAULT M' }
   const state = {
     config: { workspaces: [], prompts: { worker: 'W0' } },
     revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -1333,7 +1333,7 @@ test('prompt editors are collapsible, collapsed by default, with accessible cont
 
   // Every prompt starts collapsed, with the role title visible and its editor hidden.
   let toggles = togglesOf(tree)
-  assert.equal(toggles.length, 4, 'one collapse toggle per prompt role')
+  assert.equal(toggles.length, 5, 'one collapse toggle per prompt role')
   assert.equal(promptOf(tree, 'triage').props.value, 'DEFAULT T', 'triage shows its default when unset')
   for (const toggle of toggles) {
     assert.equal(toggle.props['aria-expanded'], 'false')
@@ -2329,7 +2329,7 @@ test('prompts list the placeholder variables per role and keep the im-only ones'
   const state = {
     config: { workspaces: [], prompts: {} },
     revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
-    defaultPrompts: { worker: 'W', review: 'R', triage: 'T', im: 'M' },
+    defaultPrompts: { worker: 'W', review: 'R', triage: 'T', task: 'TA', im: 'M' },
   }
   const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
   mod.apply(ctx)
@@ -2337,12 +2337,12 @@ test('prompts list the placeholder variables per role and keep the im-only ones'
   let tree = loaded
 
   const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
-  assert.equal(toggles.length, 4)
+  assert.equal(toggles.length, 5)
   for (const toggle of toggles) toggle.props.onClick()
   tree = await react.render(element)
   const section = findAll(tree, node => node.props?.className === 'wsa-section' && stringsOf(node).join('').includes('prompts.title'))[0]
-  const panels = findAll(section, node => typeof node.props?.id === 'string' && /-prompt-(worker|review|triage|im)-panel$/.test(node.props.id))
-  assert.equal(panels.length, 4, 'one panel per prompt role')
+  const panels = findAll(section, node => typeof node.props?.id === 'string' && /-prompt-(worker|review|triage|task|im)-panel$/.test(node.props.id))
+  assert.equal(panels.length, 5, 'one panel per prompt role')
   for (const panel of panels) {
     const text = stringsOf(panel).join('')
     assert.ok(text.includes('prompts.variables'))

@@ -103,6 +103,19 @@ test('default im prompt forbids editing code and requires creating an Issue inst
   assert.match(p, /superagent_create_issue/)
 })
 
+test('im prompt lists the configured repositories a one-off task can target', () => {
+  const message = {
+    platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
+    sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
+  }
+  const p = buildImPrompt(message, {}, { taskRepositories: ['o/r', 'awesome/plugins'] })
+  assert.match(p, /## Task repositories/)
+  assert.match(p, /superagent_start_task/)
+  assert.match(p, /- o\/r/)
+  assert.match(p, /- awesome\/plugins/)
+  assert.doesNotMatch(buildImPrompt(message, {}), /## Task repositories/)
+})
+
 test('im prompt uses the configured template', () => {
   const p = buildImPrompt({
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },

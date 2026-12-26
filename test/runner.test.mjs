@@ -5,6 +5,7 @@ import { createSessionRegistry } from '../lib/core/session-registry.js'
 import { createSessionLauncher } from '../lib/core/session-lifecycle.js'
 import { createRepo } from '../lib/store/repo.js'
 import { shortHash } from '../lib/util/ids.js'
+import { taskBranchFor } from '../lib/core/task.js'
 
 function memoryDomain() {
   const tables = new Map()
@@ -52,6 +53,16 @@ async function harness({
   const review = purpose === 'review'
   const release = purpose === 'release'
   const triage = purpose === 'triage'
+  const task = purpose === 'task'
+  const taskRecord = task
+    ? {
+      taskId: 'task-1', workspaceId: 'w1', repository: 'o/r', sourceWorkspaceId: 'w1',
+      conversationKey: 'w1|dingtalk|b1|dm|dm-c1', platform: 'dingtalk', botId: 'b1',
+      conversationId: 'dm-c1', conversationType: 'dm', replyTarget: { kind: 'dingtalk' },
+      instruction: 'Update the market entry doc\nand open a PR.', createdAt: 't', updatedAt: 't',
+    }
+    : null
+  if (taskRecord) await repo.tasks.put(taskRecord.taskId, taskRecord)
   const releaseRecord = release
     ? {
       releaseId: 'release:w1:o/r:pr:1', workspaceId: 'w1', repository: 'o/r', state: 'version_pr',
@@ -59,7 +70,7 @@ async function harness({
     }
     : null
   if (releaseRecord) await repo.releases.put(releaseRecord.releaseId, releaseRecord)
-  const ticket = release
+  const ticket = release || task
     ? null
     : review
       ? {
@@ -73,12 +84,14 @@ async function harness({
         source: { kind: 'external', actor: 'eve' },
       }
   if (ticket) await repo.tickets.put(ticket.ticketId, ticket)
+  const taskRunId = 'run-1'
   const run = {
     runId: 'run-1', workspaceId: 'w1',
-    ticketId: release ? `release:${releaseRecord.releaseId}` : ticket.ticketId,
+    ticketId: task ? `task:${taskRunId}` : release ? `release:${releaseRecord.releaseId}` : ticket.ticketId,
     triggerEventIds: [],
     sessionId: '', status: 'queued', purpose, startedAt: 't',
-    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/v0.15.0', releaseId: releaseRecord.releaseId } : triage ? {} : { branch: 'agent/issue-1' }),
+    ...(task ? { taskId: taskRecord.taskId, branch: taskBranchFor(taskRecord.taskId) } : {}),
+    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/v0.15.0', releaseId: releaseRecord.releaseId } : triage ? {} : (!task ? { branch: 'agent/issue-1' } : {})),
   }
   await repo.runs.put(run.runId, run)
 
@@ -137,12 +150,16 @@ async function harness({
     }
     return { code: 0, stdout: '', stderr: '' }
   }
+  const worktreeCalls = []
   const worktrees = {
-    ensure: async () => ({
+    ensure: async (binding_, ticket_, branch) => {
+      worktreeCalls.push({ branch, ticketId: ticket_?.ticketId })
+      return {
       worktreeId: 'w1|agent/issue-1', path: '/repo/.worktrees/issue-1',
       baseCommit: baseSync?.commit ?? 'base-1',
       ...(baseSync ? { baseSync } : {}),
-    }),
+      }
+    },
     ensureReview: async (_binding, _ticket, headSha) => ({ worktreeId: `w1|pr-5@${headSha}`, path: '/repo/.worktrees/pr-5', baseCommit: headSha }),
     ensureBaseSnapshot: async () => ({
       ok: true, baseBranch: 'main', commit: 'base-1', path: '/repo/.worktrees/base-base-1',
@@ -227,7 +244,7 @@ async function harness({
     sessions, launcher,
   })
   return {
-    runner, repo, run, ticket, sessions, sessionEntries, host, ctx, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
+    runner, repo, run, ticket, sessions, worktreeCalls, sessionEntries, host, ctx, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
     cancelCauses, turnEnds, comments, forge,
     setCommentFails(next) { commentFails = next },
     setReport(next) { reportToSend = next },
@@ -252,6 +269,19 @@ test('runner: a release version sync Run uses a synthetic release Ticket and the
   assert.match(prompt, /package\.json/)
   assert.match(prompt, /release\/v0\.15\.0/)
   assert.equal(h.workerTitles[0].title, `版本 · v0.15.0 · 版本同步 · ${shortHash('run-1', 4)}`)
+})
+
+test('runner: a task Run works in the target workspace on its own branch and reports with the task prompt', async () => {
+  const h = await harness({ purpose: 'task' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  const prompt = h.deliveredPrompts[0]
+  assert.match(prompt, /one-off task/i)
+  assert.match(prompt, /Update the market entry doc/)
+  assert.match(prompt, /open a PR/)
+  assert.equal(h.worktreeCalls[0].branch, taskBranchFor('task-1'))
+  assert.equal(h.worktreeCalls[0].ticketId, 'task:run-1')
+  assert.equal(h.workerTitles[0].title, `任务 · o/r · Update the market entry doc · ${shortHash('run-1', 4)}`)
 })
 
 test('runner: a Work Run pins danger-full-access, sets the preset, and registers the shared Git dir before releasing it', async () => {
