@@ -2,6 +2,9 @@
 
 Date: 2026-12-26 · Status: accepted
 
+Amended: 2026-12-26 (issue #160 — Gitee issues: the repository owner or a
+collaborator with admin/write/push permission is trusted; ADR 0028)
+
 Amends ADR 0022 (a work Run resumes the originating work Run's Session);
 see also ADR 0016 on the temporary Session lifecycle.
 

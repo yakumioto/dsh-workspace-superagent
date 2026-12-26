@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
     const NS = 'workspace-superagent'
     const PANEL_ID = 'workspace-superagent'
     const CHANNEL = '/workspace-superagent-admin'
-    const FORGES = ['github', 'gitlab', 'gitea']
+    const FORGES = ['github', 'gitlab', 'gitea', 'gitee']
     const PLATFORMS = ['dingtalk', 'ilink']
 
     const zh = {
@@ -140,9 +140,9 @@ window.__ModuleLoader__.load({
       'field.workspacePathMissing': '{path}（不在 DSH 工作区中）',
       'field.forge': 'Git 平台',
       'field.host': '主机',
-      'field.hostHint': 'GitLab 与 Gitea 必填，如 git.example.com。',
+      'field.hostHint': 'GitLab、Gitea 与 Gitee 必填，如 git.example.com。',
       'field.apiUrl': 'API 地址',
-      'field.apiUrlHint': '可选；默认 https://<host>/api/v4 或 /api/v1。',
+      'field.apiUrlHint': '可选；默认 https://<host>/api/v4、/api/v1 或 /api/v5。',
       'field.proxy': '工作区代理',
       'field.proxyHint': '可选；该工作区的 Git 平台 API 与 git/gh 子进程经此代理访问，例如 http://127.0.0.1:7890（HTTP 代理，HTTPS 目标也经它）或 socks5://127.0.0.1:1080。留空沿用环境变量或直连。',
       'field.proxyPlaceholder': 'http://127.0.0.1:7890 或 socks5://127.0.0.1:1080',
@@ -152,7 +152,7 @@ window.__ModuleLoader__.load({
       'field.repository': '仓库',
       'field.repositoryHint': 'owner/name（GitLab 为 namespace/project）。',
       'field.tokenRef': '平台令牌',
-      'field.tokenRefHint': '平台令牌（如 glpat-…）或凭据引用名/环境变量名；GitHub 使用 gh 登录时可留空。',
+      'field.tokenRefHint': '平台令牌（如 glpat-…、Gitee 私人令牌）或凭据引用名/环境变量名；GitHub 使用 gh 登录时可留空。',
       'field.triggerLabels': '触发标签',
       'field.triggerLabelsHint': '逗号分隔；留空表示不设标签门槛（创建 Issue 即触发）。命中任一标签且通过准入才启动 Run。',
       'field.allowedIdentities': '允许的身份',
@@ -362,9 +362,9 @@ window.__ModuleLoader__.load({
       'field.workspacePathMissing': '{path} (not a DSH workspace)',
       'field.forge': 'Git platform',
       'field.host': 'Host',
-      'field.hostHint': 'Required for GitLab and Gitea, e.g. git.example.com.',
+      'field.hostHint': 'Required for GitLab, Gitea and Gitee, e.g. git.example.com.',
       'field.apiUrl': 'API URL',
-      'field.apiUrlHint': 'Optional; defaults to https://<host>/api/v4 or /api/v1.',
+      'field.apiUrlHint': 'Optional; defaults to https://<host>/api/v4, /api/v1 or /api/v5.',
       'field.proxy': 'Workspace proxy',
       'field.proxyHint': 'Optional; this workspace\'s Git API and git/gh subprocesses use this proxy, e.g. http://127.0.0.1:7890 (HTTP proxy, HTTPS targets included) or socks5://127.0.0.1:1080. Empty keeps the environment variables or direct connection.',
       'field.proxyPlaceholder': 'http://127.0.0.1:7890 or socks5://127.0.0.1:1080',
