@@ -13,6 +13,10 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
+    const {
+      Button, StateDot, Switch, Tag, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
+      IconFolderCloseRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, IconCheckCircleOutlineRegular,
+    } = require('@deepseek-ai/dsh-client-ui-primitives')
     const { useCallback, useEffect, useId, useMemo, useRef, useState } = React
 
     const NS = 'workspace-superagent'
@@ -22,15 +26,30 @@ window.__ModuleLoader__.load({
     const PLATFORMS = ['dingtalk', 'ilink']
 
     const zh = {
+      'inbox.title': '待跟进',
+      'inbox.heading': '待办事项',
+      'inbox.filter': '筛选待办事项',
+      'inbox.all': '全部类型',
+      'inbox.approve': '待审批',
+      'inbox.external': '等待反馈',
+      'inbox.empty': '暂无待办事项',
+      'inbox.filtered': '此分类暂无待办',
+      'panel.projects': '工作区状态',
+      'panel.bot': 'IM 机器人',
+      'panel.configure': '配置 {name}',
+      'panel.network': '网络与凭据',
+      'panel.rules': '触发与审批',
+      'panel.execution': '模型与执行',
+      'panel.release': '清理与发布',
+      'panel.refreshError': '刷新状态失败，请重试。',
       'nav': '工作区 SuperAgent',
       'title': '工作区 SuperAgent',
-      'intro': '把 DSH 工作区绑定到 Git 仓库与 IM 机器人。Git 事件触发新的 Session 打开 PR，合并始终由人完成。',
       'status.title': '运行状态',
       'status.ready': '服务已就绪',
       'status.notReady': '服务尚未就绪',
       'status.bindings': '已绑定工作区',
-      'status.activeRuns': '运行中的 Run',
-      'status.queuedRuns': '排队的 Run',
+      'status.activeRuns': '运行中',
+      'status.queuedRuns': '排队中',
       'status.noBot': '未绑定 IM 机器人',
       'status.botStopped': '已停用',
       'status.botStarting': '启动中',
@@ -39,16 +58,13 @@ window.__ModuleLoader__.load({
       'status.platform.dingtalk': '钉钉',
       'status.platform.ilink': '微信 iLink',
       'status.workspaceRuns': '运行中 {active} · 排队 {queued}',
-      'status.waiting': '等待中的 Ticket',
-      'status.needsHuman': '需人工处理',
+      'status.needsHuman': '需人工核对',
       'status.requeue': '重新排队',
       'status.requeueNeedsHuman': '该 Ticket 需要人工核对平台上的副作用。确认已核对并重新排队？',
       'status.requeueFailed': '重新排队失败：{message}',
-      'status.awaitingApproval': '待审批的外部 Issue',
       'status.approve': '批准开发',
       'status.reject': '拒绝',
       'status.approvalFailed': '审批操作失败：{message}',
-      'status.approvalAuthor': '作者',
       'status.approvalNoTriage': '尚无分诊结论',
       'status.approvalIssue': '查看 Issue',
       'status.rejectConfirm': '拒绝这个 Issue 的开发？之后新的评论或重新打开只会再做一次只读分诊。',
@@ -57,7 +73,7 @@ window.__ModuleLoader__.load({
       'tab.workspaces': '工作区',
       'tab.settings': '设置',
       'update.title': '插件更新',
-      'update.hint': '从安装来源的 Git 仓库检查是否有新提交，或从 npm registry 检查最新版本；升级会更新 profile 中的插件并重新加载。',
+      'update.hint': '从安装来源检查更新，升级后会重新加载插件。',
       'update.current': '当前提交',
       'update.latest': '最新提交',
       'update.currentVersion': '当前版本',
@@ -87,14 +103,15 @@ window.__ModuleLoader__.load({
       'retry': '重试',
       'readOnly': '当前 profile 无法保存配置（没有配置编辑器或该插件被更高层固定）。',
       'poll.title': 'Git 事件轮询',
-      'poll.hint': '插件主动轮询 Git 平台 API，不需要入站回调；间隔单位为毫秒，0 表示关闭。',
+      'poll.hint': '定期向 Git 平台检查新事件，设为 0 可关闭轮询。',
       'poll.interval': '轮询间隔（毫秒）',
       'poll.intervalInvalid': '请填写不小于 0 的整数。',
       'autoArchive.title': '自动归档',
-      'autoArchive.hint': '默认关闭。勾选后每小时检测一次，把最近活动时间超过 24 小时的本插件 Session 归档。不会归档人工在 GUI 创建的会话，也不会归档仍有活跃 turn 的 Session；归档只写入 DSH 的归档集合，不删除日志与消息，可在归档列表中手动取消归档。回答结束后的 dispose 不是归档，Session 保持未归档。',
-      'autoArchive.enable': '自动归档超过 24 小时未活动的 Session（每小时检测一次）',
+      'autoArchive.hint': '每小时检查一次，只归档本插件创建且已空闲超过 24 小时的会话。消息和日志会保留，可随时取消归档。',
+      'autoArchive.enable': '自动归档空闲会话',
       'prompts.title': '提示词',
-      'prompts.hint': '页面显示当前生效的提示词（未配置时填入插件内置默认）。保存后生效；清空则回退到内置默认。按这次 Session 做什么选择：回答 IM 消息、完成 Run 的工作或评审 PR。可用占位符：{repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}；IM 另有 {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}。',
+      'prompts.variables': '可用占位符',
+      'prompts.hint': '按任务类型编辑提示词，保存后生效。清空可恢复内置默认值。',
       'prompts.worker': 'Worker 提示词',
       'prompts.workerHint': '工作 Run（Issue / 内部 PR）的指令部分。',
       'prompts.review': 'Review 提示词',
@@ -215,7 +232,7 @@ window.__ModuleLoader__.load({
       'credential.configured': '已配置',
       'credential.missing': '未配置',
       'credential.source': '来源：{source}',
-      'save.dirty': '有未保存的修改。',
+      'save.dirty': '有未保存的修改，保存后将重启插件。',
       'save.clean': '配置已保存。',
       'save.save': '保存',
       'save.saving': '正在保存并重启插件…',
@@ -225,13 +242,28 @@ window.__ModuleLoader__.load({
       'save.invalid': '配置未通过校验：',
       'save.reload': '重新载入',
       'path.invalid': '路径必须以 / 开头。',
-      'general.pathHint': '改动该插件的配置会重启插件，正在运行的 Run 会按恢复流程处理。',
+      'general.pathHint': '保存配置会重启插件，正在运行的任务将按恢复流程处理。',
     }
 
     const en = {
+      'inbox.title': 'To follow up',
+      'inbox.heading': 'Inbox',
+      'inbox.filter': 'Filter inbox',
+      'inbox.all': 'All types',
+      'inbox.approve': 'Approval',
+      'inbox.external': 'Waiting for input',
+      'inbox.empty': 'You’re all caught up',
+      'inbox.filtered': 'No items in this category',
+      'panel.projects': 'Workspace status',
+      'panel.bot': 'IM bot',
+      'panel.configure': 'Configure {name}',
+      'panel.network': 'Network and credentials',
+      'panel.rules': 'Triggers and approval',
+      'panel.execution': 'Model and execution',
+      'panel.release': 'Cleanup and release',
+      'panel.refreshError': 'Could not refresh status. Try again.',
       'nav': 'Workspace superagent',
       'title': 'Workspace superagent',
-      'intro': 'Bind DSH workspaces to Git repositories and IM bots. Git events start a new Session that opens a pull request; merging stays with a human.',
       'status.title': 'Status',
       'status.ready': 'Service ready',
       'status.notReady': 'Service not ready',
@@ -246,16 +278,13 @@ window.__ModuleLoader__.load({
       'status.platform.dingtalk': 'DingTalk',
       'status.platform.ilink': 'WeChat iLink',
       'status.workspaceRuns': 'Active {active} · Queued {queued}',
-      'status.waiting': 'Waiting tickets',
       'status.needsHuman': 'Needs a human',
       'status.requeue': 'Requeue',
       'status.requeueNeedsHuman': 'This ticket needs a human to verify its side effects on the platform. Requeue it now?',
       'status.requeueFailed': 'Could not requeue: {message}',
-      'status.awaitingApproval': 'External Issues awaiting approval',
       'status.approve': 'Approve development',
       'status.reject': 'Reject',
       'status.approvalFailed': 'Approval action failed: {message}',
-      'status.approvalAuthor': 'Author',
       'status.approvalNoTriage': 'No triage conclusion yet',
       'status.approvalIssue': 'View Issue',
       'status.rejectConfirm': 'Reject development of this Issue? A later comment or reopen will only run another read-only triage.',
@@ -264,7 +293,7 @@ window.__ModuleLoader__.load({
       'tab.workspaces': 'Workspaces',
       'tab.settings': 'Settings',
       'update.title': 'Plugin update',
-      'update.hint': 'Checks the Git repository this plugin was installed from for a newer commit, or the npm registry for a newer version; updating refreshes the plugin in the profile and reloads it.',
+      'update.hint': 'Check the installation source for updates. Upgrading reloads the plugin.',
       'update.current': 'Current commit',
       'update.latest': 'Latest commit',
       'update.currentVersion': 'Current version',
@@ -294,14 +323,15 @@ window.__ModuleLoader__.load({
       'retry': 'Try again',
       'readOnly': 'Configuration cannot be saved in this profile (no configuration editor, or a higher layer pins this plugin).',
       'poll.title': 'Git event polling',
-      'poll.hint': 'The plugin polls the Git platform API itself; no inbound callback is needed. Interval is in milliseconds; 0 disables polling.',
+      'poll.hint': 'Check the Git platform for new events. Set the interval to 0 to turn polling off.',
       'poll.interval': 'Poll interval (ms)',
       'poll.intervalInvalid': 'Enter a whole number >= 0.',
       'autoArchive.title': 'Automatic archiving',
-      'autoArchive.hint': 'Off by default. When checked, the plugin checks once an hour and archives its Sessions whose last activity is more than 24 hours ago. Sessions created by a human in the GUI and Sessions with an active turn are never archived. Archiving only writes the DSH archive marker; logs and messages stay, and the Session can be unarchived manually from the archive list. Disposing a Session after its turn is not archiving; it stays unarchived.',
-      'autoArchive.enable': 'Archive Sessions idle for more than 24 hours (checked hourly)',
+      'autoArchive.hint': 'Checks hourly for plugin sessions idle for over 24 hours. Messages and logs are retained. You can unarchive sessions at any time.',
+      'autoArchive.enable': 'Archive idle sessions automatically',
       'prompts.title': 'Prompts',
-      'prompts.hint': 'The page shows the effective prompt (the built-in default is filled in when unset). Changes take effect on save; clearing it falls back to the built-in default. The prompt follows what this Session is asked to do: answer an IM message, do a Run\'s work or review a PR. Placeholders: {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}; IM also has {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}.',
+      'prompts.variables': 'Available placeholders',
+      'prompts.hint': 'Edit the prompt for each task type and save to apply. Clear the text to restore the default.',
       'prompts.worker': 'Worker prompt',
       'prompts.workerHint': 'The instruction part for a work Run (Issue or internal PR).',
       'prompts.review': 'Review prompt',
@@ -422,7 +452,7 @@ window.__ModuleLoader__.load({
       'credential.configured': 'Configured',
       'credential.missing': 'Not configured',
       'credential.source': 'Source: {source}',
-      'save.dirty': 'You have unsaved changes.',
+      'save.dirty': 'Saving these changes restarts the plugin.',
       'save.clean': 'Configuration saved.',
       'save.save': 'Save',
       'save.saving': 'Saving and restarting the plugin…',
@@ -432,79 +462,144 @@ window.__ModuleLoader__.load({
       'save.invalid': 'The configuration did not pass validation:',
       'save.reload': 'Reload',
       'path.invalid': 'A path must start with /.',
-      'general.pathHint': 'Saving restarts the plugin; runs in progress recover through the normal recovery path.',
+      'general.pathHint': 'Saving restarts the plugin. Active runs follow the normal recovery process.',
     }
 
     const css = `
-      .wsa-main { box-sizing: border-box; flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
-      .wsa-main .wsa-page { box-sizing: border-box; margin: 0 auto; padding: 28px clamp(24px, 4vw, 48px) 48px; }
-      .wsa-page { display: flex; flex-direction: column; gap: 20px; max-width: 780px; color: var(--dsw-alias-label-primary); }
-      .wsa-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-      .wsa-toolbar { display: flex; align-items: center; gap: 8px; flex: none; }
-      .wsa-tabs { display: flex; gap: 20px; padding: 0; margin: 0; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }
-      .wsa-tab { appearance: none; border: none; background: none; padding: 6px 0 8px; margin-bottom: -0.5px; cursor: pointer;
-        font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); border-bottom: 2px solid transparent; }
-      .wsa-tab:hover { color: var(--dsw-alias-label-primary); }
-      .wsa-tab[aria-selected='true'] { color: var(--dsw-alias-label-primary); font-weight: 500; border-bottom-color: var(--dsw-alias-brand-primary); }
-      .wsa-tab:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-      .wsa-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }
-      .wsa-intro { margin: 4px 0 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-tertiary); }
-      .wsa-section { display: flex; flex-direction: column; gap: 12px; }
-      .wsa-heading { margin: 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-secondary); }
-      .wsa-hint { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
-      .wsa-card { border: 0.5px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-settings-card-fill); border-radius: var(--dsw-radius-xl); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
-      .wsa-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
-      .wsa-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-      .wsa-field-wide { grid-column: 1 / -1; }
-      .wsa-label { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
-      .wsa-input, .wsa-select { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 10px;
-        border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-sm, 8px); outline: none; background: var(--dsw-alias-bg-layer-1);
-        color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; }
-      .wsa-input:focus-visible, .wsa-select:focus-visible { box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
-      .wsa-input[aria-invalid='true'] { border-color: var(--dsw-alias-state-error-primary); }
-      .wsa-textarea { height: auto; min-height: 76px; padding: 8px 10px; resize: vertical; font-family: var(--dsw-font-mono, ui-monospace, monospace); font-size: 12px; line-height: 18px; }
-      .wsa-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
-      .wsa-check input { width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); }
+      .wsa-main { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; container-type: inline-size;
+        background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: 14px/22px var(--dsw-font-family, sans-serif); }
+      .wsa-page, .wsa-page * { box-sizing: border-box; }
+      .wsa-page [hidden] { display: none; }
+      .wsa-page { display: flex; flex-direction: column; gap: 20px; padding-bottom: 48px; }
+      .wsa-page > :not(.wsa-header) { width: min(960px, 100% - 40px); margin-inline: auto; min-width: 0; }
+      .wsa-page :is(button,input,textarea,select) { font-family: inherit; }
+      .wsa-page :is(button,summary,select):not(:disabled) { cursor: pointer; }
+      .wsa-page :is(button,summary,a):focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+      .wsa-page svg { flex: none; }
+      .wsa-header { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between;
+        gap: 12px; min-height: 52px; padding: 8px 16px 8px 20px; background: var(--dsw-alias-bg-base); border-bottom: .5px solid var(--dsw-alias-border-l3); }
+      :is([data-platform='darwin'][data-sidebar-collapsed], [data-platform='darwin'] [data-sidebar-collapsed]) .wsa-header { padding-inline-start: calc(var(--dsh-frame-leading-clearance, 0px) + 8px); }
+      .wsa-tabs, .wsa-toolbar, .wsa-decisions, .wsa-health, .wsa-meta, .wsa-cap, .wsa-line, .wsa-summary, .wsa-summary span, .wsa-bots > span { display: flex; align-items: center; gap: 6px; }
+      .wsa-tabs { gap: 22px; margin-left: -6px; }
+      .wsa-tab { position: relative; flex: none; border: none; padding: 0 6px; height: 36px; min-width: 44px;
+        background: transparent; color: var(--dsw-alias-label-tertiary); font-size: 15px; line-height: 22px; font-weight: 400; }
+      .wsa-tab[aria-selected=true] { color: var(--dsw-alias-label-primary); font-weight: 500; }
+      .wsa-tab[aria-selected=true]::after { content: ''; position: absolute; inset: auto 0 -8px; height: 2px; background: currentColor; }
+      .wsa-toolbar { gap: 12px; }
+      .wsa-toolbar .wsa-refresh { padding: 0; width: 32px; }
+      .wsa-dashboard, .wsa-preferences { display: flex; flex-direction: column; gap: 24px; }
+      .wsa-summary { flex-wrap: wrap; gap: 12px 24px; min-height: 32px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-tertiary); }
+      .wsa-summary .wsa-health { margin-right: auto; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }
+      .wsa-summary strong, .wsa-count { font-weight: 500; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
+      .wsa-section, .wsa-stack, .wsa-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+      .wsa-card, .wsa-list { padding: 0 16px; background: var(--dsw-alias-settings-card-fill);
+        border: .5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l4)); border-radius: var(--dsw-radius-xl); }
+      .wsa-card { padding-block: 14px; }
+      .wsa-cap { min-height: 24px; justify-content: space-between; }
+      .wsa-heading, .wsa-cap h3 { margin: 0; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 22px; font-weight: 500; }
+      .wsa-cap h3 span { color: var(--dsw-alias-label-tertiary); font-weight: 400; padding-left: 6px; }
+      .wsa-filter { position: relative; display: flex; gap: 6px; align-items: center; padding: 3px 8px; margin-right: -8px;
+        font-size: 13px; line-height: 20px; border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-secondary); }
+      .wsa-filter select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+      .wsa-filter:focus-within { outline: 2px solid var(--dsw-alias-state-business-primary); }
+      .wsa-list > * + *, .wsa-preferences .wsa-card > .wsa-field + .wsa-field { border-top: .5px solid var(--dsw-alias-border-l2); }
+      .wsa-list article.wsa-rowhead { gap: 22px; padding-block: 14px; overflow-wrap: anywhere; }
+      .wsa-copy { flex: 1; min-width: 0; }
+      .wsa-line, .wsa-meta { flex-wrap: wrap; gap: 4px 8px; }
+      .wsa-line h4 { font-size: 14px; line-height: 22px; font-weight: 500; margin: 0; }
+      .wsa-copy p { margin: 3px 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; }
+      .wsa-meta, .wsa-bots, .wsa-columns, .wsa-hint, .wsa-rowsub, .wsa-label { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+      .wsa-meta a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+      .wsa-decisions { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+      .wsa-empty { display: flex; align-items: center; gap: 8px; color: var(--dsw-alias-label-tertiary); padding: 16px 0; margin: 0; font-size: 13px; line-height: 20px; }
+      .wsa-projects { --columns: minmax(0,1.4fr) minmax(0,1fr) 78px 78px 16px; }
+      .wsa-projects .wsa-cap, .wsa-status-workspace button { display: grid; grid-template-columns: var(--columns); align-items: center; gap: 12px; }
+      .wsa-projects .wsa-cap { padding-inline: 17px; }
+      .wsa-projects .wsa-cap h3 { margin-left: -17px; }
+      .wsa-status-workspace button { width: calc(100% + 16px); margin: 4px -8px; padding: 8px; font: inherit;
+        color: inherit; text-align: left; border: 0; border-radius: var(--dsw-radius-lg); background: transparent; }
+      .wsa-project { display: grid; grid-template-columns: 18px minmax(0,1fr); column-gap: 10px; align-items: center; min-width: 0; }
+      .wsa-project svg { grid-row: 1 / 3; color: var(--dsw-alias-label-secondary); }
+      .wsa-project > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .wsa-project .wsa-rowsub { color: var(--dsw-alias-label-primary); font-weight: 500; font-size: 14px; line-height: 22px; }
+      .wsa-bots { display: grid; gap: 4px; }
+      .wsa-count, .wsa-columns { text-align: center; }
+      .wsa-count { font-size: 14px; line-height: 22px; }
+      .wsa-count[data-empty=true], .wsa-chevron { color: var(--dsw-alias-label-tertiary); }
       .wsa-rowhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
-      .wsa-rowname { margin: 0; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 22px; font-weight: 500; }
-      .wsa-rowname-toggle { overflow: visible; }
-      .wsa-rowtoggle { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 0; border: none; background: none; height: auto;
-        color: inherit; font: inherit; text-align: left; cursor: pointer; }
-      .wsa-rowtitle { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .wsa-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-      .wsa-rowtoggle:hover:not(:disabled) { background: none; text-decoration: underline; text-underline-offset: 2px; }
-      .wsa-rowtoggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-      .wsa-chevron { flex: none; width: 12px; font-size: 11px; line-height: 22px; color: var(--dsw-alias-label-tertiary); }
-      .wsa-stack { display: flex; flex-direction: column; gap: 12px; }
-      .wsa-stack[hidden] { display: none; }
+      .wsa-rowname { margin: 0; flex: 1; min-width: 0; font-size: 14px; line-height: 22px; font-weight: 500; }
+      .wsa-rowtoggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; border: none; background: none;
+        color: inherit; font: inherit; text-align: left; scroll-margin-top: 80px; min-height: 28px; }
+      .wsa-rowtitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wsa-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .wsa-hint { margin: 0; }
+      .wsa-stack, .wsa-config .wsa-grid { gap: 14px 20px; }
+      .wsa-config details, .wsa-config .wsa-stack > .wsa-section { border-top: .5px solid var(--dsw-alias-border-l2); padding-top: 12px; }
+      .wsa-config summary { display: flex; align-items: center; gap: 8px; list-style: none; font-size: 14px; line-height: 22px; }
+      .wsa-config summary::-webkit-details-marker { display: none; }
+      .wsa-config details[open] summary { margin-bottom: 14px; }
+      .wsa-config details[open] summary svg { transform: rotate(90deg); }
+      .wsa-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 16px; }
+      .wsa-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+      .wsa-field-wide { grid-column: 1/-1; }
+      .wsa-label { color: var(--dsw-alias-label-secondary); }
+      .wsa-input, .wsa-select { width: 100%; min-width: 0; height: 32px; padding: 0 8px; border: .5px solid var(--dsw-alias-border-l4);
+        border-radius: var(--dsw-radius-md); outline: none; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }
+      .wsa-select { height: 36px; }
+      .wsa-input:focus, .wsa-select:focus { border-color: var(--dsw-alias-state-business-primary); }
+      .wsa-input[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }
+      .wsa-page .wsa-textarea { height: auto; min-height: 96px; padding: 8px 10px; resize: vertical; font: 13px/20px var(--ds-font-family-code, monospace); }
+      .wsa-check { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; font-size: 14px; line-height: 22px; }
+      .wsa-preferences .wsa-card > .wsa-field + .wsa-field { padding-top: 10px; }
+      .wsa-poll .wsa-grid { display: block; }
+      .wsa-poll .wsa-field { display: grid; grid-template-columns: 1fr minmax(90px, 24%); align-items: center; }
+      .wsa-poll .wsa-label { font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); }
+      .wsa-poll .wsa-error { grid-column: 1/-1; }
+      .wsa-savebar { position: sticky; z-index: 2; bottom: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 0;
+        border-top: .5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); }
+      .wsa-savebar .wsa-hint { margin-right: auto; }
+      .wsa-page .wsa-danger { color: var(--dsw-alias-state-error-primary); }
+      @media (hover: hover) {
+        .wsa-tab:hover, .wsa-meta a:hover { color: var(--dsw-alias-label-primary); }
+        .wsa-status-workspace button:hover:not(:disabled), .wsa-filter:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      }
+      @media (pointer: coarse) { .wsa-input, .wsa-select, .wsa-filter select, .wsa-page .wsa-textarea { font-size: 16px; line-height: 24px; } }
+      @container (max-width: 760px) {
+        .wsa-summary { gap: 6px 16px; }
+        .wsa-summary .wsa-health { width: 100%; }
+        .wsa-projects { --columns: minmax(0, 1fr) 58px 58px 14px; }
+        .wsa-bots { grid-row: 2; grid-column: 1/-1; padding-left: 28px; }
+        .wsa-projects .wsa-cap, .wsa-status-workspace button { gap: 4px; }
+        .wsa-bot-label { display: none; }
+        .wsa-grid { grid-template-columns: minmax(0,1fr); }
+        .wsa-list article.wsa-rowhead { flex-direction: column; align-items: stretch; gap: 10px; }
+        .wsa-tabs { gap: 12px; }
+        .wsa-header { padding-inline: 14px; }
+        .wsa-toolbar { gap: 4px; }
+        .wsa-auth-row, .wsa-fieldhead, .wsa-card .wsa-rowhead { flex-wrap: wrap; }
+      }
+      @container (max-width: 520px) {
+        .wsa-page > :not(.wsa-header) { width: calc(100% - 28px); }
+        .wsa-page .wsa-add { width: 32px; padding: 0; }
+        .wsa-add-label { display: none; }
+        .wsa-tabs { gap: 6px; }
+        .wsa-tabs button { font-size: 14px; line-height: 20px; padding: 0 4px; }
+        .wsa-projects { --columns: minmax(0, 1fr) 46px 46px 12px; }
+        .wsa-card, .wsa-list { padding-inline: 12px; }
+        .wsa-projects .wsa-cap { padding-inline: 13px; }
+        .wsa-projects .wsa-cap h3 { margin-left: -13px; }
+        .wsa-summary { font-size: 12px; line-height: 18px; gap: 6px 12px; }
+        .wsa-summary span { gap: 4px; }
+      }
       .wsa-update-info { display: flex; flex-direction: column; gap: 6px; }
-      .wsa-update-notes { margin: 0; padding: 8px 10px; border-radius: var(--dsw-radius-md, 10px); border: 0.5px solid var(--dsw-alias-border-l3);
+      .wsa-update-notes { margin: 0; padding: 8px 10px; border-radius: var(--dsw-radius-md); border: 0.5px solid var(--dsw-alias-border-l3);
         background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere;
         max-height: 260px; overflow: auto; }
-      .wsa-rowsub { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
-      .wsa-status-workspace { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 0.5px solid var(--dsw-alias-border-l3); }
-      .wsa-status-workspace:first-child { padding-top: 0; border-top: none; }
-      .wsa-btn { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; border-radius: var(--dsw-radius-md, 10px);
-        border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; white-space: nowrap; }
-      .wsa-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
-      .wsa-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-      .wsa-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
-      .wsa-btn-primary { border-color: transparent; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-on-color); }
-      .wsa-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
-      .wsa-btn-danger { color: var(--dsw-alias-state-error-primary); }
-      .wsa-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
-      .wsa-savebar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-        padding: 12px 0; background: var(--dsw-alias-bg-base); border-top: 0.5px solid var(--dsw-alias-border-l2); }
-      .wsa-savebar .wsa-hint { margin-right: auto; }
       .wsa-error { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
-      .wsa-notice { margin: 0; padding: 8px 12px; border-radius: var(--dsw-radius-md, 10px); font-size: 13px; line-height: 20px;
+      .wsa-notice { margin: 0; padding: 8px 12px; border-radius: var(--dsw-radius-md); font-size: 13px; line-height: 20px;
         background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); overflow-wrap: anywhere; }
       .wsa-notice-error { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); color: var(--dsw-alias-state-error-primary); }
       .wsa-issues { margin: 0; padding-left: 20px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary); }
-      .wsa-stats { display: flex; flex-wrap: wrap; gap: 8px 20px; }
-      .wsa-stat { display: flex; flex-direction: column; gap: 2px; min-width: 92px; }
-      .wsa-stat-label { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
-      .wsa-stat-value { font-size: 16px; line-height: 24px; font-weight: 500; font-variant-numeric: tabular-nums; }
       .wsa-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; }
       .wsa-dot-ok { background: var(--dsw-alias-state-success-primary); }
       .wsa-dot-missing { background: var(--dsw-alias-state-error-primary); }
@@ -513,9 +608,8 @@ window.__ModuleLoader__.load({
       .wsa-prompt-tools { display: flex; justify-content: flex-end; }
       .wsa-auth-row { display: flex; align-items: center; gap: 8px; }
       .wsa-auth-row .wsa-input { flex: 1 1 auto; width: auto; min-width: 0; }
-      .wsa-ilink-qr-image { display: block; width: 220px; height: 220px; border-radius: var(--dsw-radius-md, 10px); background: #fff; padding: 6px; box-sizing: border-box; }
+      .wsa-ilink-qr-image { display: block; width: 220px; height: 220px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-label-on-color); padding: 6px; box-sizing: border-box; }
       .wsa-ilink-qr-link a { color: var(--dsw-alias-brand-primary); overflow-wrap: anywhere; }
-      @media (max-width: 640px) { .wsa-grid { grid-template-columns: minmax(0, 1fr); } }
     `
 
     function makeId(prefix, ...parts) {
@@ -737,10 +831,10 @@ window.__ModuleLoader__.load({
         : option(item))))
     }
 
-    function checkboxInput(id, checked, onChange, label) {
-      return h('label', { className: 'wsa-check', htmlFor: id },
-        h('input', { id, type: 'checkbox', checked, onChange: (event) => onChange(event.currentTarget.checked) }),
+    function switchRow(id, checked, onChange, label) {
+      return h('div', { className: 'wsa-check', id },
         h('span', null, label),
+        h(Switch, { checked, onChange, label }),
       )
     }
 
@@ -805,7 +899,7 @@ window.__ModuleLoader__.load({
               'aria-controls': panelId,
               onClick: onToggle,
             },
-              h('span', { className: 'wsa-chevron', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
+              h(expanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 14, className: 'wsa-chevron' }),
               h('span', { id: headingId, className: 'wsa-rowtitle' }, t('auth.title')),
               h('span', { className: 'wsa-sr' }, t(expanded ? 'auth.collapse' : 'auth.expand')),
             ),
@@ -817,7 +911,7 @@ window.__ModuleLoader__.load({
             h('label', { className: 'wsa-label', htmlFor: makeId(id, 'auth-code') }, t('auth.code')),
             h('div', { className: 'wsa-auth-row' },
               textInput(makeId(id, 'auth-code'), code, setCode, { placeholder: t('auth.codePlaceholder') }),
-              h('button', { id: makeId(id, 'auth-add'), type: 'button', className: 'wsa-btn wsa-btn-primary', disabled: !canManage || busy || code.trim() === '', onClick: () => { void add() } },
+              h(Button, { id: makeId(id, 'auth-add'), size: 'sm', variant: 'primary', disabled: !canManage || busy || code.trim() === '', onClick: () => { void add() } },
                 busy ? t('auth.adding') : t('auth.add')),
             ),
           ),
@@ -829,7 +923,7 @@ window.__ModuleLoader__.load({
             : grants.map(grant => h('div', { key: grant.grantId, className: 'wsa-rowhead' },
               h('span', { className: 'wsa-rowsub' },
                 `${t(grant.type === 'group' ? 'auth.type.group' : 'auth.type.user')} · ${grant.label && grant.label !== grant.targetId ? `${grant.label} (${grant.targetId})` : grant.targetId}`),
-              h('button', { type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: !canManage, onClick: () => { void remove(grant.grantId) } }, t('auth.remove')),
+              h(Button, { size: 'sm', variant: 'ghost', className: 'wsa-danger', disabled: !canManage, onClick: () => { void remove(grant.grantId) } }, t('auth.remove')),
             )),
         ),
       )
@@ -932,12 +1026,12 @@ window.__ModuleLoader__.load({
       const status = session?.status
       return h('div', { className: 'wsa-field wsa-field-wide wsa-ilink-qr' },
         h('div', { className: 'wsa-rowhead' },
-          h('button', {
-            id: makeId(id, 'ilinkQrStart'), type: 'button', className: 'wsa-btn wsa-btn-primary',
+          h(Button, {
+            id: makeId(id, 'ilinkQrStart'), size: 'sm', variant: 'primary',
             disabled: busy, onClick: () => { void start() },
           }, t('ilink.qrStart')),
           session && status !== 'confirmed'
-            ? h('button', { id: makeId(id, 'ilinkQrCancel'), type: 'button', className: 'wsa-btn', onClick: () => { void cancel() } }, t('ilink.qrCancel'))
+            ? h(Button, { id: makeId(id, 'ilinkQrCancel'), size: 'sm', variant: 'outline', onClick: () => { void cancel() } }, t('ilink.qrCancel'))
             : null,
         ),
         h('p', { className: 'wsa-hint' }, t('ilink.qrHint')),
@@ -953,8 +1047,8 @@ window.__ModuleLoader__.load({
         status === 'need_verifycode'
           ? h('div', { className: 'wsa-auth-row' },
             textInput(makeId(id, 'ilinkQrCode'), code, setCode, { placeholder: t('ilink.qrCodePlaceholder') }),
-            h('button', {
-              id: makeId(id, 'ilinkQrVerify'), type: 'button', className: 'wsa-btn wsa-btn-primary',
+            h(Button, {
+              id: makeId(id, 'ilinkQrVerify'), size: 'sm', variant: 'primary',
               disabled: busy || code.trim() === '', onClick: () => { void verify() },
             }, t('ilink.qrVerify')),
           )
@@ -1000,6 +1094,9 @@ window.__ModuleLoader__.load({
         const [updateError, setUpdateError] = useState(null)
         const [updateNotice, setUpdateNotice] = useState(null)
         const [tab, setTab] = useState('overview')
+        const [filter, setFilter] = useState('all')
+        const [refreshing, setRefreshing] = useState(false)
+        const [refreshFailed, setRefreshFailed] = useState(false)
         const [rowKeys, setRowKeys] = useState([])
         const [expandedRows, setExpandedRows] = useState(() => new Set())
         const [expandedAuth, setExpandedAuth] = useState(() => new Set())
@@ -1101,7 +1198,17 @@ window.__ModuleLoader__.load({
           ...current,
           workspaces: current.workspaces.map((row, i) => (i === index ? { ...row, ...patch } : row)),
         }))
+        const focusWorkspace = index => {
+          if (typeof window.requestAnimationFrame !== 'function') return
+          window.requestAnimationFrame(() => {
+            const toggle = document.getElementById(makeId(uid, 'w', index, 'toggle'))
+            toggle?.focus({ preventScroll: true })
+            toggle?.scrollIntoView({ block: 'start', container: 'nearest' })
+          })
+        }
         const addRow = () => {
+          setTab('workspaces')
+          focusWorkspace(form.workspaces.length)
           const key = nextRowKey()
           setForm(current => ({
             ...current,
@@ -1153,13 +1260,26 @@ window.__ModuleLoader__.load({
           setSaved(false)
         }
 
+        // Ticket actions must not reset edits made on another tab or advance
+        // the revision that guards those edits against concurrent changes.
+        const refreshStatus = async () => {
+          try {
+            const value = await call('describe')
+            if (!alive.current) return
+            setRefreshFailed(false)
+            setState(current => ({ ...current, status: value.status, writable: value.writable }))
+          } catch {
+            if (alive.current) setRefreshFailed(true)
+          }
+        }
+
         const requeue = async (ticketId) => {
           if (requeueing !== null) return
           setRequeueing(ticketId)
           setRequeueError(null)
           try {
             await call('requeue', { ticketId })
-            if (alive.current) await load()
+            if (alive.current) await refreshStatus()
           } catch (error) {
             if (alive.current) setRequeueError(messageOf(error))
           } finally {
@@ -1173,7 +1293,7 @@ window.__ModuleLoader__.load({
           setApprovalError(null)
           try {
             await call(action, { ticketId })
-            if (alive.current) await load()
+            if (alive.current) await refreshStatus()
           } catch (error) {
             if (alive.current) setApprovalError(messageOf(error))
           } finally {
@@ -1302,7 +1422,7 @@ window.__ModuleLoader__.load({
         if (phase === 'failed') {
           return h('div', { className: 'wsa-page' },
             h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, t('loadFailed', { message: loadError ?? '' })),
-            h('button', { type: 'button', className: 'wsa-btn', onClick: () => { setPhase('loading'); void load() } }, t('retry')),
+            h(Button, { size: 'sm', variant: 'outline', onClick: () => { setPhase('loading'); void load() } }, t('retry')),
           )
         }
         if (form === null || state === null) return null
@@ -1369,84 +1489,133 @@ window.__ModuleLoader__.load({
           botsByWorkspace.set(bot.workspaceId, list)
         }
         const botsOf = workspaceId => botsByWorkspace.get(workspaceId) ?? []
-        const statusSection = (          h('section', { className: 'wsa-section' },
-            h('h3', { className: 'wsa-heading' }, t('status.title')),
-            h('div', { className: 'wsa-card' },
-              h('p', { className: 'wsa-hint' }, status.ready ? t('status.ready') : t('status.notReady')),
-              status.ready ? h('div', { className: 'wsa-stats' },
-                h('div', { className: 'wsa-stat' },
-                  h('span', { className: 'wsa-stat-label' }, t('status.bindings')),
-                  h('span', { className: 'wsa-stat-value' }, String(enabledBindings.length)),
-                ),
-                h('div', { className: 'wsa-stat' },
-                  h('span', { className: 'wsa-stat-label' }, t('status.activeRuns')),
-                  h('span', { className: 'wsa-stat-value' }, String(status.activeRuns ?? 0)),
-                ),
-                h('div', { className: 'wsa-stat' },
-                  h('span', { className: 'wsa-stat-label' }, t('status.queuedRuns')),
-                  h('span', { className: 'wsa-stat-value' }, String(status.queuedRuns ?? 0)),
-                ),
-              ) : null,
-              enabledBindings.length > 0
-                ? h('div', { className: 'wsa-section' }, enabledBindings.map(binding => {
-                  const bots = botsOf(binding.workspaceId)
-                  return h('div', { key: binding.workspaceId, className: 'wsa-status-workspace' },
-                    h('div', { className: 'wsa-rowsub' }, `${binding.repository} · ${workspaceTitleOf(binding.workspacePath)}`),
-                    h('div', { className: 'wsa-rowsub' }, t('status.workspaceRuns', {
-                      active: binding.activeRuns ?? 0, queued: binding.queuedRuns ?? 0,
-                    })),
-                    bots.length > 0
-                      ? bots.map(bot => h('div', { key: bot.botId, className: 'wsa-rowsub' }, botLine(bot)))
-                      : h('div', { className: 'wsa-rowsub' }, t('status.noBot')),
-                  )
-                }))
-                : null,
-              status.ready && Array.isArray(status.waitingTickets) && status.waitingTickets.length > 0
-                ? h('div', { className: 'wsa-section' },
-                  h('h4', { className: 'wsa-heading' }, t('status.waiting')),
-                  requeueError ? h('p', { className: 'wsa-error', role: 'alert' }, t('status.requeueFailed', { message: requeueError })) : null,
-                  status.waitingTickets.map(ticket => h('div', { key: ticket.ticketId, className: 'wsa-rowhead' },
-                    h('span', { className: 'wsa-rowname' },
-                      `${ticket.repository} ${ticket.objectType} #${ticket.number}`
-                      + `${ticket.state === 'needs_human' ? ` · ${t('status.needsHuman')}` : ''}`
-                      + ` · ${ticket.waitReason ?? ''}`),
-                    h('button', {
-                      type: 'button', className: 'wsa-btn', disabled: requeueing !== null,
-                      onClick: () => {
-                        if (ticket.state === 'needs_human' && typeof window.confirm === 'function'
-                          && !window.confirm(t('status.requeueNeedsHuman'))) return
-                        void requeue(ticket.ticketId)
-                      },
-                    }, t('status.requeue')))))
-                : null,
-              status.ready && Array.isArray(status.awaitingApproval) && status.awaitingApproval.length > 0
-                ? h('div', { className: 'wsa-section' },
-                  h('h4', { className: 'wsa-heading' }, t('status.awaitingApproval')),
-                  approvalError ? h('p', { className: 'wsa-error', role: 'alert' }, t('status.approvalFailed', { message: approvalError })) : null,
-                  status.awaitingApproval.map(ticket => h('div', { key: ticket.ticketId, className: 'wsa-rowhead' },
-                    h('div', { className: 'wsa-rowsub', style: { flex: '1 1 auto' } },
-                      h('div', { className: 'wsa-rowname' }, `${ticket.repository} #${ticket.number} · ${ticket.title ?? ''}`),
-                      h('div', { className: 'wsa-rowsub' }, `${t('status.approvalAuthor')}: ${ticket.author || '—'}`),
-                      h('div', { className: 'wsa-rowsub' }, ticket.triage?.summary || t('status.approvalNoTriage')),
-                      ticket.url
-                        ? h('div', { className: 'wsa-rowsub' }, h('a', { href: ticket.url, target: '_blank', rel: 'noreferrer' }, t('status.approvalIssue')))
-                        : null,
-                    ),
-                    h('button', {
-                      type: 'button', className: 'wsa-btn wsa-btn-primary', disabled: approving !== null,
-                      onClick: () => { void decideApproval(ticket.ticketId, 'approve') },
-                    }, t('status.approve')),
-                    h('button', {
-                      type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: approving !== null,
-                      onClick: () => {
-                        if (typeof window.confirm === 'function' && !window.confirm(t('status.rejectConfirm'))) return
-                        void decideApproval(ticket.ticketId, 'reject')
-                      },
-                    }, t('status.reject')))))
-                : null,
+        const approvals = Array.isArray(status.awaitingApproval) ? status.awaitingApproval : []
+        const waiting = Array.isArray(status.waitingTickets) ? status.waitingTickets : []
+        const tickets = [
+          ...approvals.map(ticket => ({ ticket, kind: 'approval' })),
+          ...waiting.map(ticket => ({ ticket, kind: ticket.state === 'needs_human' ? 'human' : 'external' })),
+        ]
+        const categories = {
+          all: t('inbox.all'), approval: t('inbox.approve'),
+          human: t('status.needsHuman'), external: t('inbox.external'),
+        }
+        const visible = tickets.filter(item => filter === 'all' || item.kind === filter)
+        const busy = requeueing !== null || approving !== null || saving || refreshing
+        const renderTicket = ({ ticket, kind }) => {
+          const approval = kind === 'approval'
+          const ref = (ticket.objectType === 'pr' ? 'PR' : 'Issue') + ' #' + ticket.number
+          return h('article', { key: ticket.ticketId, className: 'wsa-rowhead' },
+            h('div', { className: 'wsa-copy' },
+              h('div', { className: 'wsa-line' },
+                h('h4', null, ticket.title || ref),
+                h(Tag, { tone: kind === 'human' ? 'warning' : approval ? 'neutral' : 'outline' }, categories[kind]),
+              ),
+              h('p', null, approval ? ticket.triage?.summary || t('status.approvalNoTriage') : ticket.waitReason),
+              h('div', { className: 'wsa-meta' },
+                h('span', null, ticket.repository),
+                approval && ticket.url
+                  ? h('a', { href: ticket.url, title: t('status.approvalIssue'), target: '_blank', rel: 'noreferrer' }, ref)
+                  : h('span', null, ref),
+                approval && ticket.author ? h('span', null, '@' + ticket.author) : null,
+              ),
             ),
-          ))
-        const pollSection = (          h('section', { className: 'wsa-section' },
+            h('div', { className: 'wsa-decisions' },
+              approval ? h(React.Fragment, null,
+                h(Button, {
+                  size: 'sm', variant: 'outline', disabled: busy || refreshFailed,
+                  onClick: () => {
+                    if (typeof window.confirm === 'function' && !window.confirm(t('status.rejectConfirm'))) return
+                    void decideApproval(ticket.ticketId, 'reject')
+                  },
+                }, t('status.reject')),
+                h(Button, {
+                  size: 'sm', variant: 'primary', disabled: busy || refreshFailed,
+                  onClick: () => { void decideApproval(ticket.ticketId, 'approve') },
+                }, t('status.approve')),
+              ) : h(Button, {
+                size: 'sm', variant: 'outline', disabled: busy || refreshFailed,
+                onClick: () => {
+                  if (kind === 'human' && typeof window.confirm === 'function'
+                    && !window.confirm(t('status.requeueNeedsHuman'))) return
+                  void requeue(ticket.ticketId)
+                },
+              }, t('status.requeue')),
+            ),
+          )
+        }
+        const renderWorkspace = binding => {
+          const bots = botsOf(binding.workspaceId)
+          const index = form.workspaces.findIndex(row => String(row.workspacePath ?? '').trim() === String(binding.workspacePath ?? '').trim())
+          const title = workspaceTitleOf(binding.workspacePath) || binding.repository || t('workspace.unnamed')
+          const runs = { active: binding.activeRuns ?? 0, queued: binding.queuedRuns ?? 0 }
+          return h('div', { key: binding.workspaceId, className: 'wsa-status-workspace' },
+            h('button', {
+              type: 'button', disabled: index < 0,
+              title: index < 0 ? binding.repository : t('panel.configure', { name: binding.repository }),
+              onClick: () => {
+                setExpandedRows(new Set([rowKeys[index]]))
+                setTab('workspaces')
+                focusWorkspace(index)
+              },
+            },
+              h('span', { className: 'wsa-project' },
+                h(IconFolderCloseRegular, { size: 18 }),
+                h('span', { className: 'wsa-rowsub' }, title),
+                h('span', { className: 'wsa-hint' }, binding.repository),
+              ),
+              h('span', { className: 'wsa-bots' }, bots.length > 0
+                ? bots.map(bot => h('span', { key: bot.botId },
+                    h(StateDot, { state: bot.status === 'running' ? 'done' : bot.status === 'failed' ? 'error'
+                      : bot.status === 'starting' ? 'ongoing' : 'idle' }),
+                    botLine(bot)))
+                : t('status.noBot')),
+              h('span', { className: 'wsa-sr' }, t('status.workspaceRuns', runs)),
+              h('span', { className: 'wsa-count', 'aria-hidden': true, 'data-empty': !runs.active }, runs.active),
+              h('span', { className: 'wsa-count', 'aria-hidden': true, 'data-empty': !runs.queued }, runs.queued),
+              index < 0 ? null : h(IconChevronRightOutlineRegular, { size: 14, className: 'wsa-chevron' }),
+            ),
+          )
+        }
+        const statusSection = !status.ready
+          ? h('p', { className: 'wsa-notice', role: 'status' }, t('status.notReady'))
+          : h('section', { className: 'wsa-dashboard', 'aria-label': t('status.title') },
+            h('div', { className: 'wsa-summary' },
+              h('div', { className: 'wsa-health' }, h(StateDot, { state: 'done' }), h('span', null, t('status.ready'))),
+              [
+                ['status.activeRuns', status.activeRuns ?? 0],
+                ['status.queuedRuns', status.queuedRuns ?? 0],
+                ['inbox.title', tickets.length],
+                ['status.bindings', enabledBindings.length],
+              ].map(([label, count]) => h('span', { key: label }, t(label), h('strong', null, count))),
+            ),
+            h('section', { className: 'wsa-section wsa-inbox' },
+              h('div', { className: 'wsa-cap' },
+                h('h3', null, t('inbox.heading'), h('span', null, visible.length)),
+                h('label', { className: 'wsa-filter' },
+                  categories[filter], h(IconChevronDownOutlineRegular, { size: 14 }),
+                  h('select', { 'aria-label': t('inbox.filter'), value: filter, onChange: e => setFilter(e.currentTarget.value) },
+                    Object.entries(categories).map(([value, label]) => h('option', { key: value, value }, label))),
+                ),
+              ),
+              requeueError ? h('p', { className: 'wsa-error', role: 'alert' }, t('status.requeueFailed', { message: requeueError })) : null,
+              approvalError ? h('p', { className: 'wsa-error', role: 'alert' }, t('status.approvalFailed', { message: approvalError })) : null,
+              h('div', { className: 'wsa-list' }, visible.length ? visible.map(renderTicket)
+                : h('div', { className: 'wsa-empty', role: 'status' },
+                    h(IconCheckCircleOutlineRegular, { size: 16 }), t(tickets.length ? 'inbox.filtered' : 'inbox.empty'))),
+            ),
+            h('section', { className: 'wsa-section wsa-projects' },
+              h('div', { className: 'wsa-cap' },
+                h('h3', null, t('panel.projects')),
+                h('span', { className: 'wsa-hint wsa-bot-label' }, t('panel.bot')),
+                h('span', { className: 'wsa-columns' }, t('status.activeRuns')),
+                h('span', { className: 'wsa-columns' }, t('status.queuedRuns')),
+              ),
+              h('div', { className: 'wsa-list' }, enabledBindings.length ? enabledBindings.map(renderWorkspace)
+                : h('p', { className: 'wsa-empty' }, t('workspaces.empty'))),
+            ),
+          )
+        const pollSection = (
+          h('section', { className: 'wsa-section wsa-poll' },
             h('h3', { className: 'wsa-heading' }, t('poll.title')),
             h('p', { className: 'wsa-hint' }, t('poll.hint')),
             h('div', { className: 'wsa-card' }, h('div', { className: 'wsa-grid' },
@@ -1460,14 +1629,16 @@ window.__ModuleLoader__.load({
               })(),
             )),
           ))
-        const autoArchiveSection = (          h('section', { className: 'wsa-section' },
+        const autoArchiveSection = (
+          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('autoArchive.title')),
             h('p', { className: 'wsa-hint' }, t('autoArchive.hint')),
             h('div', { className: 'wsa-card' },
               h('div', { className: 'wsa-field wsa-field-wide' },
-                checkboxInput(makeId(prefix, 'autoArchiveSessions'), form.autoArchiveSessions, v => updateGlobal('autoArchiveSessions', v), t('autoArchive.enable')))),
+                switchRow(makeId(prefix, 'autoArchiveSessions'), form.autoArchiveSessions, v => updateGlobal('autoArchiveSessions', v), t('autoArchive.enable')))),
           ))
-        const updateSection = (          h('section', { className: 'wsa-section' },
+        const updateSection = (
+          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('update.title')),
             h('p', { className: 'wsa-hint' }, t('update.hint')),
             h('div', { className: 'wsa-card' },
@@ -1513,12 +1684,12 @@ window.__ModuleLoader__.load({
                     ? h('p', { className: 'wsa-hint' }, t('update.checkedAt', { time: updateInfo.checkedAt }))
                     : null,
                   h('div', { className: 'wsa-rowhead' },
-                    h('button', {
-                      type: 'button', className: 'wsa-btn', disabled: updating !== null,
+                    h(Button, {
+                      size: 'sm', variant: 'outline', disabled: updating !== null,
                       onClick: () => { void checkUpdate() },
                     }, updating === 'checking' ? t('update.checking') : t('update.check')),
-                    h('button', {
-                      type: 'button', className: 'wsa-btn wsa-btn-primary',
+                    h(Button, {
+                      size: 'sm', variant: 'primary',
                       disabled: updating !== null || !updateInfo.available || dirty,
                       title: dirty ? t('update.dirty') : undefined,
                       onClick: () => { void applyUpdate() },
@@ -1529,7 +1700,8 @@ window.__ModuleLoader__.load({
               updateError ? h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, updateError) : null,
             ),
           ))
-        const promptsSection = (          h('section', { className: 'wsa-section' },
+        const promptsSection = (
+          h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('prompts.title')),
             h('p', { className: 'wsa-hint' }, t('prompts.hint')),
             h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'im'].map(role => {
@@ -1548,7 +1720,7 @@ window.__ModuleLoader__.load({
                       'aria-controls': panelId,
                       onClick: () => togglePrompt(role),
                     },
-                      h('span', { className: 'wsa-chevron', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
+                      h(expanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 14, className: 'wsa-chevron' }),
                       h('span', { className: 'wsa-rowtitle' }, t(`prompts.${role}`)),
                       h('span', { className: 'wsa-sr' }, t(expanded ? 'prompts.collapse' : 'prompts.expand')),
                     ),
@@ -1556,8 +1728,8 @@ window.__ModuleLoader__.load({
                 ),
                 h('div', { id: panelId, className: 'wsa-stack', hidden: !expanded },
                   h('div', { className: 'wsa-prompt-tools' },
-                    h('button', {
-                      id: `${id}-reset`, type: 'button', className: 'wsa-btn',
+                    h(Button, {
+                      id: `${id}-reset`, size: 'sm', variant: 'outline',
                       disabled: !writable || defaultText === '' || value === defaultText,
                       onClick: () => updatePrompt(role, defaultText),
                     }, t('prompts.reset')),
@@ -1566,11 +1738,15 @@ window.__ModuleLoader__.load({
                     placeholder: t('prompts.placeholder'), rows: 5, ariaLabel: t(`prompts.${role}`),
                   }),
                   h('p', { className: 'wsa-hint' }, t(`prompts.${role}Hint`)),
+                  h('p', { className: 'wsa-hint' }, t('prompts.variables'),
+                    ' · {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}',
+                    role === 'im' ? ' {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}' : null),
                 ),
               )
             })),
           ))
-        const workspacesSection = (          h('section', { className: 'wsa-section' },
+        const workspacesSection = (
+          h('section', { className: 'wsa-section wsa-config' },
             h('h3', { className: 'wsa-heading' }, t('workspaces.title')),
             h('p', { className: 'wsa-hint' }, t('general.pathHint')),
             catalogPhase === 'loading' ? h('p', { className: 'wsa-hint' }, t('field.modelCatalogLoading')) : null,
@@ -1656,6 +1832,11 @@ window.__ModuleLoader__.load({
               const authGrants = Array.isArray(binding?.grants) ? binding.grants : []
               const workspaceLabel = row.workspacePath === '' ? '' : workspaceTitleOf(row.workspacePath)
               const title = row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${workspaceLabel || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })
+              const detailsGroup = (label, children) => h('details', null,
+                h('summary', null, h(IconChevronRightOutlineRegular, { size: 14, className: 'wsa-chevron' }), label),
+                h('div', { className: 'wsa-grid' }, children))
+              const switchField = (name, label) => h('div', { className: 'wsa-field' },
+                switchRow(makeId(rowPrefix, name), row[name], v => updateRow(index, name, v), label))
               const pathChoices = [{ value: '', label: t('field.workspacePathPlaceholder') }, ...workspaceChoices]
               if (row.workspacePath !== '' && !workspaceTitleByPath.has(row.workspacePath)) {
                 pathChoices.push({ value: row.workspacePath, label: t('field.workspacePathMissing', { path: row.workspacePath }) })
@@ -1668,49 +1849,56 @@ window.__ModuleLoader__.load({
                       className: 'wsa-rowtoggle',
                       'aria-expanded': expanded ? 'true' : 'false',
                       'aria-controls': panelId,
+                      id: makeId(rowPrefix, 'toggle'),
                       onClick: () => toggleRow(key),
                     },
-                      h('span', { className: 'wsa-chevron', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
+                      h(expanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 14, className: 'wsa-chevron' }),
                       h('span', { className: 'wsa-rowtitle' }, title),
                       h('span', { className: 'wsa-sr' }, t(expanded ? 'workspaces.collapse' : 'workspaces.expand')),
                     ),
                   ),
-                  h('button', { type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: !writable, onClick: () => removeRow(index) }, t('workspaces.remove')),
+                  h(Button, { size: 'sm', variant: 'ghost', className: 'wsa-danger', disabled: !writable, onClick: () => removeRow(index) }, t('workspaces.remove')),
                 ),
                 h('div', { id: panelId, className: 'wsa-stack', hidden: !expanded },
                 h('div', { className: 'wsa-grid' },
                   field('workspacePath', t('field.workspacePath'), { wide: true, hint: t('field.workspacePathHint'), kind: 'select', options: pathChoices }),
                   field('repository', t('field.repository'), { hint: t('field.repositoryHint'), placeholder: 'owner/name' }),
                   field('forge', t('field.forge'), { kind: 'select', options: FORGES.map(forge => ({ value: forge, label: forge })) }),
+                  field('baseBranch', t('field.baseBranch'), {}),
                   field('host', t('field.host'), { hint: t('field.hostHint'), placeholder: 'git.example.com' }),
+                ),
+                detailsGroup(t('panel.network'), [
                   field('apiUrl', t('field.apiUrl'), { hint: t('field.apiUrlHint') }),
+                  field('tokenRef', t('field.tokenRef'), { hint: t('field.tokenRefHint'), credentialKey: 'tokenRef', kind: 'secret' }),
                   field('proxyUrl', t('field.proxy'), { hint: t('field.proxyHint'), placeholder: t('field.proxyPlaceholder') }),
                   field('proxyNoProxy', t('field.proxyNoProxy'), { hint: t('field.proxyNoProxyHint'), placeholder: t('field.proxyNoProxyPlaceholder') }),
-                  field('tokenRef', t('field.tokenRef'), { hint: t('field.tokenRefHint'), credentialKey: 'tokenRef', kind: 'secret' }),
+                ]),
+                detailsGroup(t('panel.rules'), [
                   field('triggerLabels', t('field.triggerLabels'), { hint: t('field.triggerLabelsHint') }),
                   field('allowedIdentities', t('field.allowedIdentities'), { hint: t('field.allowedIdentitiesHint') }),
+                  switchField('reviewExternalPr', t('field.reviewExternalPr')),
+                  switchField('approveExternalIssues', t('field.approveExternalIssues')),
+                  field('maxAwaitingApproval', t('field.maxAwaitingApproval'), { hint: t('field.maxAwaitingApprovalHint') }),
+                  h('p', { className: 'wsa-hint', style: { gridColumn: '1 / -1' } }, t('field.approveExternalIssuesHint')),
+                ]),
+                detailsGroup(t('panel.execution'), [
                   field('maxConcurrency', t('field.maxConcurrency'), {}),
                   field('retryLimit', t('field.retryLimit'), {}),
                   field('agentPreset', t('field.agentPreset'), { kind: 'select', options: presetChoices.map(id => ({ value: id, label: id })) }),
-                  field('baseBranch', t('field.baseBranch'), {}),
-                  field('worktreeDir', t('field.worktreeDir'), {}),
                   field('sessionTimeoutMs', t('field.sessionTimeoutMs'), { hint: t('field.sessionTimeoutMsHint') }),
+                  field('worktreeDir', t('field.worktreeDir'), {}),
+                  h('div', { className: 'wsa-field-wide' }, modelFields),
+                ]),
+                detailsGroup(t('panel.release'), [
+                  switchField('reclaimWorktrees', t('field.reclaimWorktrees')),
+                  switchField('release', t('field.release')),
                   field('releaseWindowMs', t('field.releaseWindowMs'), {}),
-                ),
-                h('div', { className: 'wsa-grid' },
-                  h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reviewExternalPr'), row.reviewExternalPr, v => updateRow(index, 'reviewExternalPr', v), t('field.reviewExternalPr'))),
-                  h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'approveExternalIssues'), row.approveExternalIssues, v => updateRow(index, 'approveExternalIssues', v), t('field.approveExternalIssues'))),
-                  field('maxAwaitingApproval', t('field.maxAwaitingApproval'), { hint: t('field.maxAwaitingApprovalHint') }),
-                  h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'reclaimWorktrees'), row.reclaimWorktrees, v => updateRow(index, 'reclaimWorktrees', v), t('field.reclaimWorktrees'))),
-                  h('div', { className: 'wsa-field' }, checkboxInput(makeId(rowPrefix, 'release'), row.release, v => updateRow(index, 'release', v), t('field.release'))),
                   h('p', { className: 'wsa-hint', style: { gridColumn: '1 / -1' } }, t('field.releaseHint')),
-                  h('p', { className: 'wsa-hint', style: { gridColumn: '1 / -1' } }, t('field.approveExternalIssuesHint')),
-                ),
-                modelFields,
+                ]),
                 h('div', { className: 'wsa-section' },
                   h('div', { className: 'wsa-rowhead' },
-                    h('div', { style: { flex: '1 1 auto' } }, checkboxInput(makeId(rowPrefix, 'bot'), row.bot, v => updateRow(index, 'bot', v), t('bot.enable'))),
-                    row.bot ? h('button', { type: 'button', className: 'wsa-btn wsa-btn-danger', disabled: !writable, onClick: () => updateRow(index, 'bot', false) }, t('field.botRemove')) : null,
+                    h('div', { style: { flex: '1 1 auto' } }, switchRow(makeId(rowPrefix, 'bot'), row.bot, v => updateRow(index, 'bot', v), t('bot.enable'))),
+                    row.bot ? h(Button, { size: 'sm', variant: 'ghost', className: 'wsa-danger', disabled: !writable, onClick: () => updateRow(index, 'bot', false) }, t('field.botRemove')) : null,
                   ),
                   h('p', { className: 'wsa-hint' }, t('bot.hint')),
                   row.bot ? h('div', { className: 'wsa-grid' },
@@ -1718,7 +1906,7 @@ window.__ModuleLoader__.load({
                     field('botPlatform', t('field.botPlatform'), { kind: 'select', options: PLATFORMS.map(p => ({ value: p, label: p })) }),
                     field('clientId', t(row.botPlatform === 'ilink' ? 'field.clientIdIlink' : 'field.clientId'), { hint: t(`field.platformHint.${row.botPlatform === 'ilink' ? 'ilink' : 'dingtalk'}`) }),
                     field('clientSecret', t(row.botPlatform === 'ilink' ? 'field.clientSecretIlink' : 'field.clientSecret'), { kind: 'secret' }),
-                    h('div', { className: 'wsa-field wsa-field-wide' }, checkboxInput(makeId(rowPrefix, 'botEnabled'), row.botEnabled, v => updateRow(index, 'botEnabled', v), t('field.botEnabled'))),
+                    h('div', { className: 'wsa-field wsa-field-wide' }, switchRow(makeId(rowPrefix, 'botEnabled'), row.botEnabled, v => updateRow(index, 'botEnabled', v), t('field.botEnabled'))),
                     row.botPlatform === 'ilink'
                       ? h(IlinkQrLogin, {
                         id: rowPrefix, call, t, alive,
@@ -1737,9 +1925,6 @@ window.__ModuleLoader__.load({
                 ),
               )
             }),
-            h('div', null,
-              h('button', { type: 'button', className: 'wsa-btn', onClick: addRow, disabled: !writable }, t('workspaces.add')),
-            ),
           ))
 
         const tabBar = h('div', { className: 'wsa-tabs', role: 'tablist', 'aria-label': t('title') },
@@ -1750,37 +1935,57 @@ window.__ModuleLoader__.load({
             className: 'wsa-tab',
             'aria-selected': tab === key ? 'true' : 'false',
             'data-tab': key,
-            onClick: () => setTab(key),
+            onClick: event => {
+              setTab(key)
+              const main = event?.currentTarget?.closest('.wsa-main')
+              if (main) main.scrollTop = 0
+            },
           }, t(`tab.${key}`))))
 
+        // Refresh only reads status when the draft is dirty or on Overview, so
+        // edits and the revision guarding them survive; a clean form is
+        // reloaded together with the model catalog.
+        const refresh = async () => {
+          setRefreshing(true)
+          setRefreshFailed(false)
+          try {
+            if (dirty || tab === 'overview') await refreshStatus()
+            else { await load(); await loadCatalog() }
+          } finally {
+            if (alive.current) setRefreshing(false)
+          }
+        }
         const page = h('div', { className: 'wsa-page' },
           h('header', { className: 'wsa-header' },
-            h('div', null,
-              h('h2', { className: 'wsa-title' }, t('title')),
-              h('p', { className: 'wsa-intro' }, t('intro')),
-            ),
+            h('h2', { className: 'wsa-sr' }, t('title')),
+            tabBar,
             h('div', { className: 'wsa-toolbar' },
-              h('button', { type: 'button', className: 'wsa-btn', disabled: saving, onClick: () => { void load(); void loadCatalog() } }, t('refresh')),
+              h(Button, { variant: 'ghost', className: 'wsa-refresh', disabled: busy, onClick: refresh,
+                title: t('refresh'), 'aria-label': t('refresh'), 'aria-busy': refreshing },
+                h(IconRefreshOutlineRegular, { size: 18 })),
+              tab !== 'settings' ? h(Button, { variant: 'outline', className: 'wsa-add',
+                title: t('workspaces.add'), 'aria-label': t('workspaces.add'), onClick: addRow, disabled: !writable || busy },
+                h(IconPlusOutlineRegular, { size: 16 }), h('span', { className: 'wsa-add-label' }, t('workspaces.add'))) : null,
             ),
           ),
+          refreshFailed ? h('p', { className: 'wsa-error', role: 'alert' }, t('panel.refreshError')) : null,
           !writable ? h('p', { className: 'wsa-notice', role: 'status' }, t('readOnly')) : null,
           saved ? h('p', { className: 'wsa-notice', role: 'status' }, t('save.saved')) : null,
           saveError ? h('div', { className: 'wsa-notice wsa-notice-error', role: 'alert' },
             h('p', { style: { margin: 0 } }, saveError.code === 'superagent/invalid-config' ? t('save.invalid') : t('save.failed', { message: messageOf(saveError) })),
             issueMessages.length > 0 ? h('ul', { className: 'wsa-issues' }, issueMessages.map((message, i) => h('li', { key: i }, message))) : null,
             saveError.code === 'superagent/config-conflict'
-              ? h('button', { type: 'button', className: 'wsa-btn', style: { marginTop: 8 }, onClick: () => { setPhase('loading'); void load() } }, t('save.reload'))
+              ? h(Button, { size: 'sm', variant: 'outline', style: { marginTop: 8 }, onClick: () => { setPhase('loading'); void load() } }, t('save.reload'))
               : null,
           ) : null,
-          tabBar,
           tab === 'overview' ? statusSection : null,
           tab === 'workspaces' ? workspacesSection : null,
           tab === 'settings'
-            ? h(React.Fragment, null, updateSection, pollSection, autoArchiveSection, promptsSection) : null,
-          h('div', { className: 'wsa-savebar' },
+            ? h('div', { className: 'wsa-preferences' }, pollSection, autoArchiveSection, promptsSection, updateSection) : null,
+          h('div', { className: 'wsa-savebar', hidden: !dirty && !saving },
             h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
-            h('button', { type: 'button', className: 'wsa-btn', disabled: !dirty || saving, onClick: discard }, t('save.discard')),
-            h('button', { type: 'button', className: 'wsa-btn wsa-btn-primary', disabled: !writable || !dirty || saving, onClick: () => { void save() } },
+            h(Button, { size: 'sm', variant: 'outline', disabled: !dirty || saving, onClick: discard }, t('save.discard')),
+            h(Button, { size: 'sm', variant: 'primary', disabled: !writable || !dirty || busy, onClick: () => { void save() } },
               saving ? t('save.saving') : t('save.save')),
           ),
         )

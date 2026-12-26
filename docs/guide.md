@@ -6,7 +6,7 @@
 
 将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Run 和待人工评审的 Pull Request。
 
-这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.2.2-rc.1 <0.5.0-0`（当前开发与运行宿主为 0.4.0-alpha.1）。一个 DSH 工作区对应一个 Git 项目：每个 IM 对话（工作区 × 机器人 × 会话）长期复用一个 Session，每条消息恢复它、本轮结束后只销毁 Agent；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
+这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.3.0-rc.1 <0.5.0-0`（当前开发与运行宿主为 0.4.0-alpha.1）。一个 DSH 工作区对应一个 Git 项目：每个 IM 对话（工作区 × 机器人 × 会话）长期复用一个 Session，每条消息恢复它、本轮结束后只销毁 Agent；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
 
 核心流程与能力：
 
@@ -33,7 +33,7 @@ plugin_manager install_bundle({ target: "@yakumioto/dsh-workspace-superagent" })
 
 profile 会以包名 `@yakumioto/dsh-workspace-superagent` 记录一个 npm 依赖；DSH 插件页和插件市场用语义化版本（如 `0.10.0 → 0.11.0`）显示更新。
 
-`package.json` 的 `engines.dsh` 声明支持的 DSH 宿主范围为 `>=0.2.2-rc.1 <0.5.0-0`。DSH 在安装和加载插件时按含预发布版本的语义化版本比较校验该范围，不满足的宿主会拒绝加载。声明了 `engines.dsh` 后，DSH 只依据该范围判断兼容性，忽略 `peerDependencies` 中的 `@deepseek-ai/dsh-*` 项；`@deepseek-ai/schemastery` 的 peer 声明不受影响。
+`package.json` 的 `engines.dsh` 声明支持的 DSH 宿主范围为 `>=0.3.0-rc.1 <0.5.0-0`；0.3.0 之前的宿主已不再支持，因为客户端页面使用 DSH 的客户端 UI primitives（从 0.2.3-alpha.3 起才作为客户端模块提供，见 ADR 0027）。DSH 在安装和加载插件时按含预发布版本的语义化版本比较校验该范围，不满足的宿主会拒绝加载。声明了 `engines.dsh` 后，DSH 只依据该范围判断兼容性，忽略 `peerDependencies` 中的 `@deepseek-ai/dsh-*` 项；`@deepseek-ai/schemastery` 的 peer 声明不受影响。
 
 也可以从 GitHub 源码安装（始终取默认分支最新提交；版本与 `VERSION` 一致，但更新列表显示 commit hash 而不是版本号）：
 
@@ -122,7 +122,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
 
 `approveExternalIssues` 默认 `true`：**升级后默认行为会变化**——创建者不是仓库 owner/maintainer 的外部 Issue 不再直接启动 work Run，而是先做一次只读分诊并停在 `awaiting_approval`，等操作者在配置页点击「批准开发」后才启动。设为 `false` 恢复旧行为（外部 Issue 直接进入 work Run，与 base v0.31.0 及以前一致）。`maxAwaitingApproval` 默认 `20`：某工作区里 `awaiting_approval` 的 Issue 达到这个数量后，新的外部 Issue 不再启动分诊 Run（分诊本身也要消耗一次 LLM 调用），直到有 Issue 被批准或拒绝；`0` 表示不限制。详见「外部 Issue 分诊与审批」。
 
-`autoArchiveSessions` 是可选的自动归档开关，默认 `false`（配置页为不勾选的复选框）。关闭时插件不注册任何归档定时器、不调用归档；开启后插件每小时检测一次，把本插件创建且最后活动时间距今超过 24 小时的 Session 归档（见「自动归档（可选）」）。
+`autoArchiveSessions` 是可选的自动归档开关，默认 `false`（配置页为默认关闭的开关）。关闭时插件不注册任何归档定时器、不调用归档；开启后插件每小时检测一次，把本插件创建且最后活动时间距今超过 24 小时的 Session 归档（见「自动归档（可选）」）。
 
 一个工作区最多绑定一个机器人。机器人凭据直接存放在 bot 配置的 `clientId` / `clientSecret` 字段中；仍使用旧字段名 `clientIdRef` / `clientSecretRef` 的现有配置会按值读取，无需迁移。机器人凭据不会进入 ticket、日志或模型上下文（对外传递时经过 `redact`）。Git/forge 的凭据引用（`tokenRef`、`webhookSecretRef`、`webhookSigningTokenRef`）仍通过 `ctx.credentials` 解析（找不到时回退到环境变量）。其中 `tokenRef` 也可以是直接填写的平台令牌值（如 `glpat-…`）；凭据引用名/环境变量名仍按引用解析（解析不到时不发送令牌），其余非空值作为直接令牌使用。配置页的 `tokenRef` 是密码输入框，直接令牌在 describe 响应与页面上只返回脱敏预览（沿用 `redact`，如 `glpat-***`）；未修改直接保存该预览会保留原令牌。
 
@@ -186,7 +186,7 @@ IM 对话的 Session 回答问题、搜索/读取 Issue、创建 Issue（`supera
 - 直接进入 work Run：`source.kind === 'im'`（IM 授权用户通过会话创建）、`source.kind === 'agent'`（插件或 Worker 创建）、创建者是仓库 owner/maintainer 的外部 Issue（`source.trusted === true`），以及已有 work Run 的旧 Ticket。平台判定：GitHub 用 Issue 的 `author_association`（`OWNER` / `MEMBER` / `COLLABORATOR` 可信，`CONTRIBUTOR` / `NONE` 等外部）；GitLab 查项目成员 `access_level >= 30`（Developer 及以上）；Gitea 查仓库 owner 或 collaborator 权限（`write` / `admin`）；拿不到成员信息、查询失败或 404 一律按外部处理。判定结果随快照记在 `ticket.source.trusted`，并缓存作者查询结果。
 - 其余外部 Issue 不启动 work Run：第一次触发只创建一个 `purpose: 'triage'` 的只读分诊 Run——没有分支、没有开发 worktree，只用一份 detached 的 base 分支快照（`.worktrees/base-<commit>`，与 IM 快照相同，结束即释放）读代码；提示词（`prompts.triage`）要求它读 Issue 标题/正文/评论，判断是否明确可执行、缺什么信息、大致影响范围并写一段给作者的回复。
 - 分诊结束后，插件从 Run 报告生成一条 Issue 评论（CallIntent `superagent_triage_comment`，结论与回复文本相同的评论只发一次，其 `commentId` 用于 `self-event` 回显抑制，不会被轮询当成新事件再次触发），把结论（`verdict` / `summary` / 评论 id 与链接）记在 Ticket 的 `triage` 上，Ticket 进入 **`awaiting_approval`**。分诊 Run 失败、中断或没有报告时 Ticket 进入 `needs_human`（不消耗 work 的重试次数），操作者「重新排队」会再跑一次只读分诊。
-- `awaiting_approval` 期间 Issue 上的普通评论、编辑、标签事件既不启动 work Run，也不重复分诊刷评论。配置页「待审批的外部 Issue」区域列出标题、作者、分诊结论与 Issue 链接，提供「批准开发」「拒绝」按钮（管理 RPC `approve` / `reject`，`{ ticketId }`）。**批准**（`approve`）把 Ticket 置回 `tracking`、写入 `approval.at`，并在 Issue 分支（`agent/issue-<N>`）上创建 work Run——分支和 worktree 只在批准之后才创建；**拒绝**（`reject`）进入 `rejected`，之后不会再自动启动 work Run。
+- `awaiting_approval` 期间 Issue 上的普通评论、编辑、标签事件既不启动 work Run，也不重复分诊刷评论。配置页总览的「待办事项」列表（类型为「待审批」）列出标题、作者、分诊结论与 Issue 链接，提供「批准开发」「拒绝」按钮（管理 RPC `approve` / `reject`，`{ ticketId }`）。**批准**（`approve`）把 Ticket 置回 `tracking`、写入 `approval.at`，并在 Issue 分支（`agent/issue-<N>`）上创建 work Run——分支和 worktree 只在批准之后才创建；**拒绝**（`reject`）进入 `rejected`，之后不会再自动启动 work Run。
 - **任何评论都不算批准**，无论评论者是 owner/maintainer 还是外部作者：`rejected` 或被关闭后重新打开的 Issue，评论或 reopen 只重新做一次只读分诊并回到 `awaiting_approval`，仍不建 worktree、不直接开发。已在开发中的内部 PR / Issue 上的 owner/maintainer 评论仍按原规则 steer 到运行中的 Session，与审批无关。操作者对 `needs_human` 的外部 Issue「重新排队」也只会重新分诊，不会绕过审批。
 - 分诊受资源限制：并发和排队沿用工作区 `maxConcurrency`；分诊 Run 的轮次超时取 `min(sessionTimeoutMs, 10 分钟)`（最少 1 分钟）；`maxAwaitingApproval` 限制待审批数量，达到上限后新的外部 Issue 不再分诊（`approval-limit`）；分诊失败不计入 work Run 的重试次数（`failureCount` 排除 `purpose: 'triage'`）。
 - **与 `allowedIdentities`、`triggerLabels` 的关系**：二者是准入的前置门槛，先于可信判定生效。`allowedIdentities` 非空时，不在名单里的操作者（事件 actor）使该事件直接 `actor-not-allowed`，无论是外部 Issue 还是维护者评论；`triggerLabels` 非空时，Issue 必须带有任一触发标签才可能进入分诊或 work。通过这两道门槛后，外部 Issue 得到的 run 是只读分诊，审批后才变成 work Run。`approveExternalIssues: false` 关闭审批门后，外部 Issue 恢复与维护者创建相同的直接 work 路径。
@@ -265,24 +265,24 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 
 ### 恢复
 
-启动时，停留在 `running` 的 Run 在核对未确认的 PR/评论意图后会变为 `interrupted`（ticket 变为 `needs_human`）；待处理的入站 IM 消息会被重新投递；排队的 Run 会恢复。计划内的插件停止（保存配置触发重载）打断的 Run 记为 `interruptedBy: shutdown`，下次启动在确认它没有未确认的外部动作后会自动重新排队并继续；崩溃恢复仍保持 `needs_human`。`needs_human` 的 Ticket 会出现在面板的「等待中的 Ticket」里，操作员核对平台后可以重新排队，也可以用 Issue 评论或重新打开来恢复。
+启动时，停留在 `running` 的 Run 在核对未确认的 PR/评论意图后会变为 `interrupted`（ticket 变为 `needs_human`）；待处理的入站 IM 消息会被重新投递；排队的 Run 会恢复。计划内的插件停止（保存配置触发重载）打断的 Run 记为 `interruptedBy: shutdown`，下次启动在确认它没有未确认的外部动作后会自动重新排队并继续；崩溃恢复仍保持 `needs_human`。`needs_human` 的 Ticket 会出现在面板总览的「待办事项」列表（类型为「需人工核对」）里，操作员核对平台后可以重新排队，也可以用 Issue 评论或重新打开来恢复。
 
 ### 配置页
 
-bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它把 **工作区 SuperAgent** 页面注册为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15，均使用 id `workspace-superagent`），这是唯一入口；DSH 设置页中不再有重复区块。页面显示标签栏：**总览**（服务状态、按工作区合并展示的 IM 机器人）、**工作区**（工作区卡片与添加工作区）和**设置**（插件更新、轮询间隔、自动归档与提示词）；各标签共用同一份草稿，底部保存/放弃栏始终可见；点击侧边栏入口打开时不会绑定 Session。
+bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它把 **工作区 SuperAgent** 页面注册为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15，均使用 id `workspace-superagent`），这是唯一入口；DSH 设置页中不再有重复区块。页面有吸顶页头：左侧是 **总览 / 工作区 / 设置** 三个标签页，右侧是刷新按钮与「添加工作区」按钮（设置页不显示）；各标签共用同一份草稿，底部保存/放弃栏只在有未保存修改或保存中时出现；点击侧边栏入口打开时不会绑定 Session。**总览**顶部摘要行显示就绪状态与运行中、排队中、待跟进、已绑定工作区四个计数，下面是合并的「待办事项」列表（带类型筛选：全部 / 待审批 / 需人工核对 / 等待反馈）与「工作区状态」表（每行一个已启用工作区，带工作区标题与仓库、按工作区分组的 IM 机器人与状态点、运行中/排队中计数；点击该行会跳到工作区标签并展开该卡片）。**工作区**的卡片把字段收进「网络与凭据」「触发与审批」「模型与执行」「清理与发布」四组可折叠区块；**设置**页顺序为轮询、自动归档、提示词、插件更新，提示词按角色折叠并列出可用占位符。
 
 页面功能：
 
 - 通过需要认证的 Connection RPC 通道 `/workspace-superagent-admin` 读取生效配置和已注册的工作区；
-- 显示服务状态（绑定、运行中与排队中的 Run，以及每个已启用工作区一行：仓库与工作区标题、该工作区的 Run 数、绑定的 IM 机器人 ID、平台与运行状态，未绑定时显示“未绑定 IM 机器人”）、**待审批的外部 Issue**区域（每条显示标题、作者、分诊结论摘要和 Issue 链接，并有「批准开发」「拒绝」按钮；拒绝前会二次确认）以及每个凭据引用/直接令牌是否已配置（绝不显示密钥值）；
-- 把轮询间隔、**自动归档**复选框（默认不勾选；勾选后每小时归档超过 24 小时未活动的插件 Session）、四个可编辑提示词（worker / review / triage / im）、**外部 Issue 需先分诊并审批**复选框与待审批数量上限，以及工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
+- 在总览显示就绪状态摘要（运行中、排队中、待跟进、已绑定工作区）与合并的「待办事项」列表（待审批的外部 Issue 显示标题、作者、分诊结论摘要和 Issue 链接，并有「批准开发」「拒绝」按钮，拒绝前会二次确认；`needs_human` 与等待反馈的 Ticket 显示等待原因和「重新排队」按钮，`needs_human` 需先确认）；「工作区状态」表按已启用工作区列出标题与仓库、绑定的 IM 机器人 ID/平台/运行状态（带状态点，未绑定时显示“未绑定 IM 机器人”）以及运行中/排队中计数；每个凭据引用/直接令牌是否已配置（绝不显示密钥值）；
+- 把轮询间隔、**自动归档**开关（默认关闭；勾选后每小时归档超过 24 小时未活动的插件 Session）、四个可编辑提示词（worker / review / triage / im）、**外部 Issue 需先分诊并审批**开关与待审批数量上限，以及工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
 - 每个工作区行可以从已注册 DSH Workspace 下拉列表中选择 DSH 工作区，选项以 DSH 标题标注；已保存但不再注册的路径仍保留为可选项，不会被悄悄清空；
 - 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；
 - 从 DSH 模型目录（`ctx.remote.models.catalog()`，与 DSH 自己的模型选择器相同）选择模型覆盖：一个按 provider 分组的单项下拉列表，含「跟随宿主默认」空选项（移除 `model` 键），所选模型提供推理强度时还有推理强度下拉；选择“默认”会清除 `reasoningEffort` 以使用模型默认值。已保存但不在目录中的 provider/model 仍保持选中并在保存时保留，同时给出警告；目录或某个 provider 的部分无法读取时页面会提示并保留已保存的值；
 - 用 revision 哈希保护保存操作，并显示 schema/冲突错误；
 - 在**设置**标签页的**插件更新**区块：Git 安装显示已安装与最新 commit，npm 安装显示当前与最新版本；还有最近检查时间，有可用更新时显示新版本和更新说明（Git 安装取已安装到最新 commit 之间的 GitHub Release notes，没有 Release 时使用 commit 摘要），以及**检查更新**和**立即更新**（见[更新](#更新)）；已安装新版本但仍在等待空闲窗口时会显示等待重载的状态。
 
-IM 机器人区块有明确的**移除机器人**按钮（以及绑定复选框）用于解绑。移除工作区行会在下次启动时禁用其持久绑定（ticket 与 Run 历史保留）；移除机器人会删除其持久化机器人记录及该工作区的授权和授权码，因此它会立即从概览中消失。重命名工作区的 `botId` 会替换旧的机器人记录并保留授权。在两个工作区中绑定相同 platform + `botId` 仍会被拒绝。页面不展示的字段（`ghCommand`，以及模型的 `reasoningEffort`）会保留原始行中的值。
+IM 机器人区块有明确的**移除机器人**按钮（以及绑定开关）用于解绑。移除工作区行会在下次启动时禁用其持久绑定（ticket 与 Run 历史保留）；移除机器人会删除其持久化机器人记录及该工作区的授权和授权码，因此它会立即从概览中消失。重命名工作区的 `botId` 会替换旧的机器人记录并保留授权。在两个工作区中绑定相同 platform + `botId` 仍会被拒绝。页面不展示的字段（`ghCommand`，以及模型的 `reasoningEffort`）会保留原始行中的值。
 
 保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会记为计划内停止，重启后核对副作用，无未确认的外部动作时自动继续，否则留在 `needs_human` 等人工。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`review`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、kind（`git` 或 `npm`）、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——Git 安装的 version 来自远程 `VERSION`，说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要；npm 安装的 current/latest 是版本号，version 为最新版本，说明来自对应版本的 GitHub Release notes），`checkUpdate` / `updatePlugin` 返回同样的快照；既非浮动 Git 也非 npm 版本的安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
 
@@ -344,7 +344,7 @@ npm run check   # 语法检查、单元测试与 lint
 
 CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）在所有运行中校验顶层 `VERSION` 与 `package.json` 的 `version` 一致；在 Pull Request 上还会校验 PR 的 `VERSION` 严格高于 `origin/<baseRef>:VERSION` 与最新的 `vX.Y.Z` tag（无 tag 时按 v0.0.0），不满足时失败并输出当前版本、基线版本与最新 tag，便于 `pr_check_failed` 流程的 Worker 据此修复；`release/vX.Y.Z` 版本同步分支豁免，`publish` 的 push 运行保持只做一致性校验。为此 `test` 任务以完整历史检出 PR head，并拉取 base 分支与 tags。
 
-同一个工作流还有一个 `dsh-compat` 矩阵任务，在 `ubuntu-latest` 上用 `actions/setup-node` 安装 Node 24，验证插件对 DSH `0.2.2-rc.1`、`0.2.2-rc.5`、`0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-alpha.1` 共 5 个版本的兼容性：每条版本线只测最低与最高版本，并加上当前开发与运行宿主 `0.4.0-alpha.1`。每个矩阵任务先用 `npm install -g @deepseek-ai/dsh@<version> pnpm` 从 npm 安装该精确版本的 DSH 及 `dsh plugin add` 所需的 pnpm，再通过 `DSH_COMPAT_SOURCE`、`DSH_COMPAT_LOGS` 指定检出目录与日志目录后运行 `.github/scripts/dsh-compat.sh`。该脚本校验 `dsh --version` 与矩阵版本一致，在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
+同一个工作流还有一个 `dsh-compat` 矩阵任务，在 `ubuntu-latest` 上用 `actions/setup-node` 安装 Node 24，验证插件对 DSH `0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-alpha.1` 共 3 个版本的兼容性：0.3.0 线的两端版本与当前开发与运行宿主 `0.4.0-alpha.1`。每个矩阵任务先用 `npm install -g @deepseek-ai/dsh@<version> pnpm` 从 npm 安装该精确版本的 DSH 及 `dsh plugin add` 所需的 pnpm，再通过 `DSH_COMPAT_SOURCE`、`DSH_COMPAT_LOGS` 指定检出目录与日志目录后运行 `.github/scripts/dsh-compat.sh`。该脚本校验 `dsh --version` 与矩阵版本一致，在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
 
 推送到 `main` 时，同一个工作流的 `publish` 任务在 `test` 与 `dsh-compat` 都成功后运行（Pull Request 不发布）。它先校验顶层 `VERSION` 与 `package.json` 的 `version` 一致（`npm run version:check`），再查询 npm 上是否已有同一版本：已存在则跳过，否则通过 npm Trusted Publishing（OIDC，`id-token: write`）执行 `npm publish --access public --provenance`。首次发布需要维护者完成：包在 npm 上尚不存在时无法配置 Trusted Publisher，先在本地对发布版本执行 `npm publish --access public`，再在 npmjs.com 该包的设置里登记 Trusted Publisher（仓库 `yakumioto/dsh-workspace-superagent`，工作流文件名 `ci.yml`）。之后每次合并到 `main` 且提升 `VERSION` 都会自动发布新版本；同一版本不会重复发布。插件自身的合并后发布流程照常创建 `vX.Y.Z` tag 与 GitHub Release。
 

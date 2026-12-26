@@ -60,6 +60,17 @@ test('package uses a public npm name shared by the update code, client module an
   assert.equal(lock.packages[''].name, manifest.name)
 })
 
+test('the client requires the DSH ui primitives and declares them as an injected client module', () => {
+  // The page renders Button/Switch/Tag/StateDot/icons from the DSH client
+  // primitives (ADR 0027); the module must be listed in dsh.client.inject so
+  // its immediately: true row loads before this bundle.
+  assert.match(read('client.js'), /require\('@deepseek-ai\/dsh-client-ui-primitives'\)/)
+  assert.ok(
+    Array.isArray(manifest.dsh?.client?.inject) && manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-primitives'),
+    'dsh.client.inject lists @deepseek-ai/dsh-client-ui-primitives',
+  )
+})
+
 test('engines.dsh declares the host range and covers every CI compatibility matrix version', () => {
   const range = manifest.engines?.dsh
   assert.equal(typeof range, 'string')
@@ -72,7 +83,7 @@ test('engines.dsh declares the host range and covers every CI compatibility matr
   assert.ok(matrixVersions.length > 0, 'ci.yml declares the dsh-compat matrix versions')
   assert.deepEqual(
     [...matrixVersions].sort(),
-    ['0.2.2-rc.1', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1'],
+    ['0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1'],
     'dsh-compat covers the lowest and highest DSH version of each release line plus the current host',
   )
   // DSH evaluates engines.dsh with includePrerelease: true
@@ -83,13 +94,17 @@ test('engines.dsh declares the host range and covers every CI compatibility matr
       `compat matrix DSH ${version} must satisfy engines.dsh ${range}`,
     )
   }
-  for (const version of ['0.2.2-rc.1', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1']) {
+  for (const version of ['0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1']) {
     assert.ok(
       semver.satisfies(version, range, { includePrerelease: true }),
       `verified DSH ${version} must satisfy engines.dsh ${range}`,
     )
   }
-  assert.equal(semver.satisfies('0.2.2-rc.0', range, { includePrerelease: true }), false)
+  // The client requires `@deepseek-ai/dsh-client-ui-primitives`, whose ./client
+  // module exists only from 0.2.3-alpha.3 and whose supported host floor is
+  // 0.3.0-rc.1; 0.2.2 hosts no longer load the plugin.
+  assert.equal(semver.satisfies('0.2.2-rc.5', range, { includePrerelease: true }), false)
+  assert.equal(semver.satisfies('0.2.3-alpha.3', range, { includePrerelease: true }), false)
   assert.equal(semver.satisfies('0.2.1-rc.1', range, { includePrerelease: true }), false)
   for (const version of ['0.4.0-alpha.1', '0.4.0-rc.1']) {
     assert.ok(
