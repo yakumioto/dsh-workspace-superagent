@@ -286,7 +286,7 @@ test('page loads config, edits it and saves a complete draft with its revision',
   assert.equal(saveCall.payload.config.workspaces[0].repository, 'o/r2')
   assert.equal(saveCall.payload.config.workspaces[1].workspacePath, '/tmp/w2')
   assert.equal(saveCall.payload.config.workspaces[1].repository, 'o/w2')
-  assert.equal(saveCall.payload.config.pollIntervalMs, '60000')
+  assert.equal(saveCall.payload.config.pollIntervalMs, 60000)
   assert.ok(calls.filter(call => call.endpoint === 'describe').length >= 2, 're-reads after save')
   assert.ok(findAll(tree, node => node.props?.role === 'status' && textOf(node.props.children).includes('save.saved')).length > 0)
 })
@@ -312,12 +312,12 @@ test('configuration page shows one Session timeout field with a 24-hour default 
   assert.equal(timeoutFields.length, 1, 'exactly one Session timeout field is shown')
   const fieldNode = field(tree, 0, 'sessionTimeoutMs')
   assert.ok(fieldNode)
-  assert.equal(fieldNode.props.value, '86400000')
+  assert.equal(fieldNode.props.value, '24h')
   fieldNode.props.onChange({ currentTarget: { value: '7200000' } })
   tree = await react.render(element)
   await button(tree, 'save.save').props.onClick()
   await settle()
-  assert.equal(saves.at(-1).config.workspaces[0].sessionTimeoutMs, '7200000')
+  assert.equal(saves.at(-1).config.workspaces[0].sessionTimeoutMs, 7200000)
 })
 
 test('page surfaces load failure, recovers on retry, and shows save issues', async () => {
@@ -522,7 +522,7 @@ test('the three main panel tabs share one draft and its save bar', async () => {
   await settle()
   tree = await react.render(element)
   assert.equal(saves.length, 1)
-  assert.equal(saves[0].config.pollIntervalMs, '120000')
+  assert.equal(saves[0].config.pollIntervalMs, 120000)
   assert.equal(saves[0].config.workspaces[0].repository, 'o/r2')
 })
 
@@ -2526,4 +2526,150 @@ test('a failed refresh shows an error and the next refresh clears it', async () 
   await settle()
   tree = await react.render(element)
   assert.equal(findAll(tree, node => node.props?.role === 'alert' && node.props?.className === 'wsa-error').length, 0)
+})
+
+test('duration fields show human-readable values and save readable input as milliseconds', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: 86400000, releaseWindowMs: 300000 }],
+    },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const saves = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') { saves.push(payload); return { ok: true, value: { saved: true } } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = loadedTree
+  const pollInput = () => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs'))[0]
+  assert.equal(pollInput().props.value, '1m', 'default poll interval is shown as 1m')
+  pollInput().props.onChange({ currentTarget: { value: '1h30m' } })
+  tree = await react.render(element)
+  assert.equal(pollInput().props['aria-invalid'], undefined, 'a combined duration is valid')
+  tree = await switchTab(react, element, tree, 'workspaces')
+  assert.equal(field(tree, 0, 'sessionTimeoutMs').props.value, '24h', '24 hours is shown as 24h')
+  assert.equal(field(tree, 0, 'releaseWindowMs').props.value, '5m', '5 minutes is shown as 5m')
+  field(tree, 0, 'sessionTimeoutMs').props.onChange({ currentTarget: { value: '60m' } })
+  tree = await react.render(element)
+  field(tree, 0, 'releaseWindowMs').props.onChange({ currentTarget: { value: '60s' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].config.pollIntervalMs, 90 * 60 * 1000)
+  assert.equal(saves[0].config.workspaces[0].sessionTimeoutMs, 3600000)
+  assert.equal(saves[0].config.workspaces[0].releaseWindowMs, 60000)
+})
+
+test('duration fields accept 0 and plain milliseconds and keep their special meanings', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      pollIntervalMs: 0,
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', releaseWindowMs: 0 }],
+    },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const saves = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') { saves.push(payload); return { ok: true, value: { saved: true } } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = loadedTree
+  const pollInput = () => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs'))[0]
+  assert.equal(pollInput().props.value, '0', '0 (polling off) is shown as 0')
+  pollInput().props.onChange({ currentTarget: { value: '0ms' } })
+  tree = await react.render(element)
+  assert.equal(pollInput().props['aria-invalid'], undefined)
+  tree = await switchTab(react, element, tree, 'workspaces')
+  assert.equal(field(tree, 0, 'releaseWindowMs').props.value, '0', '0 (release immediately) is shown as 0')
+  field(tree, 0, 'releaseWindowMs').props.onChange({ currentTarget: { value: '120000' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].config.pollIntervalMs, 0)
+  assert.equal(saves[0].config.workspaces[0].releaseWindowMs, 120000)
+})
+
+test('duration fields show a field-level error for invalid input and never save a wrong value', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: 3600000, releaseWindowMs: 300000 }],
+    },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const saves = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') { saves.push(payload); return { ok: true, value: { saved: true } } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loadedTree
+  const fieldError = (name) => {
+    const id = field(tree, 0, name).props.id
+    const wrapper = findAll(tree, node => node.props?.className === 'wsa-field'
+      && findAll(node, child => child.props?.id === id).length > 0)[0]
+    return findAll(wrapper, node => node.props?.className === 'wsa-error')[0]
+  }
+  for (const bad of ['abc', '10x', '', '-5s']) {
+    field(tree, 0, 'sessionTimeoutMs').props.onChange({ currentTarget: { value: bad } })
+    tree = await react.render(element)
+    assert.equal(field(tree, 0, 'sessionTimeoutMs').props['aria-invalid'], 'true', `invalid ${JSON.stringify(bad)}`)
+    assert.ok(fieldError('sessionTimeoutMs'), `field error shown for ${JSON.stringify(bad)}`)
+    assert.equal(fieldError('releaseWindowMs'), undefined, 'the error stays on its own field')
+  }
+  // sessionTimeoutMs keeps its minimum of 1 ms.
+  field(tree, 0, 'sessionTimeoutMs').props.onChange({ currentTarget: { value: '0s' } })
+  tree = await react.render(element)
+  assert.equal(field(tree, 0, 'sessionTimeoutMs').props['aria-invalid'], 'true', 'sessionTimeoutMs keeps its minimum of 1')
+  assert.ok(fieldError('sessionTimeoutMs'))
+  field(tree, 0, 'sessionTimeoutMs').props.onChange({ currentTarget: { value: '1s' } })
+  tree = await react.render(element)
+  assert.equal(field(tree, 0, 'sessionTimeoutMs').props['aria-invalid'], undefined)
+
+  // An invalid value is passed through unchanged, so the Host rejects it with
+  // a field error instead of the panel silently storing NaN or a default.
+  field(tree, 0, 'sessionTimeoutMs').props.onChange({ currentTarget: { value: 'abc' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].config.workspaces[0].sessionTimeoutMs, 'abc')
+})
+
+test('duration locale strings mention readable examples and remove the millisecond-only labels', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    for (const key of ['poll.interval', 'poll.hint', 'field.sessionTimeoutMs', 'field.sessionTimeoutMsHint', 'field.releaseWindowMs', 'field.releaseWindowMsHint', 'duration.invalid', 'duration.tooSmall']) {
+      assert.equal(typeof dict[key], 'string', key)
+      assert.notEqual(dict[key], '', key)
+    }
+  }
+  assert.ok(!zh['poll.interval'].includes('毫秒'))
+  assert.ok(!en['poll.interval'].includes('(ms)'))
+  assert.ok(!zh['field.sessionTimeoutMs'].includes('毫秒'))
+  assert.ok(!en['field.sessionTimeoutMs'].includes('(ms)'))
+  assert.ok(!zh['field.sessionTimeoutMsHint'].includes('86400000'))
+  assert.ok(!en['field.sessionTimeoutMsHint'].includes('86400000'))
+  assert.ok(zh['duration.invalid'].includes('30s'))
+  assert.ok(en['duration.invalid'].includes('30s'))
 })

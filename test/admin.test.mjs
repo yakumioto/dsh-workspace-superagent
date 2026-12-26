@@ -556,6 +556,78 @@ test('release window: default 5 minutes is dropped, a custom duration is kept, i
   )
 })
 
+test('normalizeDraft accepts human-readable durations and stores whole milliseconds', () => {
+  const next = normalizeDraft({
+    pollIntervalMs: '1m',
+    workspaces: [{
+      workspacePath: '/tmp/w1',
+      repository: 'o/r',
+      sessionTimeoutMs: '24h',
+      releaseWindowMs: '5m',
+    }],
+  }, baseConfig)
+  assert.equal(next.pollIntervalMs, 60000)
+  // 24h is the default, so it is omitted from the persisted row.
+  assert.equal('sessionTimeoutMs' in next.workspaces[0], false)
+  // 5m is also the default release window.
+  assert.equal('releaseWindowMs' in next.workspaces[0], false)
+
+  const custom = normalizeDraft({
+    pollIntervalMs: '1h30m',
+    workspaces: [{
+      workspacePath: '/tmp/w1',
+      repository: 'o/r',
+      sessionTimeoutMs: '2h',
+      releaseWindowMs: '7d',
+    }],
+  }, baseConfig)
+  assert.equal(custom.pollIntervalMs, 90 * 60 * 1000)
+  assert.equal(custom.workspaces[0].sessionTimeoutMs, 2 * 60 * 60 * 1000)
+  assert.equal(custom.workspaces[0].releaseWindowMs, 7 * 24 * 60 * 60 * 1000)
+
+  // A plain number is still milliseconds; 0 keeps its meaning.
+  const zero = normalizeDraft({
+    pollIntervalMs: '0',
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', releaseWindowMs: '0s' }],
+  }, baseConfig)
+  assert.equal(zero.pollIntervalMs, 0)
+  assert.equal(zero.workspaces[0].releaseWindowMs, 0)
+})
+
+test('normalizeDraft rejects unparseable, negative and too-small durations with field errors', () => {
+  for (const bad of ['abc', '10x', '', -1, '-5s', '1.5s']) {
+    assert.throws(
+      () => normalizeDraft({
+        pollIntervalMs: bad,
+        workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+      }, baseConfig),
+      (error) => error.code === 'superagent/invalid-config'
+        && error.details.issues.some(issue => issue.path === 'pollIntervalMs'),
+      `pollIntervalMs ${JSON.stringify(bad)}`,
+    )
+    assert.throws(
+      () => normalizeDraft({
+        workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: bad, releaseWindowMs: bad }],
+      }, baseConfig),
+      (error) => error.code === 'superagent/invalid-config'
+        && error.details.issues.some(issue => issue.path === 'workspaces.0.sessionTimeoutMs')
+        && error.details.issues.some(issue => issue.path === 'workspaces.0.releaseWindowMs'),
+      `workspace durations ${JSON.stringify(bad)}`,
+    )
+  }
+  // sessionTimeoutMs keeps its minimum of 1 ms; releaseWindowMs may be 0.
+  assert.throws(
+    () => normalizeDraft({
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: '0' }],
+    }, baseConfig),
+    (error) => error.code === 'superagent/invalid-config'
+      && error.details.issues.some(issue => issue.path === 'workspaces.0.sessionTimeoutMs'),
+  )
+  assert.equal(normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: '1ms' }],
+  }, baseConfig).workspaces[0].sessionTimeoutMs, 1)
+})
+
 test('admin rpc refuses a non-owner peer', async () => {
   const { admin } = makeAdmin()
   const rpc = createAdminRpc(admin)
