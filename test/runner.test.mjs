@@ -292,11 +292,11 @@ test('runner: a task with a target repository hint still runs in the conversatio
   assert.match(prompt, /Target repository hint from the conversation: awesome-dsh-plugin\/awesome-dsh-plugin/)
   assert.match(prompt, /not limited to this workspace's project or to the configured workspaces/)
   assert.match(prompt, /Working directory: \/repo\/.worktrees\/issue-1/)
-  assert.equal(h.sessionEntries[0]?.binding.workspaceId ?? 'w1', 'w1')
-  // The task title names the hint instead of this workspace's project (and
-  // stays within the 80-byte title budget).
-  assert.match(h.workerTitles[0].title, /^任务 · awesome-dsh-plugin\/awesome-dsh-plugin · /)
-  assert.ok(h.workerTitles[0].title.endsWith(`· ${shortHash('run-1', 4)}`))
+  assert.equal(h.sessionEntries.length, 1)
+  assert.equal(h.sessionEntries[0].binding.workspaceId, 'w1', 'the task Session is bound to the originating workspace')
+  // The title keeps this workspace's project as its object (short, truncated
+  // attributes only): a free-form hint never enters the untruncated segment.
+  assert.equal(h.workerTitles[0].title, `任务 · o/r · Update the market entry doc · ${shortHash('run-1', 4)}`)
 })
 
 test('runner: a Work Run pins danger-full-access, sets the preset, and registers the shared Git dir before releasing it', async () => {

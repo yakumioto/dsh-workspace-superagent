@@ -33,7 +33,7 @@ rule is that its Session is created in the **workspace of the conversation
 that started it** (`workspaceId = record.workspaceId`, cwd in that workspace's
 task worktree), using that workspace's preset, model, proxy, timeout and full
 tool set. `repository` is an optional hint from the instruction, recorded on
-the Task for the Run title, the prompt and the result report; the plugin
+the Task for the prompt and the result report; the plugin
 neither validates it against the configured workspaces nor rejects the
 conversation's own repository. The task may work on any repository (including
 one that is not a configured workspace), on this workspace's project, or on
