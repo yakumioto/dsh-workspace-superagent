@@ -1,4 +1,4 @@
-# ADR 0028 — Gitee platform and string Issue numbers
+# ADR 0029 — Gitee platform and string Issue numbers
 
 Date: 2026-12-26 · Status: accepted
 

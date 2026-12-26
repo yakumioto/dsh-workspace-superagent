@@ -120,6 +120,8 @@ window.__ModuleLoader__.load({
       'prompts.reviewHint': '外部 PR 审查 Run 的指令部分。',
       'prompts.triage': '分诊提示词',
       'prompts.triageHint': '外部 Issue 只读分诊 Run 的指令部分。分诊 Run 没有分支和开发 worktree，只读一份 base 分支快照；结论由插件从 report 生成一条 Issue 评论。',
+      'prompts.task': '任务提示词',
+      'prompts.taskHint': 'IM 发起的一次性任务 Run 的指令部分。任务 Run 在目标工作区自己的分支 worktree 中工作，没有平台 Ticket；结果会把报告带回原 IM 对话。',
       'prompts.im': 'IM 消息提示词',
       'prompts.imHint': 'IM 对话 Session 回答用户消息的指令部分；同一对话复用同一个 Session，历史由 DSH 原生 Session 机制保留，不再另行注入历史块。留空时的默认提示词已包含「不得修改代码或文件、用 superagent_create_issue 建单、用 superagent_update_issue 更新已有 Issue 并回复 Issue 链接」的约束；用户可发送 /new 开启全新对话。',
       'prompts.placeholder': '留空使用默认',
@@ -342,6 +344,8 @@ window.__ModuleLoader__.load({
       'prompts.reviewHint': 'The instruction part for an external-PR review Run.',
       'prompts.triage': 'Triage prompt',
       'prompts.triageHint': 'The instruction part for the read-only triage Run of an external Issue. A triage Run has no branch and no development worktree; it reads a base-branch snapshot and the plugin posts one Issue comment from its report.',
+      'prompts.task': 'Task prompt',
+      'prompts.taskHint': 'The instruction part for a one-off task Run started from IM. A task Run works in a target workspace on its own branch and has no platform Ticket; its report is delivered back to the originating IM conversation.',
       'prompts.im': 'IM message prompt',
       'prompts.imHint': 'The instruction part for the IM conversation Session answering a user message; one conversation reuses one Session, and history stays in the native DSH Session instead of an injected history block. The default used when empty forbids editing code or files and requires creating an Issue with superagent_create_issue, updating existing Issues with superagent_update_issue and replying with the Issue link; the user can send /new to start a fresh conversation.',
       'prompts.placeholder': 'Empty uses the default',
@@ -674,6 +678,7 @@ window.__ModuleLoader__.load({
           worker: promptOf('worker'),
           review: promptOf('review'),
           triage: promptOf('triage'),
+          task: promptOf('task'),
           im: promptOf('im'),
         },
         workspaces: rows.map(row => fromWorkspace(row)),
@@ -719,7 +724,7 @@ window.__ModuleLoader__.load({
 
     function toConfig(form, defaultPrompts) {
       const prompts = {}
-      for (const role of ['worker', 'review', 'triage', 'im']) {
+      for (const role of ['worker', 'review', 'triage', 'task', 'im']) {
         const value = form.prompts?.[role]
         if (typeof value !== 'string' || value.trim() === '') continue
         // The displayed default is not a custom override; omit it (and a
@@ -1718,7 +1723,7 @@ window.__ModuleLoader__.load({
           h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('prompts.title')),
             h('p', { className: 'wsa-hint' }, t('prompts.hint')),
-            h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'im'].map(role => {
+            h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'task', 'im'].map(role => {
               const id = makeId(prefix, 'prompt', role)
               const panelId = makeId(prefix, 'prompt', role, 'panel')
               const defaultText = typeof state.defaultPrompts?.[role] === 'string' ? state.defaultPrompts[role] : ''

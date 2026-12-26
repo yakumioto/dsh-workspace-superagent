@@ -470,3 +470,40 @@ function fakeSubprocess() {
     },
   }
 }
+
+test('a task worktree is kept while its task PR is open and reclaimed once it is closed or after retention', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const taskTicket = {
+      ticketId: 'task:run-task', objectType: 'pr', number: 0, repository: 'o/r',
+      labels: [], source: { kind: 'task', runId: 'run-task' },
+    }
+    const branch = 'task/abcdef12'
+    const tree = await manager.ensure(binding, taskTicket, branch, undefined)
+    await repo.runs.put('run-task', {
+      runId: 'run-task', workspaceId: binding.workspaceId, ticketId: 'task:run-task', ticketBranch: branch,
+      branch, purpose: 'task', status: 'succeeded', endedAt: new Date().toISOString(),
+      triggerEventIds: [], sessionId: '', startedAt: 't',
+    })
+    // No PR yet and the Run just ended: the scene is kept for the retention window.
+    let outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
+    assert.equal(outcome.state, 'retained')
+    assert.match(outcome.reason, /task has no PR yet/)
+    const prTicketId = `${binding.workspaceId}|o/r|pr|9`
+    await repo.tickets.put(prTicketId, {
+      ticketId: prTicketId, workspaceId: binding.workspaceId, objectType: 'pr', number: 9, repository: 'o/r',
+      state: 'tracking', externalState: 'open', branch, source: { kind: 'task', runId: 'run-task' }, labels: [], links: [],
+    })
+    outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
+    assert.equal(outcome.state, 'retained')
+    assert.match(outcome.reason, /task PR is still open/)
+    await repo.tickets.put(prTicketId, { ...repo.tickets.get(prTicketId), state: 'closed', externalState: 'merged' })
+    outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
+    assert.equal(outcome.state, 'reclaimed')
+  } finally {
+    await fixture.cleanup()
+  }
+})
