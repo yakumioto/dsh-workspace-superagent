@@ -37,7 +37,7 @@ const binding = {
 async function harness({
   purpose = 'work', proxy, sessionTimeoutMs, cancelGraceMs,
   holdTurn = false, cancelEmits = false, disposeOnDeliver = false, baseSync = null,
-  archivedSessionId = null,
+  archivedSessionId = null, taskRepository = 'o/r',
   report = { status: 'succeeded', summary: 'done' }, reviewHead = 'sha-1',
 } = {}) {
   const repo = createRepo(memoryDomain())
@@ -56,7 +56,7 @@ async function harness({
   const task = purpose === 'task'
   const taskRecord = task
     ? {
-      taskId: 'task-1', workspaceId: 'w1', repository: 'o/r', sourceWorkspaceId: 'w1',
+      taskId: 'task-1', workspaceId: 'w1', repository: taskRepository, sourceWorkspaceId: 'w1',
       conversationKey: 'w1|dingtalk|b1|dm|dm-c1', platform: 'dingtalk', botId: 'b1',
       conversationId: 'dm-c1', conversationType: 'dm', replyTarget: { kind: 'dingtalk' },
       instruction: 'Update the market entry doc\nand open a PR.', createdAt: 't', updatedAt: 't',
@@ -271,7 +271,7 @@ test('runner: a release version sync Run uses a synthetic release Ticket and the
   assert.equal(h.workerTitles[0].title, `版本 · v0.15.0 · 版本同步 · ${shortHash('run-1', 4)}`)
 })
 
-test('runner: a task Run works in the target workspace on its own branch and reports with the task prompt', async () => {
+test('runner: a task Run works in the conversation\'s workspace on its own branch and reports with the task prompt', async () => {
   const h = await harness({ purpose: 'task' })
   const status = await h.runner.execute(h.run.runId)
   assert.equal(status, 'succeeded')
@@ -282,6 +282,21 @@ test('runner: a task Run works in the target workspace on its own branch and rep
   assert.equal(h.worktreeCalls[0].branch, taskBranchFor('task-1'))
   assert.equal(h.worktreeCalls[0].ticketId, 'task:run-1')
   assert.equal(h.workerTitles[0].title, `任务 · o/r · Update the market entry doc · ${shortHash('run-1', 4)}`)
+})
+
+test('runner: a task with a target repository hint still runs in the conversation\'s workspace, and the hint is not a limit', async () => {
+  const h = await harness({ purpose: 'task', taskRepository: 'awesome-dsh-plugin/awesome-dsh-plugin' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  const prompt = h.deliveredPrompts[0]
+  assert.match(prompt, /Target repository hint from the conversation: awesome-dsh-plugin\/awesome-dsh-plugin/)
+  assert.match(prompt, /not limited to this workspace's project or to the configured workspaces/)
+  assert.match(prompt, /Working directory: \/repo\/.worktrees\/issue-1/)
+  assert.equal(h.sessionEntries[0]?.binding.workspaceId ?? 'w1', 'w1')
+  // The task title names the hint instead of this workspace's project (and
+  // stays within the 80-byte title budget).
+  assert.match(h.workerTitles[0].title, /^任务 · awesome-dsh-plugin\/awesome-dsh-plugin · /)
+  assert.ok(h.workerTitles[0].title.endsWith(`· ${shortHash('run-1', 4)}`))
 })
 
 test('runner: a Work Run pins danger-full-access, sets the preset, and registers the shared Git dir before releasing it', async () => {

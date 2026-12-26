@@ -965,7 +965,7 @@ test('a failed IM dispatch still wakes a waiter registered while its queue was b
 
 // ---- One-off tasks started from an IM conversation -------------------------
 
-test('an IM Session starts a one-off task: a task Run targets the named workspace, then its result is delivered to the originating conversation', async () => {
+test('an IM Session starts a one-off task: the task Run is created in the originating workspace, then its result is delivered to that conversation', async () => {
   const { service, created, resumed, sent, send, turnStart, turnEnd } = await makeService({
     workspaces: [
       { workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', bot: { botId: 'b1', platform: 'dingtalk', clientId: 'k', clientSecret: 's', enabled: true } },
@@ -988,20 +988,23 @@ test('an IM Session starts a one-off task: a task Run targets the named workspac
   assert.equal(started.repository, 'awesome/plugins')
   const taskRecord = service.repo.taskOf(started.taskId)
   assert.equal(taskRecord.sourceWorkspaceId, 'w1')
+  assert.equal(taskRecord.workspaceId, 'w1')
+  assert.equal(taskRecord.repository, 'awesome/plugins')
   assert.equal(taskRecord.conversationKey, 'w1|dingtalk|b1|dm|dm-c1')
-  const targetWorkspaceId = service.repo.allBindings().find(b => b.project.repository === 'awesome/plugins').workspaceId
   const run = service.repo.runOf(taskRecord.runId)
   assert.equal(run.purpose, 'task')
-  assert.equal(run.workspaceId, targetWorkspaceId)
+  assert.equal(run.workspaceId, 'w1', 'the task Session is created in the conversation\'s own workspace')
   assert.equal(run.ticketId, `task:${run.runId}`)
   assert.ok(run.branch.startsWith('task/'))
 
-  // The task Run starts in the target workspace on its own temporary Session.
+  // The task Run starts in the originating workspace on its own temporary Session.
   assert.ok(await waitFor(() => created.length === 2 && service.workspaceOfSession(created[1].id)))
   const taskSession = created[1]
   assert.notEqual(taskSession.id, imSession.id)
+  assert.equal(service.workspaceOfSession(taskSession.id)?.binding.workspaceId, 'w1')
   assert.match(taskSession.prompt, /Remove the stale note/)
   assert.match(taskSession.prompt, /one-off task/i)
+  assert.match(taskSession.prompt, /Target repository hint from the conversation: awesome\/plugins/)
   turnStart(taskSession)
   // The IM Session answers the user and ends its turn before the task finishes.
   await service.tool.reply('dingtalk|b1|m1', '好的，我在另一个仓库处理，完成后告诉你。', { agent: { id: imSession.id } })
@@ -1027,15 +1030,92 @@ test('an IM Session starts a one-off task: a task Run targets the named workspac
   turnEnd(resumed[0])
 })
 
-test('a task targeting an unconfigured repository is refused (the workspace list is the enforced gate)', async () => {
-  const { service, created, send } = await makeService()
-  await send('m1', 'hello')
+test('a task may target any repository, even one that is not a configured workspace', async () => {
+  const { service, created, send, turnStart, resumed, turnEnd } = await makeService()
+  await send('m1', '去 awesome-dsh-plugin 改条目并开 PR')
   const imSession = created[0]
-  await assert.rejects(
-    () => service.tool.startTask({ repository: 'evil/unknown', instruction: 'do something' }, { agent: { id: imSession.id } }),
-    /no configured workspace/i,
+  turnStart(imSession)
+  service.worktrees.ensure = async (binding_, ticket_, branch) => ({
+    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
+    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
+  })
+  service.worktrees.reclaimWorkspace = async () => ({})
+  const started = await service.tool.startTask(
+    { repository: 'awesome-dsh-plugin/awesome-dsh-plugin', instruction: 'Remove the stale entry and open a PR.' },
+    { agent: { id: imSession.id } },
   )
-  assert.equal(service.repo.allTasks().length, 0)
+  assert.equal(started.ok, true)
+  assert.equal(started.repository, 'awesome-dsh-plugin/awesome-dsh-plugin')
+  const taskRecord = service.repo.taskOf(started.taskId)
+  assert.equal(taskRecord.workspaceId, 'w1')
+  assert.equal(taskRecord.repository, 'awesome-dsh-plugin/awesome-dsh-plugin')
+  const run = service.repo.runOf(started.runId)
+  assert.equal(run.workspaceId, 'w1')
+  assert.ok(await waitFor(() => created.length === 2 && service.workspaceOfSession(created[1].id)))
+  const taskSession = created[1]
+  assert.equal(service.workspaceOfSession(taskSession.id)?.binding.workspaceId, 'w1')
+  assert.match(taskSession.prompt, /awesome-dsh-plugin\/awesome-dsh-plugin/)
+  turnStart(taskSession)
+  await service.tool.reply('dingtalk|b1|m1', '好的，我开始处理。', { agent: { id: imSession.id } })
+  turnEnd(imSession)
+  assert.ok(await waitFor(() => imSession.disposed))
+  // The task still reports its result back to the originating conversation.
+  await service.tool.report({ status: 'succeeded', summary: 'Entry updated; PR opened', links: ['https://example.test/pr/9'] }, { agent: { id: taskSession.id } })
+  turnEnd(taskSession)
+  assert.ok(await waitFor(() => taskSession.disposed))
+  assert.ok(await waitFor(() => resumed.length === 1))
+  assert.equal(resumed[0].id, imSession.id)
+  assert.match(resumed[0].prompt, /task you started has finished/)
+  assert.match(resumed[0].prompt, /awesome-dsh-plugin\/awesome-dsh-plugin/)
+  assert.match(resumed[0].prompt, /https:\/\/example\.test\/pr\/9/)
+})
+
+test('a task may start without a repository hint and still runs in the originating workspace', async () => {
+  const { service, created, send, turnStart } = await makeService()
+  await send('m1', '查一下线上那个服务的状态')
+  const imSession = created[0]
+  turnStart(imSession)
+  service.worktrees.ensure = async (binding_, ticket_, branch) => ({
+    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
+    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
+  })
+  service.worktrees.reclaimWorkspace = async () => ({})
+  // The repository hint is optional, and the conversation's own repository is
+  // allowed: a task is not limited by project or git repository.
+  const started = await service.tool.startTask(
+    { instruction: 'Check the service status and report back.' },
+    { agent: { id: imSession.id } },
+  )
+  assert.equal(started.ok, true)
+  assert.equal(started.repository, '')
+  const taskRecord = service.repo.taskOf(started.taskId)
+  assert.equal(taskRecord.workspaceId, 'w1')
+  assert.equal(taskRecord.repository, '')
+  // The IM prompt has no configured-repository list to offer or exclude.
+  assert.doesNotMatch(imSession.prompt, /## Task repositories/)
+  assert.doesNotMatch(imSession.prompt, /configured workspace/)
+})
+
+test('a task may target the conversation\'s own repository (a change to this project is no longer refused)', async () => {
+  const { service, created, send, turnStart } = await makeService()
+  await send('m1', '改一下本项目的 docs')
+  const imSession = created[0]
+  turnStart(imSession)
+  service.worktrees.ensure = async (binding_, ticket_, branch) => ({
+    worktreeId: `${binding_.workspaceId}|${branch}`, path: `/tmp/${binding_.workspaceId}/${branch}`,
+    baseCommit: 'b1', baseSync: { ok: true, baseBranch: 'main', commit: 'b1', fetchedAt: 't' },
+  })
+  service.worktrees.reclaimWorkspace = async () => ({})
+  const started = await service.tool.startTask(
+    { repository: 'o/r', instruction: 'Do something in this project' },
+    { agent: { id: imSession.id } },
+  )
+  assert.equal(started.ok, true)
+  const taskRecord = service.repo.taskOf(started.taskId)
+  assert.equal(taskRecord.workspaceId, 'w1')
+  assert.equal(taskRecord.repository, 'o/r')
+  assert.ok(await waitFor(() => created.length === 2 && service.workspaceOfSession(created[1].id)))
+  assert.equal(service.workspaceOfSession(created[1].id)?.binding.workspaceId, 'w1')
 })
 
 test('only an IM conversation Session may start a task; a Run-owned Session is refused', async () => {
@@ -1209,26 +1289,4 @@ test('a task interrupted by a planned plugin stop resumes once as a new Run on t
   } finally {
     await second.service.stop()
   }
-})
-
-test('a task cannot target the conversation\'s own workspace, and that repository is not offered as a task target', async () => {
-  const { service, created, sent, send, turnStart } = await makeService({
-    workspaces: [
-      { workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', bot: { botId: 'b1', platform: 'dingtalk', clientId: 'k', clientSecret: 's', enabled: true } },
-      { workspacePath: '/tmp/w2', repository: 'awesome/plugins', forge: 'github' },
-    ],
-  })
-  await send('m1', 'do something')
-  const imSession = created[0]
-  turnStart(imSession)
-  // The IM prompt offers only other configured repositories, never the
-  // conversation's own project.
-  assert.doesNotMatch(imSession.prompt, /^- o\/r$/m)
-  assert.match(imSession.prompt, /^- awesome\/plugins$/m)
-  await assert.rejects(
-    () => service.tool.startTask({ repository: 'o/r', instruction: 'change this project' }, { agent: { id: imSession.id } }),
-    /cannot be this conversation's own workspace/,
-  )
-  assert.equal(service.repo.allTasks().length, 0)
-  assert.equal(sent.length, 0)
 })

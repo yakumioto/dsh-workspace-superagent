@@ -103,17 +103,24 @@ test('default im prompt forbids editing code and requires creating an Issue inst
   assert.match(p, /superagent_create_issue/)
 })
 
-test('im prompt lists the configured repositories a one-off task can target', () => {
+test('im prompt has no configured task repository list: a task is not limited by repository', () => {
   const message = {
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
     sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
   }
-  const p = buildImPrompt(message, {}, { taskRepositories: ['o/r', 'awesome/plugins'] })
-  assert.match(p, /## Task repositories/)
-  assert.match(p, /superagent_start_task/)
-  assert.match(p, /- o\/r/)
-  assert.match(p, /- awesome\/plugins/)
-  assert.doesNotMatch(buildImPrompt(message, {}), /## Task repositories/)
+  const p = buildImPrompt(message, {})
+  assert.doesNotMatch(p, /## Task repositories/)
+  assert.doesNotMatch(p, /configured workspace/)
+  assert.match(DEFAULT_PROMPTS.im, /superagent_start_task\(instruction\)/)
+  assert.match(DEFAULT_PROMPTS.im, /not limited by project or git repository/)
+  assert.doesNotMatch(DEFAULT_PROMPTS.im, /configured workspace/)
+})
+
+test('task prompt says the task Session runs in this workspace and is not limited to a repository', () => {
+  assert.match(DEFAULT_PROMPTS.task, /one-off task started from an IM conversation in this workspace/)
+  assert.doesNotMatch(DEFAULT_PROMPTS.task, /another workspace/)
+  assert.doesNotMatch(DEFAULT_PROMPTS.task, /targets the repository above/)
+  assert.match(DEFAULT_PROMPTS.task, /not limited to this project or to any git repository/)
 })
 
 test('im prompt uses the configured template', () => {
