@@ -142,12 +142,36 @@ function stringsOf(node, out = []) {
   }
   return out
 }
-const button = (tree, label) => findAll(tree, node => node.type === 'button' && textOf(node.props.children) === label)[0]
+const button = (tree, label) => findAll(tree, node => node.type === 'button' && stringsOf(node).join('') === label)[0]
 const noopT = key => key
+
+// Minimal stand-ins for the DSH client primitives the page renders. They
+// mirror the real components' public props (Button variant/size, Switch
+// checked/label, Tag tone, StateDot state, icons size) and element shapes.
+function makePrimitives(React) {
+  const h = React.createElement
+  const Button = function Button({ variant, size, icon, children, ...rest }) {
+    return h('button', { type: 'button', 'data-variant': variant ?? 'ghost', 'data-size': size ?? 'md', ...rest }, icon ?? null, children)
+  }
+  const StateDot = ({ state, size, className }) => h('span', { className, 'data-state-dot': state, 'data-size': size })
+  const Switch = ({ checked, onChange, label, disabled, title, className, describedBy }) => h('button', {
+    type: 'button', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'aria-describedby': describedBy,
+    title, disabled, className, onClick: () => onChange(!checked),
+  })
+  const Tag = ({ tone, className, children }) => h('span', { className, 'data-tone': tone ?? 'outline' }, children)
+  const iconNames = [
+    'IconChevronDownOutlineRegular', 'IconChevronRightOutlineRegular', 'IconFolderCloseRegular',
+    'IconPlusOutlineRegular', 'IconRefreshOutlineRegular', 'IconCheckCircleOutlineRegular',
+  ]
+  const icons = {}
+  for (const name of iconNames) icons[name] = props => h('svg', { 'data-icon': name, ...props })
+  return { Button, StateDot, Switch, Tag, ...icons }
+}
 
 function makeModule(react) {
   return loaded.factory(id => {
     if (id === 'react') return react.React
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return makePrimitives(react.React)
     throw new Error(`unexpected require ${id}`)
   })
 }
@@ -344,7 +368,7 @@ test('page surfaces load failure, recovers on retry, and shows save issues', asy
   assert.ok(findAll(tree, node => textOf(node.props?.children) === 'repository is required').length > 0, 'issue message is shown')
 })
 
-test('the optional automatic-archive checkbox defaults off and saves when checked', async () => {
+test('the optional automatic-archive switch defaults off and saves when checked', async () => {
   const react = makeReact()
   const mod = makeModule(react)
   const state = {
@@ -368,13 +392,15 @@ test('the optional automatic-archive checkbox defaults off and saves when checke
   const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'settings')
   let tree = loadedTree
 
-  const checkbox = () => findAll(tree, node =>
-    node.props?.type === 'checkbox' && String(node.props?.id).endsWith('-autoArchiveSessions'))[0]
-  assert.ok(checkbox(), 'the auto-archive checkbox is shown')
-  assert.equal(checkbox().props.checked, false)
-  checkbox().props.onChange({ currentTarget: { checked: true } })
+  const row = () => byId(tree, findAll(tree, node => typeof node.props?.id === 'string'
+    && node.props.id.endsWith('-autoArchiveSessions'))[0]?.props?.id)
+  const autoArchive = () => findAll(row(), node => node.props?.role === 'switch')[0]
+  assert.ok(autoArchive(), 'the auto-archive switch is shown')
+  assert.equal(autoArchive().props['aria-checked'], false)
+  assert.equal(autoArchive().props['aria-label'], 'autoArchive.enable')
+  autoArchive().props.onClick()
   tree = await react.render(element)
-  assert.equal(checkbox().props.checked, true)
+  assert.equal(autoArchive().props['aria-checked'], true)
 
   await button(tree, 'save.save').props.onClick()
   await settle()
@@ -422,14 +448,14 @@ test('main panel shows overview, workspaces and settings tabs and is the only en
   assert.equal(findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs')).length, 0)
   // IM bot status is listed.
   assert.ok(findAll(tree, node => textOf(node.props?.children).includes('b1')).length > 0)
-  assert.ok(button(tree, 'save.save'), 'save bar is visible on overview')
+  assert.equal(findAll(tree, node => node.props?.className === 'wsa-savebar')[0].props.hidden, true, 'clean form hides the save bar on overview')
 
   tree = await switchTab(react, element, tree, 'workspaces')
   assert.equal(findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === 'workspaces').props['aria-selected'], 'true')
   assert.ok(field(tree, 0, 'workspacePath'), 'workspace form is on the workspaces tab')
   assert.equal(button(tree, 'update.check'), undefined)
   assert.equal(findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs')).length, 0)
-  assert.ok(button(tree, 'save.save'), 'save bar stays available on workspaces')
+  assert.equal(findAll(tree, node => node.props?.className === 'wsa-savebar')[0].props.hidden, true, 'save bar stays shared and hidden while clean')
 
   tree = await switchTab(react, element, tree, 'settings')
   assert.equal(findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === 'settings').props['aria-selected'], 'true')
@@ -437,7 +463,7 @@ test('main panel shows overview, workspaces and settings tabs and is the only en
   const pollInput = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs'))[0]
   assert.ok(pollInput, 'poll interval is on the settings tab')
   assert.equal(field(tree, 0, 'workspacePath'), undefined)
-  assert.ok(button(tree, 'save.save'), 'save bar stays available on settings')
+  assert.equal(findAll(tree, node => node.props?.className === 'wsa-savebar')[0].props.hidden, true, 'save bar stays shared and hidden while clean on settings')
 
   // There is only the sidebar entry and its main panel; the Settings page has no
   // duplicate section or icon for this plugin.
@@ -1384,24 +1410,35 @@ test('release toggle is on by default on the workspace card and saves an explici
   const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
   let tree = loaded
 
-  // Expand the first card; the toggle is checked because release defaults on.
+  // Expand the first card; the toggle is on because release defaults on.
   findAll(tree, node => node.type === 'button' && typeof node.props?.onClick === 'function' && node.props?.['aria-controls']).at(0).props.onClick()
   tree = await react.render(element)
-  const first = field(tree, 0, 'release')
-  assert.ok(first, 'release toggle is rendered on the workspace card')
-  assert.equal(first.props.checked, true)
-  const second = field(tree, 1, 'release')
-  assert.equal(second.props.checked, false, 'explicitly disabled workspace shows unchecked')
+  const switchOf = (name) => {
+    const row = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-w-0-${name}`))[0]
+      ?? findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-${name}`))[0]
+    return findAll(row, node => node.props?.role === 'switch')[0]
+  }
+  const releaseOf = index => {
+    const row = findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-w-${index}-release`))[0]
+    return findAll(row, node => node.props?.role === 'switch')[0]
+  }
+  const first = releaseOf(0)
+  assert.ok(first, 'release switch is rendered on the workspace card')
+  assert.equal(first.props['aria-checked'], true)
+  assert.equal(first.props['aria-label'], 'field.release')
+  const second = releaseOf(1)
+  assert.equal(second.props['aria-checked'], false, 'explicitly disabled workspace shows unchecked')
   assert.ok(findAll(tree, node => textOf(node.props?.children) === 'field.releaseHint').length > 0)
 
   // Turn release off on the first workspace and save.
-  first.props.onChange({ currentTarget: { checked: false } })
+  first.props.onClick()
   tree = await react.render(element)
   await button(tree, 'save.save').props.onClick()
   await settle()
   assert.equal(saves.length, 1)
   assert.equal(saves[0].config.workspaces[0].release, false)
   assert.equal(saves[0].config.workspaces[1].release, false)
+  assert.equal(switchOf('release').props['aria-checked'], false)
 })
 
 test('release locale strings exist in both languages', () => {
@@ -2034,10 +2071,433 @@ test('approval config fields and triage prompt labels exist in both languages', 
   const { zh, en } = ctx.locale.dicts[0].dict
   for (const dict of [zh, en]) {
     for (const key of ['field.approveExternalIssues', 'field.approveExternalIssuesHint', 'field.maxAwaitingApproval', 'field.maxAwaitingApprovalHint',
-      'prompts.triage', 'prompts.triageHint', 'status.awaitingApproval', 'status.approve', 'status.reject', 'status.approvalFailed', 'status.rejectConfirm']) {
+      'prompts.triage', 'prompts.triageHint', 'status.approve', 'status.reject', 'status.approvalFailed', 'status.rejectConfirm']) {
       assert.equal(typeof dict[key], 'string', key)
       assert.notEqual(dict[key], '', key)
     }
   }
   assert.notEqual(zh['prompts.triage'], en['prompts.triage'])
+})
+
+// ---- Redesigned control panel (issue #154) --------------------------------
+
+test('overview dashboard summarizes runs, inbox and bound workspaces', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: {
+      ready: true, activeRuns: 3, queuedRuns: 4,
+      bindings: [{ workspaceId: 'w1', workspacePath: '/tmp/w1', repository: 'o/r', enabled: true, activeRuns: 1, queuedRuns: 2 }],
+      bots: [],
+      waitingTickets: [
+        { ticketId: 't1', workspaceId: 'w1', state: 'waiting_external', objectType: 'issue', number: 2, repository: 'o/r', title: 'Wait', waitReason: 'need info' },
+        { ticketId: 't2', workspaceId: 'w1', state: 'needs_human', objectType: 'issue', number: 3, repository: 'o/r', title: 'Human', waitReason: 'run interrupted' },
+      ],
+      awaitingApproval: [
+        { ticketId: 't3', workspaceId: 'w1', objectType: 'issue', number: 7, repository: 'o/r', title: 'Approve me', author: 'eve', url: 'https://github.com/o/r/issues/7', triage: { summary: 'looks fine' } },
+      ],
+    },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree } = await renderMainPanel(react, ctx, 'overview')
+
+  const summary = findAll(tree, node => node.props?.className === 'wsa-summary')[0]
+  assert.ok(summary, 'summary row is shown')
+  const summaryText = stringsOf(summary).join('')
+  assert.ok(summaryText.includes('status.ready'))
+  assert.ok(summaryText.includes('status.activeRuns'))
+  assert.ok(summaryText.includes('status.queuedRuns'))
+  assert.ok(summaryText.includes('inbox.title'))
+  assert.ok(summaryText.includes('status.bindings'))
+  assert.deepEqual(findAll(summary, node => node.type === 'strong').map(node => node.props.children[0]), [3, 4, 3, 1],
+    'active, queued, inbox total and bound workspaces')
+
+  const inbox = findAll(tree, node => node.props?.className === 'wsa-section wsa-inbox')[0]
+  assert.ok(inbox, 'inbox section is shown')
+  const articles = findAll(inbox, node => node.type === 'article')
+  assert.equal(articles.length, 3, 'approvals, needs_human and waiting_external merge into one list')
+  const inboxText = stringsOf(inbox).join('')
+  assert.ok(inboxText.includes('need info'))
+  assert.ok(inboxText.includes('run interrupted'))
+  assert.ok(inboxText.includes('looks fine'))
+  assert.ok(inboxText.includes('@eve'))
+  assert.ok(inboxText.includes('Issue #7'))
+  assert.ok(inboxText.includes('inbox.approve'))
+  assert.ok(inboxText.includes('status.needsHuman'))
+  assert.ok(inboxText.includes('inbox.external'))
+  assert.ok(findAll(inbox, node => node.type === 'a' && node.props.href === 'https://github.com/o/r/issues/7').length === 1)
+  assert.equal(findAll(inbox, node => textOf(node.props?.children) === 'status.reject').length, 1, 'approval has a reject button')
+  assert.equal(findAll(inbox, node => textOf(node.props?.children) === 'status.approve').length, 1)
+  assert.equal(findAll(inbox, node => textOf(node.props?.children) === 'status.requeue').length, 2)
+})
+
+test('overview inbox filters by type and shows the matching empty state', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: {
+      ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [],
+      waitingTickets: [
+        { ticketId: 't1', workspaceId: 'w1', state: 'waiting_external', objectType: 'issue', number: 2, repository: 'o/r', title: 'Wait', waitReason: 'need info' },
+      ],
+      awaitingApproval: [],
+    },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'overview')
+  let tree = loaded
+
+  const select = () => findAll(tree, node => node.props?.['aria-label'] === 'inbox.filter')[0]
+  assert.ok(select(), 'type filter is shown')
+  assert.deepEqual(findAll(select(), node => node.type === 'option').map(option => option.props.value),
+    ['all', 'approval', 'human', 'external'])
+
+  select().props.onChange({ currentTarget: { value: 'approval' } })
+  tree = await react.render(element)
+  assert.equal(findAll(tree, node => node.type === 'article').length, 0)
+  assert.ok(stringsOf(tree).join('').includes('inbox.filtered'), 'filtered empty state when the list has items')
+  select().props.onChange({ currentTarget: { value: 'external' } })
+  tree = await react.render(element)
+  assert.equal(findAll(tree, node => node.type === 'article').length, 1)
+})
+
+test('an empty inbox shows the nothing-to-do state', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [], waitingTickets: [], awaitingApproval: [] },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree } = await renderMainPanel(react, ctx, 'overview')
+  const inbox = findAll(tree, node => node.props?.className === 'wsa-section wsa-inbox')[0]
+  assert.ok(stringsOf(inbox).join('').includes('inbox.empty'))
+})
+
+test('workspace status table aggregates bots, counts runs and jumps to the workspace form', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      workspaces: [
+        { workspacePath: '/tmp/w1', repository: 'o/r1', forge: 'github' },
+        { workspacePath: '/tmp/w2', repository: 'o/r2', forge: 'github' },
+      ],
+    },
+    revision: 'r1', writable: true,
+    options: { workspaces: [{ id: 'w1', path: '/tmp/w1', title: 'Alpha' }, { id: 'w2', path: '/tmp/w2', title: 'Beta' }] },
+    credentials: {},
+    status: {
+      ready: true, activeRuns: 1, queuedRuns: 0,
+      bindings: [
+        { workspaceId: 'w1', workspacePath: '/tmp/w1', repository: 'o/r1', enabled: true, activeRuns: 1, queuedRuns: 2 },
+        { workspaceId: 'w2', workspacePath: '/tmp/w2', repository: 'o/r2', enabled: true, activeRuns: 0, queuedRuns: 0 },
+      ],
+      bots: [
+        { botId: 'bot-one', workspaceId: 'w1', platform: 'dingtalk', status: 'running' },
+        { botId: 'bot-two', workspaceId: 'w1', platform: 'ilink', status: 'failed' },
+      ],
+    },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'overview')
+  let tree = loaded
+
+  const table = findAll(tree, node => node.props?.className === 'wsa-section wsa-projects')[0]
+  assert.ok(table, 'workspace status table is shown')
+  const caps = findAll(table, node => node.props?.className === 'wsa-columns').map(node => stringsOf(node).join(''))
+  assert.deepEqual(caps, ['status.activeRuns', 'status.queuedRuns'])
+  const rows = findAll(table, node => node.props?.className === 'wsa-status-workspace')
+  assert.equal(rows.length, 2)
+  const rowText = row => stringsOf(row).join('')
+  assert.ok(rowText(rows[0]).includes('Alpha'))
+  assert.ok(rowText(rows[0]).includes('o/r1'))
+  assert.ok(rowText(rows[0]).includes('bot-one'))
+  assert.ok(rowText(rows[0]).includes('bot-two'))
+  assert.equal(rowText(rows[1]).includes('bot-one'), false, 'the bot belongs only to its own workspace row')
+  assert.ok(rowText(rows[1]).includes('status.noBot'))
+  assert.equal(findAll(rows[0], node => node.props?.['data-state-dot'] === 'done').length, 1)
+  assert.equal(findAll(rows[0], node => node.props?.['data-state-dot'] === 'error').length, 1)
+  const counts = findAll(rows[0], node => node.props?.className === 'wsa-count')
+  assert.deepEqual(counts.map(node => node.props.children[0]), [1, 2])
+  assert.equal(counts[0].props['data-empty'], false)
+  assert.equal(findAll(rows[1], node => node.props?.className === 'wsa-count').every(node => node.props['data-empty'] === true), true)
+  assert.equal(findAll(table, node => node.props?.['data-icon'] === 'IconFolderCloseRegular').length, 2)
+
+  // Clicking a row opens the Workspaces tab with that card expanded.
+  const rowButton = findAll(rows[1], node => node.type === 'button')[0]
+  await rowButton.props.onClick()
+  tree = await react.render(element)
+  assert.equal(findAll(tree, node => node.props?.role === 'tab').find(node => node.props['data-tab'] === 'workspaces').props['aria-selected'], 'true')
+  const cardToggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined
+    && /-w-\d+-panel$/.test(String(node.props['aria-controls'])))
+  assert.equal(cardToggles.length, 2, 'one card toggle per workspace')
+  assert.equal(cardToggles[0].props['aria-expanded'], 'false')
+  assert.equal(cardToggles[1].props['aria-expanded'], 'true', 'the clicked workspace is expanded')
+})
+
+test('workspace status table shows an empty state with no bound workspace', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree } = await renderMainPanel(react, ctx, 'overview')
+  const table = findAll(tree, node => node.props?.className === 'wsa-section wsa-projects')[0]
+  assert.ok(stringsOf(table).join('').includes('workspaces.empty'))
+})
+
+test('the save bar is hidden while clean and appears with unsaved edits', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
+  const savebar = () => findAll(tree, node => node.props?.className === 'wsa-savebar')[0]
+  assert.ok(savebar(), 'save bar node is rendered')
+  assert.equal(savebar().props.hidden, true, 'clean form hides the save bar')
+  field(tree, 0, 'repository').props.onChange({ currentTarget: { value: 'o/r2' } })
+  tree = await react.render(element)
+  assert.equal(savebar().props.hidden, false, 'dirty form shows the save bar')
+  assert.ok(button(tree, 'save.save'))
+})
+
+test('settings sections are ordered poll, auto-archive, prompts and update', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree } = await renderMainPanel(react, ctx, 'settings')
+  const headings = findAll(tree, node => typeof node.props?.className === 'string' && node.props.className === 'wsa-heading')
+    .map(node => stringsOf(node).join(''))
+  assert.deepEqual(headings, ['poll.title', 'autoArchive.title', 'prompts.title', 'update.title'])
+})
+
+test('prompts list the placeholder variables per role and keep the im-only ones', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [], prompts: {} },
+    revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
+    defaultPrompts: { worker: 'W', review: 'R', triage: 'T', im: 'M' },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = loaded
+
+  const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.equal(toggles.length, 4)
+  for (const toggle of toggles) toggle.props.onClick()
+  tree = await react.render(element)
+  const section = findAll(tree, node => node.props?.className === 'wsa-section' && stringsOf(node).join('').includes('prompts.title'))[0]
+  const panels = findAll(section, node => typeof node.props?.id === 'string' && /-prompt-(worker|review|triage|im)-panel$/.test(node.props.id))
+  assert.equal(panels.length, 4, 'one panel per prompt role')
+  for (const panel of panels) {
+    const text = stringsOf(panel).join('')
+    assert.ok(text.includes('prompts.variables'))
+    for (const variable of ['{repository}', '{baseBranch}', '{worktreePath}', '{branch}', '{runId}', '{ticketId}', '{ticketNumber}', '{ticketTitle}', '{eventKind}']) {
+      assert.ok(text.includes(variable), `${panel.props.id} lists ${variable}`)
+    }
+    const im = panel.props.id.endsWith('-prompt-im-panel')
+    for (const variable of ['{platform}', '{conversationType}', '{conversationId}', '{sender}', '{replyTargetRef}', '{text}']) {
+      assert.equal(text.includes(variable), im, `${panel.props.id} ${im ? 'includes' : 'omits'} IM variable ${variable}`)
+    }
+    assert.ok(text.includes('prompts.reset'))
+  }
+  // Collapsing shows an icon chevron rather than a text arrow.
+  const toggle = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)[0]
+  assert.equal(findAll(toggle, node => node.props?.['data-icon'] === 'IconChevronDownOutlineRegular').length, 1)
+})
+
+test('the update section polls describe every 5 seconds while a reload is pending', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const pending = { supported: true, available: false, current: 'c', latest: 'c', pendingReload: { installed: '0.33.0', at: 't' } }
+  const state = {
+    config: { workspaces: [] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+    update: pending,
+  }
+  let describes = 0
+  const ctx = makeCtx(async (_channel, endpoint) => {
+    if (endpoint === 'describe') { describes += 1; return { ok: true, value: structuredClone(state) } }
+    return { ok: true, value: {} }
+  })
+  // Capture the delayed poll without waiting five real seconds.
+  const timeouts = []
+  const realSetTimeout = globalThis.setTimeout
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === 5000) { timeouts.push(fn); return { unref() {} } }
+    return realSetTimeout(fn, ms, ...args)
+  }
+  try {
+    mod.apply(ctx)
+    const { tree } = await renderMainPanel(react, ctx, 'settings')
+    assert.ok(stringsOf(tree).join('').includes('update.pendingReload'))
+    assert.ok(timeouts.length >= 1, 'a delayed describe poll is scheduled')
+    const before = describes
+    state.update = { ...pending, pendingReload: null }
+    timeouts.shift()()
+    await settle()
+    await settle()
+    assert.equal(describes, before + 1, 'the scheduled poll reads describe once')
+    const updated = await react.render(react.React.createElement(ctx.slots.find('main').comp, { t: noopT }))
+    assert.ok(!JSON.stringify(updated).includes('update.pendingReload'), 'the pending notice clears once the reload finishes')
+  } finally {
+    globalThis.setTimeout = realSetTimeout
+  }
+})
+
+test('header is sticky with a tablist, refresh button and add-workspace button hidden on settings', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'overview')
+  let tree = loaded
+
+  const header = findAll(tree, node => node.props?.className === 'wsa-header')[0]
+  assert.ok(header, 'sticky header is rendered')
+  assert.ok(findAll(header, node => node.props?.role === 'tablist').length === 1)
+  assert.ok(findAll(header, node => node.props?.['aria-label'] === 'refresh').length === 1)
+  assert.ok(findAll(header, node => node.props?.['aria-label'] === 'workspaces.add').length === 1)
+
+  tree = await switchTab(react, element, tree, 'settings')
+  assert.equal(findAll(tree, node => node.props?.['aria-label'] === 'workspaces.add').length, 0, 'no add button on settings')
+})
+
+test('workspace cards group advanced fields into four <details> sections', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
+  const toggle = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] === 'false' && String(node.props['aria-controls']).includes('-w-0-panel'))[0]
+  toggle.props.onClick()
+  tree = await react.render(element)
+  const card = findAll(tree, node => node.props?.className === 'wsa-card')[0]
+  const details = findAll(card, node => node.type === 'details')
+  assert.equal(details.length, 4)
+  const summaries = details.map(node => stringsOf(findAll(node, child => child.type === 'summary')[0]).join(''))
+  assert.deepEqual(summaries, ['panel.network', 'panel.rules', 'panel.execution', 'panel.release'])
+  // The top-level grid keeps path, repository, forge, base branch and host.
+  for (const name of ['workspacePath', 'repository', 'forge', 'baseBranch', 'host']) {
+    assert.ok(field(tree, 0, name), `${name} stays in the top-level grid`)
+  }
+})
+
+test('clicking a workspace status row focuses and scrolls to its form toggle', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r1', forge: 'github' }] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: {
+      ready: true, activeRuns: 0, queuedRuns: 0, bots: [],
+      bindings: [{ workspaceId: 'w1', workspacePath: '/tmp/w1', repository: 'o/r1', enabled: true, activeRuns: 0, queuedRuns: 0 }],
+    },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree: loaded } = await renderMainPanel(react, ctx, 'overview')
+  const row = findAll(loaded, node => node.props?.className === 'wsa-status-workspace')[0]
+  const calls = []
+  const looked = []
+  const fakeToggle = {
+    focus: (opts) => calls.push(['focus', opts]),
+    scrollIntoView: (opts) => calls.push(['scrollIntoView', opts]),
+  }
+  const savedWindow = { raf: globalThis.window.requestAnimationFrame, doc: globalThis.document.getElementById }
+  try {
+    globalThis.window.requestAnimationFrame = fn => { fn(); return 1 }
+    globalThis.document.getElementById = id => {
+      looked.push(id)
+      return id.endsWith('-w-0-toggle') ? fakeToggle : null
+    }
+    findAll(row, node => node.type === 'button')[0].props.onClick()
+    assert.equal(looked.length, 1)
+    assert.ok(looked[0].endsWith('-w-0-toggle'), 'looks up the first workspace card toggle')
+    assert.deepEqual(calls, [['focus', { preventScroll: true }], ['scrollIntoView', { block: 'start', container: 'nearest' }]])
+  } finally {
+    globalThis.window.requestAnimationFrame = savedWindow.raf
+    globalThis.document.getElementById = savedWindow.doc
+  }
+})
+
+test('a failed refresh shows an error and the next refresh clears it', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  let fail = true
+  const state = {
+    config: { workspaces: [] },
+    revision: 'r1', writable: true, options: {}, credentials: {},
+    status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => {
+    if (endpoint === 'describe') {
+      if (fail) return { ok: false, error: { code: 'x', message: 'offline' } }
+      return { ok: true, value: state }
+    }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'overview')
+  let tree = loaded
+  // Initial load failed; retry to get a ready page.
+  fail = false
+  button(tree, 'retry').props.onClick()
+  await settle()
+  tree = await react.render(element)
+  await settle()
+  tree = await react.render(element)
+  assert.ok(findAll(tree, node => node.props?.className === 'wsa-summary').length > 0)
+
+  fail = true
+  const refresh = findAll(tree, node => node.props?.['aria-label'] === 'refresh')[0]
+  await refresh.props.onClick()
+  await settle()
+  tree = await react.render(element)
+  assert.ok(findAll(tree, node => node.props?.role === 'alert' && node.props?.className === 'wsa-error').some(node => stringsOf(node).join('').includes('panel.refreshError')))
+  fail = false
+  await findAll(tree, node => node.props?.['aria-label'] === 'refresh')[0].props.onClick()
+  await settle()
+  tree = await react.render(element)
+  assert.equal(findAll(tree, node => node.props?.role === 'alert' && node.props?.className === 'wsa-error').length, 0)
 })
