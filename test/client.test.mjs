@@ -2652,6 +2652,32 @@ test('duration fields show a field-level error for invalid input and never save 
   assert.equal(saves[0].config.workspaces[0].sessionTimeoutMs, 'abc')
 })
 
+test('the poll interval field shows a field-level error for invalid durations', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { pollIntervalMs: 60000, workspaces: [] },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') return { ok: true, value: { saved: true } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = loadedTree
+  const pollInput = () => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs'))[0]
+  for (const bad of ['abc', '10x', '', '-5s']) {
+    pollInput().props.onChange({ currentTarget: { value: bad } })
+    tree = await react.render(element)
+    assert.equal(pollInput().props['aria-invalid'], 'true', `invalid ${JSON.stringify(bad)}`)
+    const wrapper = findAll(tree, node => node.props?.className === 'wsa-field'
+      && findAll(node, child => child.props?.id === pollInput().props.id).length > 0)[0]
+    assert.ok(findAll(wrapper, node => node.props?.className === 'wsa-error')[0], `field error shown for ${JSON.stringify(bad)}`)
+  }
+})
+
 test('duration locale strings mention readable examples and remove the millisecond-only labels', () => {
   const react = makeReact()
   const mod = makeModule(react)

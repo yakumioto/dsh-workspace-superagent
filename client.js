@@ -1848,8 +1848,7 @@ window.__ModuleLoader__.load({
                 const id = makeId(rowPrefix, name)
                 const value = row[name]
                 const hint = opts.hint
-                const durationMin = opts.durationMin
-                const error = durationMin === undefined ? opts.error : durationError(value, durationMin, t)
+                const error = opts.durationMin === undefined ? undefined : durationError(value, opts.durationMin, t)
                 const credential = opts.credentialKey ? credentialBadge(row[opts.credentialKey]) : undefined
                 if (opts.kind === 'select') {
                   return h(Field, { key: name, id, label, hint, error, wide: opts.wide, credential },
