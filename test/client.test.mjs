@@ -1594,7 +1594,7 @@ test('update locale strings exist in both languages', () => {
   mod.apply(ctx)
   const { zh, en } = ctx.locale.dicts[0].dict
   for (const dict of [zh, en]) {
-    for (const key of ['update.title', 'update.hint', 'update.current', 'update.latest', 'update.currentVersion', 'update.latestVersion', 'update.available', 'update.newVersion', 'update.notes', 'update.commitSummary', 'update.upToDate', 'update.unknown', 'update.currentUnknown', 'update.currentVersionUnknown', 'update.unsupported', 'update.check', 'update.checking', 'update.apply', 'update.applying', 'update.applied', 'update.failed', 'update.checkFailed', 'update.dirty', 'update.checkedAt', 'update.pendingReload']) {
+    for (const key of ['update.title', 'update.hint', 'update.current', 'update.latest', 'update.currentVersion', 'update.latestVersion', 'update.available', 'update.newVersion', 'update.notes', 'update.commitSummary', 'update.upToDate', 'update.unknown', 'update.currentUnknown', 'update.currentVersionUnknown', 'update.unsupported', 'update.check', 'update.checking', 'update.apply', 'update.applying', 'update.applied', 'update.failed', 'update.checkFailed', 'update.checkFailedHint', 'update.checkFailedHintGit', 'update.dirty', 'update.checkedAt', 'update.pendingReload']) {
       assert.equal(typeof dict[key], 'string', key)
       assert.notEqual(dict[key], '', key)
     }
@@ -1704,6 +1704,32 @@ test('update section shows npm versions instead of commits for an npm install', 
   assert.ok(!pageText.includes('update.upToDate'), 'no up-to-date message while available')
   assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.available').length > 0)
   assert.ok(pageText.includes('npm support'))
+})
+
+test('update section gives an actionable hint when the check fails but keeps the installed version', async () => {
+  const react = makeReact()
+  const { ctx } = makeUpdateCtx({
+    supported: true,
+    kind: 'npm',
+    current: '0.16.2',
+    latest: null,
+    available: false,
+    checkedAt: '2026-12-22T00:00:00Z',
+    error: 'npm registry request https://registry.npmjs.org/@yakumioto/dsh-workspace-superagent failed: fetch failed',
+  })
+  const { tree } = await renderUpdatePage(react, ctx)
+  const pageText = JSON.stringify(tree)
+  assert.ok(pageText.includes('0.16.2'), 'the installed version stays visible')
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.checkFailedHint').length > 0)
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.checkFailed').length > 0)
+})
+
+test('a git install check failure suggests the git update command', async () => {
+  const react = makeReact()
+  const { ctx } = makeUpdateCtx({ ...UPDATE_INFO, latest: null, available: false, error: 'fatal: could not read from remote' })
+  const { tree } = await renderUpdatePage(react, ctx)
+  assert.ok(findAll(tree, node => textOf(node.props?.children) === 'update.checkFailedHintGit').length > 0)
+  assert.equal(findAll(tree, node => textOf(node.props?.children) === 'update.checkFailedHint').length, 0)
 })
 
 test('update section reports an unknown npm version with the npm wording', async () => {
