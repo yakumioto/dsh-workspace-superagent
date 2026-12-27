@@ -90,8 +90,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
     workspaces:
       - workspacePath: /path/to/project        # 已存在的目录，注册为 DSH Workspace
         forge: github                          # github（默认）| gitlab | gitea | gitee
-        host: github.com                       # gitlab/gitea/gitee 必填（如 git.example.com）
-        apiUrl: https://git.example/api/v4     # 可选；默认 https://<host>/api/v4、/api/v1 或 /api/v5
+        host: github.com                       # gitlab/gitea/gitee 必填；可写 git.example.com、http://host:8080/ 或带子路径的 https://x/gitlab
         proxy: http://127.0.0.1:7890           # 可选；该工作区经此代理访问 Git 平台（http:// 或 socks5://），也可写 { url, noProxy }
         repository: owner/name                 # 仓库路径（GitLab 为 namespace/project）
         tokenRef: GIT_TOKEN                    # gitlab/gitea/gitee 的 API token：凭据引用/环境变量名或直接令牌值（github 使用 gh 登录）
@@ -117,6 +116,8 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
           clientSecret: APPSECRET                # DingTalk AppSecret；ilink 为 bot_token（配置页为密码输入框）
           enabled: true
 ```
+
+工作区的平台 API 地址由 `host` 按 forge 自动推导，配置页不再提供「API 地址」输入：GitLab 为 `<host>/api/v4`、Gitea 为 `<host>/api/v1`、Gitee 为 `<host>/api/v5`（GitHub 走 `gh`，不需要）。`host` 可写 `git.example.com`、`http://10.190.128.13/`、`git.example.com:8080` 或带子路径的 `http://x/gitlab`：协议按 `host` 自带的 `http://`/`https://`（缺省 `https`），尾斜杠会被去掉，端口与子路径保留，因此 `http://10.190.128.13/` 推导为 `http://10.190.128.13/api/v4`，`http://x/gitlab` 推导为 `http://x/gitlab/api/v4`；保存时 `host` 会被规范化（去掉尾斜杠、保留 scheme 与子路径），非法写法（如 `ftp://x`、带空格或查询串）会在字段上报错。旧配置里写过的 `apiUrl` 仅作兼容保留并继续优先于推导值（用于反向代理等自定义入口），面板不会改写或丢弃它；留空即使用推导值。
 
 工作区的 `sessionTimeoutMs` 是插件 Session 的统一轮次超时（默认 24 小时）；所有 Session 无论由 IM 消息、Issue/PR 事件、review 还是 release 触发都使用它。配置文件中的时长字段用毫秒整数；控制面板里的同类字段（`pollIntervalMs`、`sessionTimeoutMs`、`releaseWindowMs`）接受人类可读写法：`30s`、`5m`、`1h`、`24h`、`7d`，也可组合为 `1h30m`，不带单位的纯数字按毫秒解释（兼容旧配置），单位不区分大小写。面板展示时把已保存的毫秒值格式化成可读写法（如 `1m`、`5m`、`24h`，`0` 显示为 `0`），保存时再写回毫秒整数。`pollIntervalMs` 的 `0` 表示关闭轮询，`releaseWindowMs` 的 `0` 表示立即发布，`sessionTimeoutMs` 最小为 1 毫秒；无法解析、负数或不支持单位的输入会在字段上报错，不会被保存。
 
@@ -301,7 +302,7 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定开关）�
 - Gitea 1.22 没有 CI 状态 webhook，这已不重要：每次轮询都会通过 commit status API 读取 CI；Gitea 上失败的 CI 现在确实会触发修复 Run。就绪轮询会读取其合并 commit status。
 - 项目要求评审批准时，就绪检查需要一次评审批准；插件只检查 CI 和合并冲突。
 - GitLab 核心流程已在真实的本地 GitLab CE 17.10.0 上验证；离线回归仍保留 stub harness。
-- Gitee 通过 Open API v5 适配：PR 响应没有 `merge_commit_sha`，插件在 base 分支合并时间窗口的提交里按 `!N` 消息或包含 PR head 的父提交识别合并提交；Gitee 也没有仓库级 PR 评论 feed，因此逐个读取仍在跟踪的 PR 评论并按其 head 的 check-runs 读 CI；Gitee 的标签接口 `PUT` 会替换全部标签，`addLabel` 用 `POST` 追加；Gitee 的 Issue 还有 `progressing`（进行中）状态，基线轮询会同时拉取 `open` 与 `progressing`；默认 API 地址为 `https://<host>/api/v5`，`host` 必填。Gitee 适配器未在真实 Gitee 实例上做端到端的有效令牌写入验证（坏令牌的 401 行为已实测）。
+- Gitee 通过 Open API v5 适配：PR 响应没有 `merge_commit_sha`，插件在 base 分支合并时间窗口的提交里按 `!N` 消息或包含 PR head 的父提交识别合并提交；Gitee 也没有仓库级 PR 评论 feed，因此逐个读取仍在跟踪的 PR 评论并按其 head 的 check-runs 读 CI；Gitee 的标签接口 `PUT` 会替换全部标签，`addLabel` 用 `POST` 追加；Gitee 的 Issue 还有 `progressing`（进行中）状态，基线轮询会同时拉取 `open` 与 `progressing`；默认 API 地址由 `host` 推导（`https://<host>/api/v5`），`host` 必填。Gitee 适配器未在真实 Gitee 实例上做端到端的有效令牌写入验证（坏令牌的 401 行为已实测）。
 - 崩溃后评论结果的核对是保守的：未确认的评论保持 `unknown`（绝不重复发布），而不会到平台上搜索。
 - 集成 harness 不调用真实的 GitHub API 和真实的 DingTalk 网关（假的 `gh`、注入的 IM；网关已在 stage 0 验证）。
 - 微信 iLink 没有群聊，且只处理文本消息（媒体会被跳过）；绑定使用配置页上的扫码登录。
