@@ -88,7 +88,9 @@ GitHub「Creating a label」与 `issues.addLabels` 的 422 行为。
 `gh pr view --json` 请求已不存在的 `merged` 字段导致 `viewPr` 总是抛错的问题（改为由
 `state`/`mergedAt` 推导）。
 
-## 8. 合并前版本检查（2026-12-21 补充）
+## 8. 合并前版本检查（2026-12-21 补充；2026-12-27 起废止）
+
+> 本节记录的是已废止的历史设计：Issue #172 按 #170 方案 B 移除了 `VERSION` 文件、合并前版本检查与 `pr_version_missing`，版本改由 Conventional Commits 标题推导，详见 ADR 0030。以下内容仅作历史保留。
 
 合并后发布要求合并提交的顶层 `VERSION` 文件严格高于最新 `vX.Y.Z` tag，否则发布被阻断（2026-12-22
 起版本来源为 `VERSION` 文件，不再读 `package.json`；见 ADR 0013）。

@@ -26,7 +26,7 @@ Send that message to your project’s bot and get on with your day.
 
 1. **Track the request.** The bot opens an issue in your project and sends you a link. AI starts work once the issue meets the rules you’ve set.
 2. **Prepare the changes.** AI works in a separate copy of the project, runs tests, and opens a pull request (PR) so you can see what changed.
-3. **Get notified.** Once automated checks pass, there are no merge conflicts, and any release requirements are met, the bot lets you know in the original chat.
+3. **Get notified.** Once automated checks pass and there are no merge conflicts, the bot lets you know in the original chat.
 
 Spot a missing detail? Leave a review on the pull request.
 

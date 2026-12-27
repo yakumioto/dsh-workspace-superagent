@@ -5,6 +5,8 @@ Amended: 2026-12-22 (issue #54 — the version source is the top-level `VERSION`
 `package.json`; see ADR 0013)
 Amended: 2026-12-22 (issue #73 — merged PRs are batched by a release window; see ADR 0015)
 Amended: 2026-12-22 (issue #88 — an unbumped `VERSION` is not a patch bump; see ADR 0015)
+Amended: 2026-12-27 (issue #172 — the version source is `package.json` `version` again, derived
+from Conventional Commits PR titles; the `VERSION` file is removed. See ADR 0030)
 
 ## Context
 

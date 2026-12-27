@@ -258,17 +258,19 @@ async function harness({
   }
 }
 
-test('runner: a release version sync Run uses a synthetic release Ticket and the release prompt', async () => {
+test('runner: a release PR Run uses a synthetic release Ticket and the release prompt', async () => {
   const h = await harness({ purpose: 'release' })
   const status = await h.runner.execute(h.run.runId)
   assert.equal(status, 'succeeded')
   const prompt = h.deliveredPrompts[0]
-  assert.match(prompt, /Release version sync/)
+  assert.match(prompt, /## Release PR/)
   assert.match(prompt, /release window release:w1:o\/r:pr:1/)
   assert.match(prompt, /target version 0\.15\.0 \(tag v0\.15\.0\)/)
-  assert.match(prompt, /package\.json/)
+  assert.match(prompt, /Set `package\.json` `version` to `0\.15\.0`/)
+  assert.match(prompt, /CHANGELOG\.md/)
+  assert.doesNotMatch(prompt, /VERSION/)
   assert.match(prompt, /release\/v0\.15\.0/)
-  assert.equal(h.workerTitles[0].title, `版本 · v0.15.0 · 版本同步 · ${shortHash('run-1', 4)}`)
+  assert.equal(h.workerTitles[0].title, `版本 · v0.15.0 · Release PR · ${shortHash('run-1', 4)}`)
 })
 
 test('runner: a task Run works in the conversation\'s workspace on its own branch and reports with the task prompt', async () => {
@@ -545,7 +547,7 @@ test('runner: internal PR repairs and Issue follow-ups reuse the original Sessio
   const h = await harness()
   const pr = await openDevelopmentPr(h)
   const original = h.repo.runOf(h.run.runId)
-  for (const kind of ['pr_conflict_detected', 'pr_check_failed', 'pr_review_submitted', 'issue_commented', 'pr_base_sync', 'pr_version_missing']) {
+  for (const kind of ['pr_conflict_detected', 'pr_check_failed', 'pr_review_submitted', 'issue_commented', 'pr_base_sync']) {
     const run = await followUp(h, kind === 'issue_commented' ? h.ticket : pr, kind)
     assert.equal(run.sessionId, original.sessionId, kind)
     assert.equal(run.worktreeId, original.worktreeId)

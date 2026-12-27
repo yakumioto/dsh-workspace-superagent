@@ -1,6 +1,6 @@
 # ADR 0013 — The top-level `VERSION` file is the only release version source
 
-Date: 2026-12-22 · Status: accepted · Stage: release flow follow-up (issue #54)
+Date: 2026-12-22 · Status: **superseded and retired** by ADR 0030 (2026-12-27) · Stage: release flow follow-up (issue #54)
 Amends: ADR 0010 §2 (version source), ADR 0011 (pre-merge check reads `VERSION`)
 Amended: 2026-12-22 (issue #73 — the release window reads each PR's `VERSION` at its merge
 commit to derive its bump level; issue #82 — a version sync PR writes the window's combined
@@ -13,6 +13,11 @@ Amended: 2026-12-23 (issue #100 — the plugin's own update description keeps re
 remote `VERSION` for a Git install; an npm install has no commit to read, so its current and
 latest versions come from the profile lockfile/installed package and the npm registry's
 `dist-tags`, and its notes from the GitHub Release notes of the version range)
+
+> **Retired.** Since ADR 0030 (issue #172) the top-level `VERSION` file is removed. `package.json`
+> `version` is the single version carrier again, the next version is derived from Conventional
+> Commits PR titles, and the plugin's own update description reads the remote `package.json`
+> `version` instead of `VERSION`.
 
 ## Context
 

@@ -18,7 +18,7 @@ the three existing platforms in ways the core model assumed away:
   all assumed a positive integer.
 - **No `merge_commit_sha` on the PR.** A merged PR response carries
   `merged_at` but no merge commit id, while the release flow needs the merge
-  commit to tag and to read `VERSION` at that commit.
+  commit to tag and to read `package.json` at that commit.
 - **CI is check-runs only.** Gitee has no commit-status API; CI state comes
   from `/commits/{ref}/check-runs`.
 - **No repository-wide PR comment feed.** Polling must read each tracked PR's

@@ -1,6 +1,6 @@
 # ADR 0011 — Pre-merge version check and version-bump Run
 
-Date: 2026-12-21 · Status: accepted · Stage: release flow follow-up (issue #47)
+Date: 2026-12-21 · Status: **superseded and retired** by ADR 0030 (2026-12-27) · Stage: release flow follow-up (issue #47)
 Amends: ADR 0010 (a version-bump Run is also triggered before the merge)
 Amended: 2026-12-22 (issue #54 — the version is read from the top-level `VERSION` file)
 Amended: 2026-12-22 (issue #73 — the check is an early warning for the release window; see
@@ -9,6 +9,9 @@ Amended: 2026-12-22 (issue #88 — an unbumped `VERSION` contributes no bump; a 
 bump closes without a release; see ADR 0015)
 Amended: 2026-12-23 (issue #98 — the PR's `VERSION` must also be strictly above the base
 branch's current `VERSION`; see ADR 0019)
+Retired: 2026-12-27 (issue #172 — the `VERSION` file, the pre-merge version check and the
+`pr_version_missing` event are removed; the next version is derived from Conventional Commits
+PR titles in the release window instead. See ADR 0030)
 
 ## Context
 
@@ -19,6 +22,11 @@ only by the Worker prompt rule, which depends on the author remembering it; a PR
 before a tag existed silently keeps the old version. That is what happened to PR #42 and PR #44
 after `v0.5.0` was tagged: both merged with `0.5.0`, both got `version-already-released`, and
 neither got a tag or Release. Nothing surfaced the problem before the human merged.
+
+> **Retired.** This ADR is kept for history only. Since ADR 0030 there is no top-level `VERSION`
+> file, no pre-merge version check, no `pr_version_missing` event and no version-bump Run: a PR
+> title following Conventional Commits decides the release window's bump, and CI no longer
+> requires a version bump per PR.
 
 ## Decision
 

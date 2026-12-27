@@ -1,6 +1,6 @@
 # ADR 0015 — A release window batches merged PRs into one tag and Release
 
-Date: 2026-12-22 · Status: accepted · Stage: release flow redesign (issue #73);
+Date: 2026-12-22 · Status: **amended by ADR 0030** (2026-12-27) · Stage: release flow redesign (issue #73);
 amended by issue #82 (version sync PR)
 Amended: 2026-12-22 (issue #88 — an unbumped `VERSION` is not a patch bump; the window targets
 the highest declared version and closes without release when nothing is above the latest tag)
@@ -14,6 +14,11 @@ Amended: 2026-12-23 (issue #98 — the pre-merge early warning also requires the
 to be strictly above the base branch's `VERSION`; version sync PRs are exempt; see ADR 0019)
 Amends: ADR 0010 §1, §3, §4, §5; ADR 0011 §3; ADR 0013 (the version stays the source of each
 PR's declared bump)
+Amended: 2026-12-27 (issue #172 — the `VERSION` file is removed and the next version is derived
+from Conventional Commits PR titles; the window no longer reads a declared version per PR, the
+release PR writes `package.json` + lockfile + `CHANGELOG.md`, and the tag version equals
+`package.json` `version` at the tagged commit. The pre-merge check is removed. See ADR 0030)
+
 Supersedes: the per-merge release model of ADR 0010
 
 ## Context

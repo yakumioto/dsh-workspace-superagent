@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import {
   headFromLsRemote, commitFromLock, versionFromLock, parseSource, createPluginUpdater,
-  versionFromVersionFile, versionTagsFromList, latestFromRegistry, registryMetadataUrl,
+  versionFromPackageJson, versionTagsFromList, latestFromRegistry, registryMetadataUrl,
   defaultDshCommand,
 } from '../lib/update.js'
 
@@ -563,7 +563,7 @@ function ghRoute(options = {}) {
     calls.push(argv)
     if (fail) return { code: 1, stdout: '', stderr: 'HTTP 403: API rate limit exceeded' }
     const path = argv[2] ?? ''
-    if (path.includes('/contents/VERSION')) return { code: 0, stdout: `${version}\n`, stderr: '' }
+    if (path.includes('/contents/package.json')) return { code: 0, stdout: JSON.stringify({ name: 'x', version }), stderr: '' }
     if (path.includes('/tags?')) return { code: 0, stdout: JSON.stringify(tags), stderr: '' }
     if (path.includes('/releases?')) return { code: 0, stdout: JSON.stringify(releases), stderr: '' }
     if (path.includes('/compare/')) return { code: 0, stdout: JSON.stringify({ commits }), stderr: '' }
@@ -572,13 +572,14 @@ function ghRoute(options = {}) {
   }
 }
 
-test('versionFromVersionFile reads the VERSION file and tolerates empty input', () => {
-  assert.equal(versionFromVersionFile('0.3.0\n'), '0.3.0')
-  assert.equal(versionFromVersionFile('v0.3.0'), '0.3.0')
-  assert.equal(versionFromVersionFile(' {"version":"0.3.0"}'), null)
-  assert.equal(versionFromVersionFile(''), null)
-  assert.equal(versionFromVersionFile(null), null)
-  assert.equal(versionFromVersionFile('   \n'), null)
+test('versionFromPackageJson reads package.json version and tolerates invalid input', () => {
+  assert.equal(versionFromPackageJson('{"name":"x","version":"0.3.0"}'), '0.3.0')
+  assert.equal(versionFromPackageJson('{"version":"v0.3.0"}'), '0.3.0')
+  assert.equal(versionFromPackageJson('{"version":"1.2"}'), null)
+  assert.equal(versionFromPackageJson('{"name":"x"}'), null)
+  assert.equal(versionFromPackageJson('not json'), null)
+  assert.equal(versionFromPackageJson(''), null)
+  assert.equal(versionFromPackageJson(null), null)
 })
 
 test('versionTagsFromList keeps strict version tags only', () => {
@@ -659,9 +660,9 @@ test('check falls back to commit summaries when the new version has no Release',
   assert.equal(status.notes, '- feat(update): show notes\n- fix(update): correct version')
 })
 
-test('check falls back to the tag version when VERSION cannot be read', async () => {
+test('check falls back to the tag version when package.json cannot be read', async () => {
   const route = async (argv) => {
-    if ((argv[2] ?? '').includes('/contents/VERSION')) return { code: 1, stdout: '', stderr: 'not found' }
+    if ((argv[2] ?? '').includes('/contents/package.json')) return { code: 1, stdout: '', stderr: 'not found' }
     return ghRoute({ tags: [NEW_TAG], releases: [] })(argv)
   }
   const { updater } = makeUpdater({

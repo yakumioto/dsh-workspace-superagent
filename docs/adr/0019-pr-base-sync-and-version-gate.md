@@ -1,6 +1,6 @@
 # ADR 0019 — Auto base sync for open PRs and the version-bump gate
 
-Date: 2026-12-23 · Status: accepted · Stage: parallel PR base sync and version gate (issue #98)
+Date: 2026-12-23 · Status: **partly superseded** by ADR 0030 (2026-12-27) — the version-bump gate is removed, base sync stays · Stage: parallel PR base sync and version gate (issue #98)
 
 Amends: ADR 0011 (the pre-merge version check also compares the base branch `VERSION`),
 ADR 0015 §6 (the pre-merge early warning gains the base-branch baseline),
@@ -22,6 +22,10 @@ checked `VERSION` against `package.json`. When `main` moved to `0.17.1` without 
 yet, a PR still declaring `0.17.1` passed both checks, while merging it would not raise
 the version at all. And the CI did not enforce any raise requirement, so a Worker fixing
 CI saw only a consistency error, if any.
+
+> **Version gate retired.** Since ADR 0030 (issue #172) there is no pre-merge version check and
+> no `pr_version_missing` event, and CI no longer requires a version bump per PR. The auto base
+> sync part of this ADR remains in force; release PR branches (`release/vX.Y.Z`) stay exempt.
 
 ## Decision
 

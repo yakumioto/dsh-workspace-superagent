@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import semver from 'semver'
 import { PACKAGE_NAME } from '../lib/update.js'
-import { checkCommitVersion } from '../lib/core/release.js'
+import { checkPackageVersion } from '../lib/core/release.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = (name) => readFileSync(join(root, name), 'utf8')
@@ -29,21 +29,21 @@ test('official @deepseek-ai packages are peers, never runtime dependencies', () 
 
 test('package is a versioned MIT package linked back to its repository', () => {
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/)
-  // The top-level VERSION file is the release version source; package.json
-  // mirrors it for npm tooling and must stay in sync.
-  assert.ok(existsSync(join(root, 'VERSION')))
-  assert.equal(read('VERSION').trim(), manifest.version)
+  // package.json's version is the only release version carrier (ADR 0030); the
+  // top-level VERSION file is gone and must not come back.
+  assert.equal(existsSync(join(root, 'VERSION')), false)
+  assert.equal((manifest.files ?? []).includes('VERSION'), false)
   assert.equal(JSON.parse(read('package-lock.json')).version, manifest.version)
   assert.equal(manifest.license, 'MIT')
   assert.ok(existsSync(join(root, 'LICENSE')))
   assert.equal(manifest.repository?.url, 'git+https://github.com/yakumioto/dsh-workspace-superagent.git')
 })
 
-test('the release commit mirrors VERSION in package.json and the lockfile, so npm publish accepts a version sync PR', () => {
-  const version = read('VERSION').trim()
+test('the release commit carries the same version in package.json and the lockfile, so npm publish accepts a release PR', () => {
+  const version = manifest.version
   assert.deepEqual(
-    checkCommitVersion({ versionText: read('VERSION'), packageJsonText: read('package.json'), expected: version }),
-    { ok: true, declared: version },
+    checkPackageVersion({ packageJsonText: read('package.json'), expected: version }),
+    { ok: true, version },
   )
   const lock = JSON.parse(read('package-lock.json'))
   assert.equal(lock.version, version)
