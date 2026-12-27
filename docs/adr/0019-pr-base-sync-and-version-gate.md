@@ -8,6 +8,10 @@ ADR 0017 (a stale PR branch is now synced automatically, not only when a conflic
 
 Amended by issue #134 (2026-12-24): external PRs are never written on their branch;
 a conflicting or behind external PR gets a comment notice instead of a work Run.
+Amended by issue #170 (2026-12-27): a documentation-only PR (only `docs/**`, root
+`README.md` / `README.en.md`, `GLOSSARY.md` and `.github/ISSUE_TEMPLATE/**`
+changed) skips the version-bump requirement in CI and in the pre-merge check;
+`VERSION`/`package.json` consistency still applies everywhere.
 
 ## Context
 
@@ -81,6 +85,29 @@ CI saw only a consistency error, if any.
    `release/vX.Y.Z` branches are exempt (they sit at the release version), and the
    `publish` job (a push to `main`) keeps the consistency-only behavior. A CI
    failure feeds the existing `pr_check_failed` Worker flow.
+   **Documentation-only PRs are exempt from the bump** (issue #170): the script
+   reads the PR's changed files with `git diff --name-only --no-renames -z origin/<baseRef>...HEAD`
+   and, when every one of them is a pure documentation path — `docs/**`, root
+   `README.md` / `README.en.md`, `GLOSSARY.md`, `.github/ISSUE_TEMPLATE/**`, as
+   defined by `isDocumentationOnly` in `lib/core/release.js` — skips only the bump
+   (printing `only documentation changed; version bump check skipped`) and still
+   checks `VERSION`/`package.json` consistency. Any other changed path (`lib/**`,
+   `client.js`, `package.json`, `package-lock.json`, `VERSION`, `cordis.patch.yml`,
+   `locale/**`, `.github/workflows/**`, `.github/scripts/**`, `test/**`,
+   `scripts/**`, …) keeps the strict bump rule; an empty or unreadable change list
+   also keeps it (the default is "must bump"). A documentation-only PR may still
+   raise `VERSION` voluntarily — the skip removes a requirement, it does not
+   forbid a bump. The same rule is applied in the pre-merge check: the ForgePort
+   gained `listPrFiles` (GitHub `pulls/{n}/files`, GitLab MR `diffs`, Gitea
+   `pulls/{n}/files`, Gitee `pulls/{n}/files`, all paginated, including both
+   paths of a rename), and `preMergeVersionCheck` returns without a comment or a
+   `pr_version_missing` Run when the changed files are documentation-only; an
+   unreadable file list or a port without `listPrFiles` keeps the check.
+   Trade-off: a documentation-only PR merged without a bump produces no tag,
+   Release or npm publish (its release window closes as `no_release`); `docs/**`
+   and the root README files also ship inside the npm package (`package.json`
+   `files`), so a documentation PR whose content should reach a published package
+   still bumps `VERSION` by hand.
 
 ## Consequences
 

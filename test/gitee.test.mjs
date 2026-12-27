@@ -315,6 +315,19 @@ test('gitee forge release support: files, tags (string commit), releases and mer
   assert.ok(commitsCall.url.includes('since='))
 })
 
+test('gitee forge: listPrFiles reads the PR files endpoint and keeps both sides of a rename', async () => {
+  const { fetchImpl, calls } = recorder((call) => {
+    if (call.url.includes('/repos/o/r/pulls/5/files')) return { body: [
+      { filename: 'docs/guide.md' },
+      { filename: 'lib/new.js', previous_filename: 'lib/old.js' },
+    ] }
+    return { body: null }
+  })
+  const forge = createGiteeForge({ baseUrl: base, token: async () => 't', fetchImpl })
+  assert.deepEqual(await forge.listPrFiles('o/r', 5), ['docs/guide.md', 'lib/new.js', 'lib/old.js'])
+  assert.ok(calls.some(call => call.url.includes('/repos/o/r/pulls/5/files') && call.url.includes('per_page=100') && call.url.includes('page=1')))
+})
+
 test('gitee forge: a PR merged by squash is found by its !N message without a head parent', async () => {
   const { fetchImpl } = recorder((call) => {
     if (call.url.endsWith('/repos/o/r/pulls/12')) return { body: { number: 12, state: 'merged', merged_at: '2026-12-26T10:00:00Z', head: { sha: 'headsha' }, base: { ref: 'main' } } }

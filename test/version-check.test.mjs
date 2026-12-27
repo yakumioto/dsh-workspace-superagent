@@ -4,7 +4,7 @@
 // sync branch is exempt, and non-PR runs keep the consistency-only check.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile, rm, cp, symlink } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, cp, symlink, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,6 +39,17 @@ async function makeFixture() {
 async function writeManifest(root, version) {
   await writeFile(join(root, 'VERSION'), `${version}\n`)
   await writeFile(join(root, 'package.json'), `${JSON.stringify({ name: 'x', type: 'module', version }, null, 2)}\n`)
+}
+
+/** Commit `files` on a PR branch on top of origin/main (which stays at base). */
+async function commitPrChanges(root, files) {
+  await git(root, 'checkout', '-q', '-B', 'pr-branch')
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(join(root, dirname(path)), { recursive: true })
+    await writeFile(join(root, path), content)
+  }
+  await git(root, 'add', '.')
+  await git(root, 'commit', '-qm', 'pr change')
 }
 
 async function runCheck(root, env = {}) {
@@ -144,6 +155,94 @@ test('ci version check: with no vX.Y.Z tag the v0.0.0 baseline applies', async (
     const zero = await runCheck(root)
     assert.notEqual(zero.code, 0)
     assert.match(zero.stderr, /not higher than the latest tag v0\.0\.0 \(no vX\.Y\.Z tag\)/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ci version check: a documentation-only PR skips the version bump but still checks VERSION/package.json consistency', async () => {
+  const root = await makeFixture()
+  try {
+    await commitPrChanges(root, {
+      'README.md': '# README\n',
+      'docs/guide.md': 'guide\n',
+      'GLOSSARY.md': 'glossary\n',
+    })
+    const docsOnly = await runCheck(root)
+    assert.equal(docsOnly.code, 0, docsOnly.stderr)
+    assert.match(docsOnly.stdout, /only documentation changed; version bump check skipped/)
+    // The consistency check still runs on a documentation-only PR.
+    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'x', type: 'module', version: '0.9.0' }, null, 2))
+    await git(root, 'commit', '-qam', 'tamper package.json')
+    const mismatch = await runCheck(root)
+    assert.notEqual(mismatch.code, 0)
+    assert.match(mismatch.stderr, /package\.json version is 0\.9\.0/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ci version check: a PR with one code file alongside docs keeps the strict bump rule and error message', async () => {
+  const root = await makeFixture()
+  try {
+    await commitPrChanges(root, {
+      'README.md': '# README\n',
+      'lib/x.js': 'export const x = 1\n',
+    })
+    const result = await runCheck(root)
+    assert.notEqual(result.code, 0)
+    assert.match(result.stderr, /not higher than the base branch.*0\.10\.0/)
+    assert.match(result.stderr, /not higher than the latest tag v0\.10\.0/)
+    assert.match(result.stderr, /Current VERSION: 0\.10\.0/)
+    assert.match(result.stderr, /Base branch \(main\) VERSION: 0\.10\.0/)
+    assert.match(result.stderr, /Latest tag: v0\.10\.0/)
+    assert.doesNotMatch(result.stdout, /version bump check skipped/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ci version check: moving a code file into docs counts as a code change and keeps the bump rule', async () => {
+  const root = await makeFixture()
+  try {
+    await mkdir(join(root, 'lib'), { recursive: true })
+    await writeFile(join(root, 'lib/a.js'), 'export const a = 1\n')
+    await git(root, 'add', '.')
+    await git(root, 'commit', '-qm', 'add lib file on base')
+    await git(root, 'update-ref', 'refs/remotes/origin/main', await git(root, 'rev-parse', 'HEAD'))
+    await git(root, 'checkout', '-q', '-B', 'pr-branch')
+    await mkdir(join(root, 'docs'), { recursive: true })
+    await git(root, 'mv', 'lib/a.js', 'docs/a.md')
+    await git(root, 'commit', '-qm', 'move code file into docs')
+    const result = await runCheck(root)
+    assert.notEqual(result.code, 0, 'a rename out of lib/ is still a code change')
+    assert.match(result.stderr, /not higher than the base branch/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ci version check: a documentation-only PR with a non-ASCII path still skips the bump', async () => {
+  const root = await makeFixture()
+  try {
+    await commitPrChanges(root, { 'docs/设计说明.md': '说明\n' })
+    const result = await runCheck(root)
+    assert.equal(result.code, 0, result.stderr)
+    assert.match(result.stdout, /only documentation changed; version bump check skipped/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ci version check: a documentation-only PR that still raises VERSION passes as before', async () => {
+  const root = await makeFixture()
+  try {
+    await commitPrChanges(root, { 'README.md': '# README\n' })
+    await writeManifest(root, '0.11.0')
+    await git(root, 'commit', '-qam', 'bump')
+    const result = await runCheck(root)
+    assert.equal(result.code, 0, result.stderr)
+    assert.match(result.stdout, /VERSION 0\.11\.0 is a bump/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

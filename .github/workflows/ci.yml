@@ -12,7 +12,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           # Full history and tags: the PR version check compares VERSION against
-          # the base branch and the latest vX.Y.Z tag (ADR 0019).
+          # the base branch and the latest vX.Y.Z tag, and diffs the PR against
+          # the base to skip the bump for documentation-only changes (ADR 0019).
           fetch-depth: 0
           # On a PR, check out the PR head itself (not the synthetic merge
           # commit) so VERSION is the PR's declaration, not a merged result.

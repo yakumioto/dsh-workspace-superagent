@@ -511,6 +511,71 @@ test('readiness watcher: a PR VERSION equal to the base branch VERSION triggers 
   assert.equal(after.state, 'processed')
 })
 
+test('readiness watcher: a documentation-only PR skips the pre-merge version check and its bump Run', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.headSha = 'head-1'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = {
+    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
+    async getFile() { return '0.5.0' },
+    async listTags() { return [{ name: 'v0.5.0', sha: 'old' }] },
+    async listPrFiles() { return ['docs/guide.md', 'README.md'] },
+  }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const ingested = []
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, ingest: async (b, e) => ingested.push(e) })
+  await watcher.poll()
+  assert.equal(forge.calls.comments.filter(c => /Version check failed/.test(c.body)).length, 0, 'documentation-only PR gets no version comment')
+  assert.equal(ingested.length, 0, 'documentation-only PR starts no version-bump Run')
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
+
+  // One code file alongside docs restores the strict pre-merge version rule.
+  const repo2 = createRepo(memoryDomain())
+  await repo2.bindings.put('w1', binding)
+  const seed2 = seedTickets(repo2)
+  seed2.pr.headSha = 'head-1'
+  await repo2.tickets.put(seed2.issue.ticketId, seed2.issue)
+  await repo2.tickets.put(seed2.pr.ticketId, seed2.pr)
+  const forge2 = {
+    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
+    async getFile() { return '0.5.0' },
+    async listTags() { return [{ name: 'v0.5.0', sha: 'old' }] },
+    async listPrFiles() { return ['docs/guide.md', 'lib/x.js'] },
+  }
+  const marker2 = createProcessedMarker({ repo: repo2, forgeFor: () => forge2, sendReply: async () => ({ ok: true }) })
+  const ingested2 = []
+  const watcher2 = createReadinessWatcher({ repo: repo2, forgeFor: () => forge2, marker: marker2, ingest: async (b, e) => ingested2.push(e) })
+  await watcher2.poll()
+  assert.equal(forge2.calls.comments.filter(c => /Version check failed/.test(c.body)).length, 1)
+  assert.equal(ingested2.length, 1)
+  assert.equal(ingested2[0].kind, 'pr_version_missing')
+})
+
+test('readiness watcher: when the changed-files read fails the pre-merge version check still runs', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.headSha = 'head-1'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = {
+    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
+    async getFile() { return '0.5.0' },
+    async listTags() { return [{ name: 'v0.5.0', sha: 'old' }] },
+    async listPrFiles() { throw new Error('files API down') },
+  }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const ingested = []
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, ingest: async (b, e) => ingested.push(e) })
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 1, 'unknown changed files never opts out of the bump check')
+  assert.equal(ingested.length, 1)
+  assert.equal(ingested[0].kind, 'pr_version_missing')
+})
+
 test('readiness watcher: a release version sync branch is exempt from the version-bump check', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)

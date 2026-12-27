@@ -9,6 +9,8 @@ Amended: 2026-12-22 (issue #88 — an unbumped `VERSION` contributes no bump; a 
 bump closes without a release; see ADR 0015)
 Amended: 2026-12-23 (issue #98 — the PR's `VERSION` must also be strictly above the base
 branch's current `VERSION`; see ADR 0019)
+Amended: 2026-12-27 (issue #170 — a documentation-only PR skips the pre-merge version
+check, its comment and its version-bump Run; see ADR 0019)
 
 ## Context
 
@@ -44,7 +46,12 @@ neither got a tag or Release. Nothing surfaced the problem before the human merg
 4. **The check is skipped while `release` is off, or when the platform read fails or no head
    commit is known.** It never blocks readiness on an unreadable file or tag list; the
    post-merge validation still applies. It stays active after the Issue was marked processed:
-   another PR's merge can tag the version this PR already uses.
+   another PR's merge can tag the version this PR already uses. A documentation-only PR
+   (only `docs/**`, root `README.md` / `README.en.md`, `GLOSSARY.md` and
+   `.github/ISSUE_TEMPLATE/**` changed; see `isDocumentationOnly` in
+   `lib/core/release.js`) is also skipped — it gets no version comment and no
+   `pr_version_missing` Run — because its merge produces no version; an unreadable changed
+   file list keeps the check.
 
 ## Consequences
 
@@ -53,7 +60,9 @@ neither got a tag or Release. Nothing surfaced the problem before the human merg
 - The Worker prompt rule stays as the primary path; this is the safety net for a forgotten or
   stale bump.
 - Each check costs two platform reads per readiness poll (VERSION and tags) per open
-  internal PR; the reads are skipped when `release` is off or no head commit is known.
+  internal PR, plus one changed-files read (`listPrFiles`) when the version would
+  otherwise fail its bump check (up to three reads for a failing check); the reads are
+  skipped when `release` is off or no head commit is known.
 - A PR merged with a missing or invalid `VERSION` still releases through its window as a patch
   bump; a valid but unbumped `VERSION` contributes no bump, so a window with no bump closes
   without a release. The early warning remains the way to get the intended version.

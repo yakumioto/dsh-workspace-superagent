@@ -63,6 +63,7 @@ test('default worker prompt carries the release version rule (editable configura
   assert.doesNotMatch(DEFAULT_PROMPTS.worker, /package\.json/)
   assert.match(DEFAULT_PROMPTS.worker, /vX\.Y\.Z/)
   assert.match(DEFAULT_PROMPTS.worker, /after a human merges/)
+  assert.match(DEFAULT_PROMPTS.worker, /documentation-only PR.*needs no version bump/)
   const prompt = workerPrompt({ binding: { project: { repository: 'o/r' }, policy: { baseBranch: 'main', release: false } } })
   assert.match(prompt, /VERSION/) // prompts are configuration, not gated on policy
 })

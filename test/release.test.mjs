@@ -7,6 +7,7 @@ import {
   checkPreMergeVersion, classifyBump, highestBump, bumpVersion, releaseWindowMsOf,
   DEFAULT_RELEASE_WINDOW_MS, createReleaseManager, checkCommitVersion, nextAvailableVersion, releaseBranchFor,
   checkVersionBump, isReleaseVersionBranch, preMergeVersionComment,
+  isDocumentationPath, isDocumentationOnly,
 } from '../lib/core/release.js'
 import { versionFixEvent, VERSION_EVENT_KIND } from '../lib/core/readiness.js'
 
@@ -274,6 +275,19 @@ test('CI version bump check: PR VERSION must be above both the base branch VERSI
   assert.equal(isReleaseVersionBranch('release/v0.18.0-rc'), false)
   assert.equal(isReleaseVersionBranch('agent/issue-98'), false)
   assert.equal(isReleaseVersionBranch(undefined), false)
+})
+
+test('documentation-only PR rule: only docs, README, GLOSSARY and Issue templates are exempt from a version bump', () => {
+  for (const path of ['docs/guide.md', 'docs/adr/0019-pr-base-sync-and-version-gate.md', 'README.md', 'README.en.md', 'GLOSSARY.md', '.github/ISSUE_TEMPLATE/bug_report.md', './docs/guide.md']) {
+    assert.equal(isDocumentationPath(path), true, path)
+  }
+  for (const path of ['lib/core/release.js', 'client.js', 'package.json', 'package-lock.json', 'VERSION', 'cordis.patch.yml', 'locale/en.json', '.github/workflows/ci.yml', '.github/scripts/check-version.mjs', 'test/release.test.mjs', 'scripts/build.mjs', 'README', 'docs', 'docs/', '.github/ISSUE_TEMPLATE/', '../docs/guide.md', '/docs/guide.md', '', 'experiments/stage1/README.md']) {
+    assert.equal(isDocumentationPath(path), false, path)
+  }
+  assert.equal(isDocumentationOnly(['docs/guide.md', 'README.md']), true)
+  assert.equal(isDocumentationOnly(['docs/guide.md', 'lib/x.js']), false)
+  assert.equal(isDocumentationOnly([]), false, 'an unknown/empty change list still requires the bump')
+  assert.equal(isDocumentationOnly(null), false)
 })
 
 test('pre-merge version event: bound to the head and the failed version check, asks for a bump', () => {

@@ -518,3 +518,59 @@ test('gitea forge: an Issue author is trusted as repo owner or a collaborator wi
     [1, true], [2, true], [3, false], [4, false],
   ])
 })
+
+test('forge listPrFiles: each platform returns the PR changed file paths, including rename sources, paginated', async () => {
+  // GitLab: /diffs pages of new_path/old_path.
+  const gl = recorder((call) => {
+    if (call.url.includes('/merge_requests/16/diffs')) return { body: [{ new_path: 'docs/guide.md', old_path: 'docs/guide.md' }, { new_path: 'lib/x.js', old_path: 'lib/old.js' }] }
+    return { body: [] }
+  })
+  const gitlab = createGitlabForge({ baseUrl: 'http://git.example/api/v4', token: async () => 't', fetchImpl: gl.fetchImpl })
+  assert.deepEqual(await gitlab.listPrFiles('group/proj', 16), ['docs/guide.md', 'lib/x.js', 'lib/old.js'])
+  assert.ok(gl.calls.some(c => c.url.includes('/projects/group%2Fproj/merge_requests/16/diffs') && c.url.includes('per_page=100')))
+
+  // Gitea: /pulls/{n}/files with filename (and previous_filename on a rename).
+  const gt = recorder((call) => {
+    if (call.url.includes('/pulls/5/files')) return { body: [{ filename: 'README.md' }, { filename: 'lib/a.js', previous_filename: 'lib/b.js' }] }
+    return { body: [] }
+  })
+  const gitea = createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl: gt.fetchImpl })
+  assert.deepEqual(await gitea.listPrFiles('o/r', 5), ['README.md', 'lib/a.js', 'lib/b.js'])
+  assert.ok(gt.calls.some(c => c.url.includes('/repos/o/r/pulls/5/files') && c.url.includes('page=1')))
+
+  // GitHub: gh api pulls/{n}/files pages with per_page=100.
+  const ghCalls = []
+  const github = createGithubForge(async (argv) => {
+    ghCalls.push(argv)
+    const path = argv[2] ?? ''
+    if (path.includes('/pulls/6/files')) return { code: 0, stderr: '', stdout: JSON.stringify([{ filename: 'docs/guide.md' }, { filename: 'lib/a.js', previous_filename: 'lib/b.js' }]) }
+    return { code: 0, stderr: '', stdout: '[]' }
+  })
+  assert.deepEqual(await github.listPrFiles('o/r', 6), ['docs/guide.md', 'lib/a.js', 'lib/b.js'])
+  assert.ok(ghCalls.some(argv => argv.join(' ').includes('repos/o/r/pulls/6/files?') && argv.join(' ').includes('per_page=100')))
+})
+
+test('forge listPrFiles: walks every results page (GitHub per_page pages, GitLab x-next-page)', async () => {
+  // GitHub: a full page of 100 entries must be followed by the next page.
+  const ghCalls = []
+  const github = createGithubForge(async (argv) => {
+    ghCalls.push(argv)
+    const joined = argv.join(' ')
+    if (joined.includes('page=2')) return { code: 0, stderr: '', stdout: JSON.stringify([{ filename: 'docs/second.md' }]) }
+    const page = Array.from({ length: 100 }, (_, i) => ({ filename: `docs/p${i}.md` }))
+    return { code: 0, stderr: '', stdout: JSON.stringify(page) }
+  })
+  const ghFiles = await github.listPrFiles('o/r', 7)
+  assert.equal(ghFiles.length, 101)
+  assert.equal(ghFiles.at(-1), 'docs/second.md')
+  assert.ok(ghCalls[0].join(' ').includes('page=1') && ghCalls[0].join(' ').includes('per_page=100'))
+  assert.ok(ghCalls[1].join(' ').includes('page=2'))
+
+  // GitLab: the x-next-page response header continues the walk.
+  const gl = recorder((call) => {
+    if (call.url.includes('page=2')) return { body: [{ new_path: 'lib/b.js' }] }
+    return { headers: { 'x-next-page': '2' }, body: [{ new_path: 'docs/a.md' }] }
+  })
+  const gitlab = createGitlabForge({ baseUrl: 'http://git.example/api/v4', token: async () => 't', fetchImpl: gl.fetchImpl })
+  assert.deepEqual(await gitlab.listPrFiles('g/p', 9), ['docs/a.md', 'lib/b.js'])
+})

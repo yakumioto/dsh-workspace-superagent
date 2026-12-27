@@ -4,14 +4,18 @@
 //
 // On a pull request the script also requires the declared version to be a real
 // bump (ADR 0019): strictly higher than the base branch's VERSION and than the
-// latest vX.Y.Z tag (a v0.0.0 baseline when no tag exists). A `release/vX.Y.Z`
-// version sync branch is exempt, and non-PR runs (`publish`) keep the
-// consistency-only check.
+// latest vX.Y.Z tag (a v0.0.0 baseline when no tag exists). A PR that changes
+// only documentation files (see `isDocumentationOnly` in lib/core/release.js:
+// docs/**, README.md, README.en.md, GLOSSARY.md, .github/ISSUE_TEMPLATE/**)
+// skips the bump requirement — its merge produces no version and its release
+// window closes as no_release — while the VERSION/package.json consistency
+// check still runs. A `release/vX.Y.Z` version sync branch is exempt, and
+// non-PR runs (`publish`) keep the consistency-only check.
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
-import { parseVersionFile, isReleaseVersionBranch, checkVersionBump } from '../../lib/core/release.js'
+import { parseVersionFile, isReleaseVersionBranch, checkVersionBump, isDocumentationOnly } from '../../lib/core/release.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const versionText = readFileSync(join(root, 'VERSION'), 'utf8')
@@ -40,6 +44,26 @@ function gitShowFile(ref, path) {
   }
 }
 
+/**
+ * The PR's changed files relative to the base branch (`origin/<base>`...HEAD,
+ * the same merge base the version comparison uses). `--no-renames` keeps both
+ * sides of a rename: moving `lib/x.js` into `docs/` must still count as a code
+ * change. `-z` keeps paths verbatim (no C-style quoting of non-ASCII or spaced
+ * names, which would otherwise hide a `docs/**` path behind escapes). Returns
+ * null when the diff cannot be computed: an unknown change list never opts out
+ * of the bump.
+ */
+function changedFiles(baseRef) {
+  try {
+    const out = execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', `origin/${baseRef}...HEAD`], {
+      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    return out.split('\0').filter(Boolean)
+  } catch {
+    return null
+  }
+}
+
 function main() {
   if (process.env.GITHUB_EVENT_NAME !== 'pull_request') {
     console.log(`VERSION and package.json agree on ${version}`)
@@ -52,6 +76,14 @@ function main() {
   const sameRepo = !process.env.PR_HEAD_REPO || !process.env.PR_BASE_REPO || process.env.PR_HEAD_REPO === process.env.PR_BASE_REPO
   if (sameRepo && isReleaseVersionBranch(headRef)) {
     console.log(`VERSION and package.json agree on ${version}; ${headRef} is a release version sync branch (version-bump check skipped)`)
+    return
+  }
+  // A documentation-only PR changes no code, build, test or configuration:
+  // its merge produces no new version and its release window closes as
+  // no_release. The consistency check above still ran; only the bump is skipped.
+  const changed = changedFiles(baseRef)
+  if (changed !== null && isDocumentationOnly(changed)) {
+    console.log(`VERSION and package.json agree on ${version}; only documentation changed; version bump check skipped`)
     return
   }
   const baseVersionText = gitShowFile(`origin/${baseRef}`, 'VERSION')
