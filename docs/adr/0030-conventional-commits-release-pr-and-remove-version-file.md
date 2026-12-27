@@ -151,3 +151,45 @@ only the title `!` for a breaking change (a `BREAKING CHANGE` footer is not read
 re-checked. Worktree adoption requires a durable ticket/Run/release record for the
 branch; a plugin-shaped directory name alone (for example a user's
 `.worktrees/release-hotfix`) is never adopted or reclaimed.
+
+## Amendment — release integrity (issue #176, 2026-12-28)
+
+The third review of PR #173 found five ways a release could still publish or
+claim something it did not prove. The flow now enforces:
+
+1. **Desired state and confirmed Worker state are separate fields.**
+   `version`/`tag` are the desired target; `prVersion`/`prItemPrs` are the
+   snapshot a Worker Run was asked to write for the current dispatch, and
+   `prHeadSha` is the head its confirmed push left. The snapshot only counts
+   when that Run (`versionPrRunId`) succeeded; a failed dispatch of a refresh
+   Run (a throwing `startVersionRun`) keeps the previous confirmed snapshot and
+   saves the error, so it can never certify a newer target. A window with no
+   successful Run is never tagged.
+2. **Missing verification evidence fails closed.** The merged release PR head
+   must match a confirmed push receipt (`superagent_push` or
+   `superagent_create_pr`, bound to the release branch). If either the merged
+   head or the confirmed push head is absent, the round is corrected instead
+   of tagged. A Worker that pushed with a bare `git push` therefore cannot
+   release without a second look.
+3. **All publishing entrances enforce the same checks.** The merge event and
+   the polling path share the handler and both reject a release PR merged from
+   a different head branch, into a different base branch, or from another
+   repository.
+4. **A `tagged` restart verifies the remote tag first.** The recorded freeze
+   SHA is compared with the remote tag: a tag on another commit prepares a
+   corrective release PR, a missing tag is recreated on the frozen SHA, and
+   only a matching tag proceeds to create the Release. A moved remote tag can
+   never be published.
+5. **A correction recomputes the complete pending scope.** The corrective
+   target is derived from the latest tag and every pending PR title (not from
+   the version frozen in the merged PR), so a breaking PR that arrived before
+   the merge event is included.
+6. **Worktree ownership is an ownership marker, not history.** Creating a
+   worktree writes a workspace/repository ownership marker into its git admin
+   directory (never into the working tree). Adoption requires that marker; for a tree created
+   before the marker existed, a durable ticket or Run on the branch counts,
+   except on a release branch where only a live attempt (in-flight window,
+   open release PR ticket, queued/running release Run) counts. A finished
+   release record (`released`/`superseded`/`no_release`/`blocked`) is history
+   and cannot adopt a directory an operator created on the same branch by
+   hand.

@@ -543,3 +543,96 @@ test('a task worktree is kept while its task PR is open and reclaimed once it is
     await fixture.cleanup()
   }
 })
+
+test('release integrity: a historical release cannot claim a new worktree on the same branch', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo })
+    const branch = 'release/main'
+    const ticket = {
+      ticketId: 'release:old-release', objectType: 'pr', number: 0,
+      repository: 'o/r', labels: [], source: { kind: 'release' },
+    }
+    const { worktreeId, path } = await manager.ensure(binding, ticket, branch)
+    await repo.releases.put('old-release', {
+      releaseId: 'old-release', workspaceId: binding.workspaceId, repository: 'o/r',
+      state: 'released', versionPrBranch: branch, tag: 'v0.37.1', items: [{ prNumber: 1 }],
+      createdAt: 't', updatedAt: 't',
+    })
+    await manager.reclaimWorkspace(binding)
+    assert.equal(repo.worktrees.get(worktreeId).state, 'reclaimed')
+    assert.ok(!(await worktreesInMain(fixture)).includes(path))
+
+    // A user checks the surviving branch out again after the plugin has finished.
+    await git(fixture.workspace, 'worktree', 'add', path, branch)
+    const exclude = join(fixture.workspace, '.git', 'info', 'exclude')
+    await writeFile(exclude, (await readFile(exclude, 'utf8')) + '\nlocal-only.txt\n')
+    await writeFile(join(path, 'local-only.txt'), 'ignored local file')
+    assert.equal(await git(path, 'status', '--porcelain'), '')
+    await manager.reclaimWorkspace(binding)
+    assert.ok((await worktreesInMain(fixture)).includes(path), 'the user-created tree was removed')
+    assert.equal(await readFile(join(path, 'local-only.txt'), 'utf8'), 'ignored local file')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a plugin-created worktree loses its record but is still adopted by its ownership marker', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const ticket = { ticketId: 'release:marker', objectType: 'pr', number: 0, repository: 'o/r', labels: [], source: { kind: 'release' } }
+    const tree = await manager.ensure(binding, ticket, 'release/main')
+    await repo.releases.put('marker-release', {
+      releaseId: 'marker-release', workspaceId: binding.workspaceId, repository: 'o/r',
+      state: 'released', versionPrBranch: 'release/main', tag: 'v0.37.1', items: [{ prNumber: 1 }],
+      createdAt: 't', updatedAt: 't',
+    })
+    // The durable record was lost while the directory stayed.
+    await repo.worktrees.delete(tree.worktreeId)
+    await manager.reclaimWorkspace(binding)
+    const adopted = [...repo.worktrees.entries()].map(([, value]) => value).find(w => w.path === tree.path)
+    assert.ok(adopted, 'the plugin marker proves ownership')
+    assert.equal(adopted.state, 'reclaimed')
+    assert.ok(!(await worktreesInMain(fixture)).includes(tree.path))
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a historical release Run or merged release PR ticket cannot adopt a recreated release worktree', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const branch = 'release/main'
+    // The branch survives a finished release; a user checks it out by hand.
+    const path = join(fixture.workspace, '.worktrees', 'release-main')
+    await git(fixture.workspace, 'worktree', 'add', '-b', branch, path, 'origin/main')
+    await repo.releases.put('done-release', {
+      releaseId: 'done-release', workspaceId: binding.workspaceId, repository: 'o/r',
+      state: 'released', versionPrBranch: branch, tag: 'v0.37.1', items: [{ prNumber: 1 }],
+      createdAt: 't', updatedAt: 't',
+    })
+    await repo.runs.put('old-release-run', {
+      runId: 'old-release-run', workspaceId: binding.workspaceId, branch,
+      purpose: 'release', status: 'succeeded', endedAt: 't',
+    })
+    const prKey = `${binding.workspaceId}|o/r|pr|810`
+    await repo.tickets.put(prKey, {
+      ticketId: prKey, workspaceId: binding.workspaceId, objectType: 'pr', number: 810,
+      repository: 'o/r', branch, state: 'closed', externalState: 'merged', labels: [], links: [],
+    })
+    await manager.reclaimWorkspace(binding)
+    assert.ok((await worktreesInMain(fixture)).includes(path), 'history must not adopt a user tree')
+    const adopted = [...repo.worktrees.entries()].map(([, value]) => value).find(w => w.path === path)
+    assert.equal(adopted, undefined)
+  } finally {
+    await fixture.cleanup()
+  }
+})

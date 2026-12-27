@@ -162,6 +162,16 @@ function latestRecord(repo) {
 }
 
 /** Open the first release PR for the current round, then return the record. */
+async function confirmReleasePush(env, runId, headSha, branch = 'release/main') {
+  const callId = `push:${runId}:${headSha}`
+  if (env.repo.calls.get(callId)) return
+  await env.repo.calls.put(callId, {
+    callId, workspaceId: binding.workspaceId, runId, toolName: 'superagent_push',
+    argumentsDigest: 'x', expectedExternal: { branch, headSha }, status: 'confirmed',
+    receipt: { branch, headSha }, createdAt: 't',
+  })
+}
+
 async function settleReleasePr(env, number, target = binding) {
   const record = latestRecord(env.repo)
   const running = (record.versionPrRunId && env.runs.find(run => run.runId === record.versionPrRunId && run.status === 'queued'))
@@ -169,10 +179,11 @@ async function settleReleasePr(env, number, target = binding) {
   assert.ok(running, 'a release PR worker run was scheduled')
   await env.repo.runs.put(running.runId, { ...running, status: 'succeeded' })
   const branch = record.versionPrBranch ?? releaseBranchFor('main')
+  await confirmReleasePush(env, running.runId, `head-${number}`, branch)
   const list = env.forge.state.branchPrs.get(branch) ?? []
   env.forge.state.branchPrs.set(branch, [
     ...list.filter(pr => pr.number !== number),
-    { number, state: 'open', url: `https://x.test/o/r/pull/${number}`, headRefName: branch, headRefOid: `head-${number}` },
+    { number, state: 'open', url: `https://x.test/o/r/pull/${number}`, headRefName: branch, headRefOid: `head-${number}`, baseRefName: 'main' },
   ])
   await env.manager.tick(target)
   return env.repo.releases.get(record.releaseId)
@@ -181,10 +192,11 @@ async function settleReleasePr(env, number, target = binding) {
 /** Mark the open release PR as merged and deliver its merge event. */
 async function mergeReleasePr(env, { record, number, mergeSha, target = binding }) {
   const branch = record.versionPrBranch ?? releaseBranchFor('main')
+  await confirmReleasePush(env, record.versionPrRunId, `head-${number}`, branch)
   const list = env.forge.state.branchPrs.get(branch) ?? []
-  env.forge.state.branchPrs.set(branch, list.map(pr => pr.number === number ? { ...pr, state: 'merged', merged: true } : pr))
+  env.forge.state.branchPrs.set(branch, list.map(pr => pr.number === number ? { ...pr, state: 'merged', merged: true, headRefOid: `head-${number}` } : pr))
   env.forge.state.mergeShas[number] = mergeSha
-  await env.manager.onPrMerged(target, merged(number, { headRef: branch }))
+  await env.manager.onPrMerged(target, merged(number, { headRef: branch, headSha: `head-${number}` }))
   return await env.manager.tick(target)
 }
 
@@ -733,7 +745,7 @@ test('release window: notes pick up PRs from an earlier no_release window and ne
   record = await (async () => {
     const run = env.runs.find(item => item.releaseId === record.releaseId && item.status === 'queued')
     await repo.runs.put(run.runId, { ...run, status: 'succeeded' })
-    forge.state.branchPrs.set('release/main', [{ number: 780, state: 'open', url: 'u780', headRefName: 'release/main' }])
+    forge.state.branchPrs.set('release/main', [{ number: 780, state: 'open', url: 'u780', headRefName: 'release/main', baseRefName: 'main' }])
     await manager.tick(binding)
     return repo.releases.get(record.releaseId)
   })()
@@ -755,8 +767,8 @@ test('release window: notes pick up PRs from an earlier no_release window and ne
     const run = env.runs.find(item => item.releaseId === record.releaseId && item.status === 'queued')
     await repo.runs.put(run.runId, { ...run, status: 'succeeded' })
     forge.state.branchPrs.set('release/main', [
-      { number: 780, state: 'merged', merged: true, url: 'u780', headRefName: 'release/main' },
-      { number: 781, state: 'open', url: 'u781', headRefName: 'release/main' },
+      { number: 780, state: 'merged', merged: true, url: 'u780', headRefName: 'release/main', baseRefName: 'main' },
+      { number: 781, state: 'open', url: 'u781', headRefName: 'release/main', baseRefName: 'main' },
     ])
     await manager.tick(binding)
     return repo.releases.get(record.releaseId)
@@ -829,7 +841,7 @@ test('release window: the polling path never tags a merged release PR whose refr
   assert.equal(runs[1].status, 'queued')
 
   // The human merges the OLD release PR snapshot; the poll sees it merged.
-  forge.state.branchPrs.set('release/main', [{ number: 790, state: 'merged', merged: true, url: 'u790', headRefName: 'release/main', headRefOid: 'head-790' }])
+  forge.state.branchPrs.set('release/main', [{ number: 790, state: 'merged', merged: true, url: 'u790', headRefName: 'release/main', headRefOid: 'head-790', baseRefName: 'main' }])
   forge.state.mergeShas[790] = 'merge-790'
   await manager.tick(binding)
 
@@ -858,7 +870,7 @@ test('release window: a release PR merged with a different head than the Worker 
   })
   // The merged PR's head is not the head the Worker's confirmed push left.
   forge.state.branchPrs.set('release/main', [
-    { number: 791, state: 'merged', merged: true, url: 'u791', headRefName: 'release/main', headRefOid: 'someone-else' },
+    { number: 791, state: 'merged', merged: true, url: 'u791', headRefName: 'release/main', headRefOid: 'someone-else', baseRefName: 'main' },
   ])
   await manager.onPrMerged(binding, merged(791, { headRef: 'release/main', headSha: 'someone-else' }))
   await manager.tick(binding)
@@ -977,7 +989,7 @@ test('release window: a merged release PR freezes its scope so a later business 
   const branchList = env.forge.state.branchPrs.get('release/main')
   env.forge.state.branchPrs.set('release/main', branchList.map(pr => pr.number === 795 ? { ...pr, state: 'merged', merged: true } : pr))
   env.forge.state.mergeShas[795] = 'merge-795'
-  await manager.onPrMerged(binding, merged(795, { headRef: 'release/main' }))
+  await manager.onPrMerged(binding, merged(795, { headRef: 'release/main', headSha: 'head-795' }))
   const frozen = repo.releases.get(first.releaseId)
   assert.equal(frozen.versionPrMerged, true)
   assert.equal(frozen.frozenVersion, '0.15.0')
@@ -993,4 +1005,161 @@ test('release window: a merged release PR freezes its scope so a later business 
   const released = repo.releases.get(first.releaseId)
   assert.equal(released.state, 'released')
   assert.deepEqual(env.forge.calls.tags.map(tag => tag.name), ['v0.15.0'])
+})
+
+async function openPatchRelease() {
+  const env = setup({ tags: [{ name: 'v0.37.0', sha: 'base' }] })
+  await addPr(env.repo, 1, { title: 'fix: initial bug' })
+  await env.manager.onPrMerged(binding, merged(1))
+  env.clock.advance(DEFAULT_RELEASE_WINDOW_MS)
+  await env.manager.tick(binding)
+  const record = await settleReleasePr(env, 810)
+  assert.equal(record.version, '0.37.1')
+  return env
+}
+
+async function recordReleasePush(env, runId, headSha) {
+  const branch = 'release/main'
+  const callId = 'push:' + runId + ':' + headSha
+  await env.repo.calls.put(callId, {
+    callId, workspaceId: binding.workspaceId, runId, toolName: 'superagent_push',
+    argumentsDigest: 'x', expectedExternal: { branch, headSha }, status: 'confirmed',
+    receipt: { branch, headSha }, createdAt: 't',
+  })
+}
+
+async function deliverReleaseMerge(env, number, headSha) {
+  const branch = 'release/main'
+  const list = env.forge.state.branchPrs.get(branch) ?? []
+  env.forge.state.branchPrs.set(branch, [
+    ...list.filter(pr => pr.number !== number),
+    { number, state: 'merged', merged: true, headRefName: branch, headRefOid: headSha },
+  ])
+  env.forge.state.mergeShas[number] = 'merge-' + number
+  await env.manager.onPrMerged(binding, merged(number, { headRef: branch, headSha }))
+  await env.manager.tick(binding)
+}
+
+test('release integrity: a failed refresh dispatch cannot certify an old release PR', async () => {
+  const env = await openPatchRelease()
+  const { repo, forge, clock, runs } = env
+  await recordReleasePush(env, runs[0].runId, 'head-810')
+  env.manager = createReleaseManager({
+    repo, forgeFor: () => forge, now: clock.now,
+    startVersionRun: async () => { throw new Error('queue unavailable') },
+  })
+  await addPr(repo, 2, { title: 'feat!: incompatible API' })
+  await env.manager.onPrMerged(binding, merged(2))
+  await env.manager.tick(binding)
+  assert.match(latestRecord(repo).error, /queue unavailable/)
+  await deliverReleaseMerge(env, 810, 'head-810')
+  assert.deepEqual(forge.calls.tags, [], 'the only successful run prepared v0.37.1')
+})
+
+test('release integrity: a correction includes the breaking PR that arrived before the merge event', async () => {
+  const env = await openPatchRelease()
+  const { repo, forge, manager, runs } = env
+  await recordReleasePush(env, runs[0].runId, 'head-810')
+  await addPr(repo, 2, { title: 'feat!: incompatible API' })
+  await manager.onPrMerged(binding, merged(2))
+  // No tick between the two merge events.
+  await deliverReleaseMerge(env, 810, 'head-810')
+  assert.equal(forge.calls.tags.length, 0)
+  const correction = latestRecord(repo)
+  assert.deepEqual(correction.prItemPrs, [1, 2])
+  const run = repo.runOf(correction.versionPrRunId)
+  await recordReleasePush(env, run.runId, 'head-811')
+  await repo.runs.put(run.runId, { ...run, status: 'succeeded' })
+  // The human merges the correction before the next timer poll.
+  await deliverReleaseMerge(env, 811, 'head-811')
+  assert.deepEqual(forge.calls.tags.map(t => t.name), ['v1.0.0'])
+})
+
+test('release integrity: a create_pr receipt also pins the head when the tool pushed the branch', async () => {
+  const env = await openPatchRelease()
+  const { repo, forge, runs } = env
+  const runId = runs[0].runId
+  const callId = 'pr:' + runId + ':x'
+  await repo.calls.put(callId, {
+    callId, workspaceId: binding.workspaceId, runId, toolName: 'superagent_create_pr',
+    argumentsDigest: 'x', expectedExternal: { branch: 'release/main', base: 'main', headSha: 'head-810' },
+    status: 'confirmed', receipt: { prNumber: 810, url: 'u810', headSha: 'head-810' }, createdAt: 't',
+  })
+  await deliverReleaseMerge(env, 810, 'different-head')
+  assert.deepEqual(forge.calls.tags, [], 'the worker prepared a different head')
+})
+
+test('release integrity: a moved tag cannot be published after a failed platform Release', async () => {
+  const env = await openPatchRelease()
+  const { repo, forge, clock, runs } = env
+  await recordReleasePush(env, runs[0].runId, 'head-810')
+  const original = forge.createRelease
+  forge.createRelease = async () => { throw new Error('temporary failure') }
+  await deliverReleaseMerge(env, 810, 'head-810')
+  assert.equal(latestRecord(repo).state, 'tagged')
+  forge.createRelease = original
+  forge.state.tags.find(t => t.name === 'v0.37.1').sha = 'different-commit'
+  const resumed = createReleaseManager({ repo, forgeFor: () => forge, now: clock.now })
+  await resumed.tick(binding)
+  assert.deepEqual(forge.calls.releases, [], 'the remote tag no longer identifies the frozen commit')
+  assert.notEqual(latestRecord(repo).state, 'released')
+})
+
+test('release integrity: a release merged into a different base cannot be tagged for main', async () => {
+  const env = await openPatchRelease()
+  const { manager, forge, runs } = env
+  await recordReleasePush(env, runs[0].runId, 'head-810')
+  forge.state.branchPrs.set('release/main', [{
+    number: 810, state: 'merged', merged: true, headRefName: 'release/main',
+    headRefOid: 'head-810', baseRefName: 'staging',
+  }])
+  forge.state.mergeShas[810] = 'staging-commit'
+  await manager.onPrMerged(binding, merged(810, {
+    headRef: 'release/main', headSha: 'head-810', baseRef: 'staging',
+  }))
+  await manager.tick(binding)
+  assert.deepEqual(forge.calls.tags, [], 'no release was merged into main')
+})
+
+test('release integrity: a merged release PR without a confirmed Worker push head is never tagged', async () => {
+  const env = await openPatchRelease()
+  const { repo, forge, runs } = env
+  // The Worker pushed with a bare `git push`: there is no receipt that pins
+  // the head it prepared.
+  for (const call of env.repo.allCalls()) {
+    if (call.runId === runs[0].runId) await repo.calls.delete(call.callId)
+  }
+  await deliverReleaseMerge(env, 810, 'head-810')
+  assert.deepEqual(forge.calls.tags, [], 'a head that was never confirmed is not certified')
+  assert.match(latestRecord(repo).error, /confirmed head|pending release scope/)
+})
+
+test('release integrity: the polling path also refuses a release merged into a different base', async () => {
+  const env = await openPatchRelease()
+  const { forge, manager, runs } = env
+  await recordReleasePush(env, runs[0].runId, 'head-810')
+  forge.state.branchPrs.set('release/main', [{
+    number: 810, state: 'merged', merged: true, headRefName: 'release/main',
+    headRefOid: 'head-810', baseRefName: 'staging',
+  }])
+  forge.state.mergeShas[810] = 'staging-commit'
+  await manager.tick(binding)
+  assert.deepEqual(forge.calls.tags, [], 'the polling path refuses a release merged into staging')
+})
+
+test('release integrity: a merge event missing its target branch evidence is not tagged', async () => {
+  const env = await openPatchRelease()
+  const { forge, manager, runs } = env
+  await recordReleasePush(env, runs[0].runId, 'head-810')
+  forge.state.branchPrs.set('release/main', [{
+    number: 810, state: 'merged', merged: true, headRefName: 'release/main',
+    headRefOid: 'head-810', baseRefName: 'main',
+  }])
+  forge.state.mergeShas[810] = 'merge-810'
+  // The event carries no base branch at all: fail closed instead of guessing.
+  const event = merged(810, { headRef: 'release/main', headSha: 'head-810' })
+  delete event.baseRef
+  await manager.onPrMerged(binding, event)
+  await manager.tick(binding)
+  assert.deepEqual(forge.calls.tags, [])
 })
