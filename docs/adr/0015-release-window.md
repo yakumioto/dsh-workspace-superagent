@@ -18,6 +18,12 @@ Amended: 2026-12-27 (issue #172 — the `VERSION` file is removed and the next v
 from Conventional Commits PR titles; the window no longer reads a declared version per PR, the
 release PR writes `package.json` + lockfile + `CHANGELOG.md`, and the tag version equals
 `package.json` `version` at the tagged commit. The pre-merge check is removed. See ADR 0030)
+Amended: 2026-12-27 (issue #174 — the latest Git tag is the version baseline and the core reads
+no version file: the release PR runs on the fixed `release/<baseBranch>` branch and is kept up to
+date in place, the Worker updates the repository's version files following its conventions (or
+only `CHANGELOG.md` when there are none), and after a merge the pending scope is verified before
+tagging (a stale scope or a taken tag produces a corrective release PR, bounded by `retryLimit`,
+then terminal `blocked` recoverable from the panel). See ADR 0030)
 
 Supersedes: the per-merge release model of ADR 0010
 

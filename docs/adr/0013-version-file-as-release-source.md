@@ -14,10 +14,10 @@ remote `VERSION` for a Git install; an npm install has no commit to read, so its
 latest versions come from the profile lockfile/installed package and the npm registry's
 `dist-tags`, and its notes from the GitHub Release notes of the version range)
 
-> **Retired.** Since ADR 0030 (issue #172) the top-level `VERSION` file is removed. `package.json`
-> `version` is the single version carrier again, the next version is derived from Conventional
-> Commits PR titles, and the plugin's own update description reads the remote `package.json`
-> `version` instead of `VERSION`.
+> **Retired.** Since ADR 0030 (issue #172) the top-level `VERSION` file is removed and the next
+> version is derived from Conventional Commits PR titles. Since issue #174 the latest Git tag is the
+> version baseline for the release flow and the plugin core reads no version file at all; the
+> plugin's own update description still reads the remote `package.json` `version` for a Git install.
 
 ## Context
 

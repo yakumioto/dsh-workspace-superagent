@@ -8,6 +8,8 @@ ADR 0017 (a stale PR branch is now synced automatically, not only when a conflic
 
 Amended by issue #134 (2026-12-24): external PRs are never written on their branch;
 a conflicting or behind external PR gets a comment notice instead of a work Run.
+Amended by issue #174 (2026-12-27): release PRs now live on the fixed `release/<baseBranch>`
+branch (also exempt from base sync), matching ADR 0030.
 
 ## Context
 

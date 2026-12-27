@@ -257,14 +257,14 @@ test('readiness watcher: a release PR branch is exempt from base sync', async ()
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)
   pr.headSha = 'head-1'
-  pr.headRef = 'release/v0.15.0'
-  pr.branch = 'release/v0.15.0'
+  pr.headRef = 'release/main'
+  pr.branch = 'release/main'
   await repo.tickets.put(issue.ticketId, issue)
   await repo.tickets.put(pr.ticketId, pr)
   const forge = {
     ...fakeForge({
       state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u',
-      headRefOid: 'head-1', headRefName: 'release/v0.15.0', baseRefName: 'main', baseRefOid: 'base-2', behindBase: true,
+      headRefOid: 'head-1', headRefName: 'release/main', baseRefName: 'main', baseRefOid: 'base-2', behindBase: true,
     }),
   }
   const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })

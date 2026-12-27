@@ -1,13 +1,13 @@
-// package.json's `version` is the only release version carrier (ADR 0030):
-// the plugin's release window derives the next version from Conventional
-// Commits, a release PR writes it into package.json (with its lockfile), and
-// the tagged version must equal it. This check verifies that package.json
+// Version check for this repository's own CI (ADR 0030). The plugin core treats
+// the latest Git tag as the release baseline and does not read package.json;
+// this repository is a Node package, so its CI still verifies that package.json
 // declares a strict X.Y.Z version and that package-lock.json mirrors it, so an
 // npm publish never goes out with the two disagreeing.
 //
-// On a pull request it also prints a non-fatal hint when the PR title is not a
-// Conventional Commit (`type(scope): summary`): the release window derives the
-// next version from those titles. It never requires a per-PR version bump.
+// On a pull request it also enforces that the PR title is a Conventional Commit
+// (`type(scope): summary`, `!` for a breaking change): the release window
+// derives the next version from those titles, so a non-conforming title would
+// silently contribute no bump. Other repositories decide their own CI rules.
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -35,13 +35,15 @@ if (lockVersion === null || String(lockVersion).trim() !== version) {
 }
 
 function main() {
-  if (process.env.GITHUB_EVENT_NAME !== 'pull_request') {
-    console.log(`package.json and package-lock.json agree on ${version}`)
-    return
-  }
-  const title = String(process.env.PR_TITLE ?? '').trim()
-  if (title !== '' && !parseConventionalTitle(title).conventional) {
-    console.log(`Note: PR title ${JSON.stringify(title)} is not a Conventional Commit (type(scope): summary); the release window derives versions from those titles, so this PR will not bump the version unless its merged commit title is conventional.`)
+  if (process.env.GITHUB_EVENT_NAME === 'pull_request') {
+    const title = String(process.env.PR_TITLE ?? '').trim()
+    if (title !== '') {
+      const parsed = parseConventionalTitle(title)
+      if (!parsed.conventional || parsed.type === null) {
+        console.error(`PR title ${JSON.stringify(title)} is not a Conventional Commit (type(scope): summary, type feat/fix/docs/chore/refactor/perf/test/build/ci/style/revert). The release window derives the next version from PR titles.`)
+        process.exit(1)
+      }
+    }
   }
   console.log(`package.json and package-lock.json agree on ${version}`)
 }

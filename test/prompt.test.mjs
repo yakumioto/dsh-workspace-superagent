@@ -62,25 +62,32 @@ test('default worker prompt carries the Conventional Commits and release rule (e
   assert.match(DEFAULT_PROMPTS.worker, /Conventional Commits/)
   assert.match(DEFAULT_PROMPTS.worker, /type\(scope\): summary/)
   assert.match(DEFAULT_PROMPTS.worker, /feat.*minor/)
-  assert.match(DEFAULT_PROMPTS.worker, /BREAKING CHANGE/)
-  assert.match(DEFAULT_PROMPTS.worker, /release PR updates `package\.json`/)
+  assert.match(DEFAULT_PROMPTS.worker, /`!` after the type or scope/)
+  assert.match(DEFAULT_PROMPTS.worker, /BREAKING CHANGE` footer in the PR body is not read/)
+  assert.match(DEFAULT_PROMPTS.worker, /release PR updates the repository version files/)
+  assert.match(DEFAULT_PROMPTS.worker, /`perf` bump the patch/)
   assert.doesNotMatch(DEFAULT_PROMPTS.worker, /VERSION file/)
   const prompt = workerPrompt({ binding: { project: { repository: 'o/r' }, policy: { baseBranch: 'main', release: false } } })
   assert.match(prompt, /Conventional Commits/) // prompts are configuration, not gated on policy
 })
 
-test('release PR prompt tells the Worker to update package.json, the lockfile and CHANGELOG.md', () => {
+test('release PR prompt tells the Worker to update the repository version files, or only CHANGELOG when there are none', () => {
   const prompt = workerPrompt({
     release: { releaseId: 'release:w1:o/r:pr:1', version: '0.15.0', tag: 'v0.15.0', changelog: '## 0.15.0 (2026-12-27)\n\n### Features\n\n* a feature (#2)\n' },
     binding: { project: { repository: 'o/r' }, policy: { baseBranch: 'main' } },
-    ticket: { ticketId: 'release:1', title: 'Release v0.15.0', state: 'tracking', branch: 'release/v0.15.0' },
-    branch: 'release/v0.15.0',
+    ticket: { ticketId: 'release:1', title: 'Release v0.15.0', state: 'tracking', branch: 'release/main' },
+    branch: 'release/main',
   })
   assert.match(prompt, /## Release PR/)
-  assert.match(prompt, /Set `package\.json` `version` to `0\.15\.0`/)
+  assert.match(prompt, /Update this repository's version files, following the repository conventions or AGENTS\.md/)
+  assert.match(prompt, /to `0\.15\.0`/)
+  assert.match(prompt, /pom\.xml for Maven, pyproject\.toml for Python, Cargo\.toml for Rust/)
+  assert.match(prompt, /If the project has no version file/)
   assert.match(prompt, /CHANGELOG\.md/)
   assert.match(prompt, /### Features/)
   assert.match(prompt, /chore\(release\): v0\.15\.0/)
+  assert.match(prompt, /update that same PR instead of opening another/)
+  assert.doesNotMatch(prompt, /Set `package\.json` `version` to/)
   assert.doesNotMatch(prompt, /VERSION/)
 })
 

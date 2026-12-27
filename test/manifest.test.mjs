@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import semver from 'semver'
 import { PACKAGE_NAME } from '../lib/update.js'
-import { checkPackageVersion } from '../lib/core/release.js'
+import { parseVersion } from '../lib/core/release.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = (name) => readFileSync(join(root, name), 'utf8')
@@ -29,8 +29,9 @@ test('official @deepseek-ai packages are peers, never runtime dependencies', () 
 
 test('package is a versioned MIT package linked back to its repository', () => {
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/)
-  // package.json's version is the only release version carrier (ADR 0030); the
-  // top-level VERSION file is gone and must not come back.
+  // This package is a Node package so package.json carries its published version
+  // (ADR 0030: the plugin core itself uses the latest tag and reads no version
+  // file); the top-level VERSION file is gone and must not come back.
   assert.equal(existsSync(join(root, 'VERSION')), false)
   assert.equal((manifest.files ?? []).includes('VERSION'), false)
   assert.equal(JSON.parse(read('package-lock.json')).version, manifest.version)
@@ -40,11 +41,11 @@ test('package is a versioned MIT package linked back to its repository', () => {
 })
 
 test('the release commit carries the same version in package.json and the lockfile, so npm publish accepts a release PR', () => {
+  // The plugin core no longer reads package.json (the latest tag is the
+  // baseline); this repository's own CI check keeps package.json, its lockfile
+  // and the tag in agreement.
   const version = manifest.version
-  assert.deepEqual(
-    checkPackageVersion({ packageJsonText: read('package.json'), expected: version }),
-    { ok: true, version },
-  )
+  assert.ok(parseVersion(version), 'package.json declares a strict X.Y.Z version')
   const lock = JSON.parse(read('package-lock.json'))
   assert.equal(lock.version, version)
   assert.equal(lock.packages[''].version, version)

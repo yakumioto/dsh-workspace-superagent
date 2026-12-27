@@ -1109,3 +1109,51 @@ test('admin status builds the Issue link with the host scheme and subpath', asyn
   const result = await admin.handle('status', {})
   assert.equal(result.value.awaitingApproval[0].url, 'http://x/gitlab/g/p/-/issues/3')
 })
+
+test('admin status lists blocked release windows so an operator can recover them', async () => {
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: {
+        allBindings: () => [{ workspaceId: 'w1' }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+        ticketsOfState: () => [],
+        releasesOfWorkspace: () => [
+          { releaseId: 'release:w1:o/r:pr:1', workspaceId: 'w1', repository: 'o/r', state: 'blocked', tag: 'v0.15.0', version: '0.15.0', error: 'merged release PR did not cover the pending scope' },
+          { releaseId: 'release:w1:o/r:pr:2', workspaceId: 'w1', repository: 'o/r', state: 'released', tag: 'v0.14.1' },
+        ],
+      },
+    }),
+  })
+  const result = await admin.handle('status', {})
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value.blockedReleases.map(release => release.releaseId), ['release:w1:o/r:pr:1'])
+  assert.equal(result.value.blockedReleases[0].tag, 'v0.15.0')
+  assert.match(result.value.blockedReleases[0].error, /pending scope/)
+})
+
+test('admin recoverRelease asks the service to recover a blocked release and refuses an unknown or non-blocked one', async () => {
+  const calls = []
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: { allBindings: () => [], activeRuns: () => [], queuedRuns: () => [], ticketsOfState: () => [], releasesOfWorkspace: () => [] },
+      recoverRelease: async (releaseId) => {
+        calls.push(releaseId)
+        return releaseId === 'release:w1:o/r:pr:1'
+          ? { recovered: true, releaseId }
+          : { recovered: false, reason: 'not-blocked' }
+      },
+    }),
+  })
+  const result = await admin.handle('recoverRelease', { releaseId: 'release:w1:o/r:pr:1' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value, { recovered: true, releaseId: 'release:w1:o/r:pr:1' })
+  assert.deepEqual(calls, ['release:w1:o/r:pr:1'])
+  const refused = await admin.handle('recoverRelease', { releaseId: 'release:w1:o/r:pr:2' })
+  assert.equal(refused.ok, false)
+  assert.equal(refused.error.code, 'superagent/recover-refused')
+  assert.equal(refused.error.details.reason, 'not-blocked')
+  assert.equal((await admin.handle('recoverRelease', {})).error.code, 'superagent/invalid-request')
+})

@@ -68,6 +68,11 @@ window.__ModuleLoader__.load({
       'status.approvalNoTriage': '尚无分诊结论',
       'status.approvalIssue': '查看 Issue',
       'status.rejectConfirm': '拒绝这个 Issue 的开发？之后新的评论或重新打开只会再做一次只读分诊。',
+      'release.blockedHeading': '受阻的发布',
+      'release.blockedNoReason': '发布窗口已停止，等待人工恢复',
+      'release.recover': '恢复发布',
+      'release.recoverConfirm': '确认已核对平台上的版本与 tag 后恢复这个发布窗口？',
+      'release.recoverFailed': '恢复发布失败：{message}',
       'refresh': '刷新',
       'tab.overview': '总览',
       'tab.workspaces': '工作区',
@@ -174,8 +179,8 @@ window.__ModuleLoader__.load({
       'field.reclaimWorktrees': '自动回收 worktree',
       'field.release': '合并后打 tag 并发布 Release',
       'field.releaseWindowMs': '发布窗口',
-      'field.releaseWindowMsHint': '合并后收集发布的时间窗口，默认 5 分钟（5m）。可写 30s、5m、1h，不带单位按毫秒；0 表示立即发布。',
-      'field.releaseHint': '人工合并内部 PR 到基础分支后，在发布窗口（默认 5 分钟）内收集所有合并，窗口结束时统一创建一个 tag 和 Release。下一版本由合并的 PR 标题（Conventional Commits：feat 升 minor、fix 升 patch、! 或 BREAKING CHANGE 升 major，其余类型不升级）计算；窗口没有任何升级时直接结束且不发布。若最后合并提交的 package.json version 不等于目标版本，会先由 Worker 打开 Release PR（更新 package.json、lockfile 与 CHANGELOG.md），人工合并后再打 tag。默认开启。',
+      'field.releaseWindowMsHint': '第一次合并后延迟启动 Release PR 的时长，默认 5 分钟（5m）。可写 30s、5m、1h，不带单位按毫秒；0 表示第一次合并后立即准备 Release PR。',
+      'field.releaseHint': '人工合并内部 PR 到基础分支后进入发布窗口：窗口结束后按合并的 PR 标题（Conventional Commits：feat 升 minor，fix、perf 升 patch，类型或作用域后的 ! 升 major，其余类型不升级；不读 BREAKING CHANGE 页脚）以最新 tag 为基准推导版本。有升级时由 Worker 在固定分支 release/<baseBranch> 上打开一个 Release PR（按项目约定更新版本文件并写入 CHANGELOG.md；没有版本文件的项目只更新 CHANGELOG.md，核心不读取版本文件），窗口内后续合并会重新计算并更新同一个 Release PR；人工合并后先校验它覆盖了全部待发布 PR，再打 tag 并创建 Release。没有任何升级时窗口直接结束且不发布。默认开启。',
       'field.model': '模型',
       'field.modelHint': '留空则跟随主机默认模型。',
       'field.modelFollow': '跟随主机默认',
@@ -293,6 +298,11 @@ window.__ModuleLoader__.load({
       'status.approvalNoTriage': 'No triage conclusion yet',
       'status.approvalIssue': 'View Issue',
       'status.rejectConfirm': 'Reject development of this Issue? A later comment or reopen will only run another read-only triage.',
+      'release.blockedHeading': 'Blocked releases',
+      'release.blockedNoReason': 'The release window stopped and needs an operator to recover it',
+      'release.recover': 'Recover release',
+      'release.recoverConfirm': 'Confirm you checked the version and tag on the platform, then recover this release window?',
+      'release.recoverFailed': 'Could not recover the release: {message}',
       'refresh': 'Refresh',
       'tab.overview': 'Overview',
       'tab.workspaces': 'Workspaces',
@@ -399,8 +409,8 @@ window.__ModuleLoader__.load({
       'field.reclaimWorktrees': 'Reclaim worktrees automatically',
       'field.release': 'Tag and release after merge',
       'field.releaseWindowMs': 'Release window',
-      'field.releaseWindowMsHint': 'Time window after a merge to collect releases; default 5 minutes (5m). Write 30s, 5m or 1h; a plain number is milliseconds; 0 releases immediately.',
-      'field.releaseHint': 'After a human merges internal PRs into the base branch, collect every merge in the release window (5 minutes by default) and create one tag and Release when the window closes. The next version is derived from the merged PR titles (Conventional Commits: feat bumps the minor, fix the patch, ! or BREAKING CHANGE the major, other types bump nothing); when nothing bumps, the window closes without a release. If the last merged commit’s package.json version differs from that target, a Worker opens a release PR first (updating package.json, the lockfile and CHANGELOG.md) and the tag is created after a human merges it. On by default.',
+      'field.releaseWindowMsHint': 'How long after the first merge the Release PR is delayed; default 5 minutes (5m). Write 30s, 5m or 1h; a plain number is milliseconds; 0 prepares the Release PR right after the first merge.',
+      'field.releaseHint': 'After a human merges internal PRs into the base branch they join a release window: when it closes, the next version is derived from the merged PR titles (Conventional Commits: feat bumps the minor, fix and perf the patch, a ! after the type or scope the major, other types bump nothing; a BREAKING CHANGE footer is not read) against the latest tag. When something bumps, a Worker opens one Release PR on the fixed release/<baseBranch> branch (updating the repository version files following the project conventions and writing CHANGELOG.md; projects without version files get only CHANGELOG.md, the core reads no version file); later merges in the window recompute and update that same Release PR. After a human merges it, the plugin verifies it covers every pending PR before tagging and creating the Release. When nothing bumps, the window closes without a release. On by default.',
       'field.model': 'Model',
       'field.modelHint': 'Empty follows the host default model.',
       'field.modelFollow': 'Follow the host default',
@@ -1197,6 +1207,8 @@ window.__ModuleLoader__.load({
         const [saved, setSaved] = useState(false)
         const [requeueError, setRequeueError] = useState(null)
         const [requeueing, setRequeueing] = useState(null)
+        const [recoverError, setRecoverError] = useState(null)
+        const [recovering, setRecovering] = useState(null)
         const [approvalError, setApprovalError] = useState(null)
         const [approving, setApproving] = useState(null)
         const [updating, setUpdating] = useState(null)
@@ -1393,6 +1405,20 @@ window.__ModuleLoader__.load({
             if (alive.current) setRequeueError(messageOf(error))
           } finally {
             if (alive.current) setRequeueing(null)
+          }
+        }
+
+        const recoverRelease = async (releaseId) => {
+          if (recovering !== null) return
+          setRecovering(releaseId)
+          setRecoverError(null)
+          try {
+            await call('recoverRelease', { releaseId })
+            if (alive.current) await refreshStatus()
+          } catch (error) {
+            if (alive.current) setRecoverError(messageOf(error))
+          } finally {
+            if (alive.current) setRecovering(null)
           }
         }
 
@@ -1599,6 +1625,7 @@ window.__ModuleLoader__.load({
         }
         const botsOf = workspaceId => botsByWorkspace.get(workspaceId) ?? []
         const approvals = Array.isArray(status.awaitingApproval) ? status.awaitingApproval : []
+        const blockedReleases = Array.isArray(status.blockedReleases) ? status.blockedReleases : []
         const waiting = Array.isArray(status.waitingTickets) ? status.waitingTickets : []
         const tickets = [
           ...approvals.map(ticket => ({ ticket, kind: 'approval' })),
@@ -1609,7 +1636,7 @@ window.__ModuleLoader__.load({
           human: t('status.needsHuman'), external: t('inbox.external'),
         }
         const visible = tickets.filter(item => filter === 'all' || item.kind === filter)
-        const busy = requeueing !== null || approving !== null || saving || refreshing
+        const busy = requeueing !== null || recovering !== null || approving !== null || saving || refreshing
         const renderTicket = ({ ticket, kind }) => {
           const approval = kind === 'approval'
           const ref = (ticket.objectType === 'pr' ? 'PR' : 'Issue') + ' #' + ticket.number
@@ -1712,6 +1739,24 @@ window.__ModuleLoader__.load({
                 : h('div', { className: 'wsa-empty', role: 'status' },
                     h(IconCheckCircleOutlineRegular, { size: 16 }), t(tickets.length ? 'inbox.filtered' : 'inbox.empty'))),
             ),
+            blockedReleases.length ? h('section', { className: 'wsa-section wsa-blocked-releases' },
+              h('div', { className: 'wsa-cap' }, h('h3', null, t('release.blockedHeading'), h('span', null, blockedReleases.length))),
+              recoverError ? h('p', { className: 'wsa-error', role: 'alert' }, t('release.recoverFailed', { message: recoverError })) : null,
+              h('div', { className: 'wsa-list' }, blockedReleases.map(release => h('article', { key: release.releaseId, className: 'wsa-rowhead' },
+                h('div', { className: 'wsa-copy' },
+                  h('div', { className: 'wsa-line' }, h('h4', null, release.tag || release.version || release.releaseId)),
+                  h('p', null, release.error || t('release.blockedNoReason')),
+                  h('div', { className: 'wsa-meta' }, h('span', null, release.repository)),
+                ),
+                h('div', { className: 'wsa-decisions' }, h(Button, {
+                  size: 'sm', variant: 'outline', disabled: busy || refreshFailed,
+                  onClick: () => {
+                    if (typeof window.confirm === 'function' && !window.confirm(t('release.recoverConfirm'))) return
+                    void recoverRelease(release.releaseId)
+                  },
+                }, t('release.recover'))),
+              ))),
+            ) : null,
             h('section', { className: 'wsa-section wsa-projects' },
               h('div', { className: 'wsa-cap' },
                 h('h3', null, t('panel.projects')),

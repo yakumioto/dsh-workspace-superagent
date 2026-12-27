@@ -1,8 +1,9 @@
 // The CI version check (`.github/scripts/check-version.mjs`) is exercised on a
-// real temporary git repository: package.json's `version` is the only version
-// carrier (ADR 0030), package-lock.json must mirror it, and a pull request is
-// only given a non-fatal hint when its title is not a Conventional Commit.
-// It never requires a per-PR version bump.
+// real temporary git repository: this repository is a Node package, so its CI
+// verifies that package.json declares a strict X.Y.Z version and that
+// package-lock.json mirrors it (the plugin core itself uses the latest tag and
+// reads no version file), and that a pull request title is a Conventional
+// Commit. It never requires a per-PR version bump.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm, cp, symlink } from 'node:fs/promises'
@@ -104,15 +105,20 @@ test('ci version check: an invalid package.json version fails', async () => {
   }
 })
 
-test('ci version check: a non-Conventional PR title only prints a hint', async () => {
+test('ci version check: a non-Conventional PR title fails this repository CI; a conventional title passes', async () => {
   const root = await makeFixture()
   try {
     const result = await runCheck(root, { PR_TITLE: 'add a feature' })
-    assert.equal(result.code, 0, result.stderr)
-    assert.match(result.stdout, /not a Conventional Commit/)
+    assert.notEqual(result.code, 0)
+    assert.match(result.stderr, /not a Conventional Commit/)
+    const unknownType = await runCheck(root, { PR_TITLE: 'update: add a feature' })
+    assert.notEqual(unknownType.code, 0, 'a type outside the Conventional list fails too')
     const conventional = await runCheck(root, { PR_TITLE: 'feat(panel): add a feature' })
     assert.equal(conventional.code, 0, conventional.stderr)
-    assert.doesNotMatch(conventional.stdout, /not a Conventional Commit/)
+    const breaking = await runCheck(root, { PR_TITLE: 'feat(panel)!: break the API' })
+    assert.equal(breaking.code, 0, breaking.stderr)
+    const push = await runCheck(root, { GITHUB_EVENT_NAME: 'push' })
+    assert.equal(push.code, 0, push.stderr)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

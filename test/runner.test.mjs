@@ -91,7 +91,7 @@ async function harness({
     triggerEventIds: [],
     sessionId: '', status: 'queued', purpose, startedAt: 't',
     ...(task ? { taskId: taskRecord.taskId, branch: taskBranchFor(taskRecord.taskId) } : {}),
-    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/v0.15.0', releaseId: releaseRecord.releaseId } : triage ? {} : (!task ? { branch: 'agent/issue-1' } : {})),
+    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/main', releaseId: releaseRecord.releaseId } : triage ? {} : (!task ? { branch: 'agent/issue-1' } : {})),
   }
   await repo.runs.put(run.runId, run)
 
@@ -266,10 +266,10 @@ test('runner: a release PR Run uses a synthetic release Ticket and the release p
   assert.match(prompt, /## Release PR/)
   assert.match(prompt, /release window release:w1:o\/r:pr:1/)
   assert.match(prompt, /target version 0\.15\.0 \(tag v0\.15\.0\)/)
-  assert.match(prompt, /Set `package\.json` `version` to `0\.15\.0`/)
+  assert.match(prompt, /version files, following the repository conventions/)
   assert.match(prompt, /CHANGELOG\.md/)
   assert.doesNotMatch(prompt, /VERSION/)
-  assert.match(prompt, /release\/v0\.15\.0/)
+  assert.match(prompt, /release\/main/)
   assert.equal(h.workerTitles[0].title, `版本 · v0.15.0 · Release PR · ${shortHash('run-1', 4)}`)
 })
 

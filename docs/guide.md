@@ -106,8 +106,8 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
         approveExternalIssues: true            # 默认开启：外部作者的 Issue 先只读分诊并等待面板批准
         maxAwaitingApproval: 20                # 待审批 Issue 达到上限后不再启动新的分诊 Run（0 = 不限制）
         reclaimWorktrees: true                 # 回收已交付且干净的 worktree
-        release: true                          # 合并后打 tag 并创建 GitHub Release（默认开启）
-        releaseWindowMs: 300000                # 发布窗口：收集合并后统一发布的时长（默认 5 分钟）
+        release: true                          # 合并后准备 release PR、打 tag 并创建 GitHub Release（默认开启）
+        releaseWindowMs: 300000                # 发布窗口：第一次合并后延迟启动 release PR 的时长（默认 5 分钟）
         model: { provider: ..., model: ... }   # 可选的临时 Session 模型覆盖
         bot:
           botId: my-dingtalk-bot
@@ -119,7 +119,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
 
 工作区的平台 API 地址由 `host` 按 forge 自动推导，配置页不再提供「API 地址」输入：GitLab 为 `<host>/api/v4`、Gitea 为 `<host>/api/v1`、Gitee 为 `<host>/api/v5`（GitHub 走 `gh`，不需要）。`host` 可写 `git.example.com`、`http://10.190.128.13/`、`git.example.com:8080` 或带子路径的 `http://x/gitlab`：协议按 `host` 自带的 `http://`/`https://`（缺省 `https`），尾斜杠会被去掉，端口与子路径保留，因此 `http://10.190.128.13/` 推导为 `http://10.190.128.13/api/v4`，`http://x/gitlab` 推导为 `http://x/gitlab/api/v4`；保存时 `host` 会被规范化（去掉尾斜杠、保留 scheme 与子路径），非法写法（如 `ftp://x`、带空格或查询串）会在字段上报错。旧配置里写过的 `apiUrl` 仅作兼容保留并继续优先于推导值（用于反向代理等自定义入口），面板不会改写或丢弃它；留空即使用推导值。
 
-工作区的 `sessionTimeoutMs` 是插件 Session 的统一轮次超时（默认 24 小时）；所有 Session 无论由 IM 消息、Issue/PR 事件、review 还是 release 触发都使用它。配置文件中的时长字段用毫秒整数；控制面板里的同类字段（`pollIntervalMs`、`sessionTimeoutMs`、`releaseWindowMs`）接受人类可读写法：`30s`、`5m`、`1h`、`24h`、`7d`，也可组合为 `1h30m`，不带单位的纯数字按毫秒解释（兼容旧配置），单位不区分大小写。面板展示时把已保存的毫秒值格式化成可读写法（如 `1m`、`5m`、`24h`，`0` 显示为 `0`），保存时再写回毫秒整数。`pollIntervalMs` 的 `0` 表示关闭轮询，`releaseWindowMs` 的 `0` 表示立即发布，`sessionTimeoutMs` 最小为 1 毫秒；无法解析、负数或不支持单位的输入会在字段上报错，不会被保存。
+工作区的 `sessionTimeoutMs` 是插件 Session 的统一轮次超时（默认 24 小时）；所有 Session 无论由 IM 消息、Issue/PR 事件、review 还是 release 触发都使用它。配置文件中的时长字段用毫秒整数；控制面板里的同类字段（`pollIntervalMs`、`sessionTimeoutMs`、`releaseWindowMs`）接受人类可读写法：`30s`、`5m`、`1h`、`24h`、`7d`，也可组合为 `1h30m`，不带单位的纯数字按毫秒解释（兼容旧配置），单位不区分大小写。面板展示时把已保存的毫秒值格式化成可读写法（如 `1m`、`5m`、`24h`，`0` 显示为 `0`），保存时再写回毫秒整数。`pollIntervalMs` 的 `0` 表示关闭轮询，`releaseWindowMs` 的 `0` 表示第一次合并后立即准备 release PR，`sessionTimeoutMs` 最小为 1 毫秒；无法解析、负数或不支持单位的输入会在字段上报错，不会被保存。
 
 `approveExternalIssues` 默认 `true`：**升级后默认行为会变化**——创建者不是仓库 owner/maintainer 的外部 Issue 不再直接启动 work Run，而是先做一次只读分诊并停在 `awaiting_approval`，等操作者在配置页点击「批准开发」后才启动。设为 `false` 恢复旧行为（外部 Issue 直接进入 work Run，与 base v0.31.0 及以前一致）。`maxAwaitingApproval` 默认 `20`：某工作区里 `awaiting_approval` 的 Issue 达到这个数量后，新的外部 Issue 不再启动分诊 Run（分诊本身也要消耗一次 LLM 调用），直到有 Issue 被批准或拒绝；`0` 表示不限制。详见「外部 Issue 分诊与审批」。
 
@@ -212,7 +212,7 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 ### 未合并 PR 自动同步最新 base
 
-并行开发时，未合并的内部 PR 会落队。就绪轮询还会报告每个打开的内部 PR 是否落后于 base 分支（`behindBase`）：落后时生成合成的 `pr_base_sync` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 把最新 `origin/<baseBranch>` 合入 PR 分支、解决冲突、运行检查并推送；推送会让平台重新对该 PR 运行 CI。相同 `(head, base)` 的重复轮询由路由去重，新的 head 或 base 会再次触发；PR 合并或关闭后不再跟踪；仅覆盖插件创建的内部 PR（`source.kind === 'run'`），外部 PR 不会被改写分支（冲突或落后时改为发评论提示作者，见下文「外部 PR 评审」），release PR（`release/vX.Y.Z`）豁免。解冲突失败会落到 `pr_conflict_detected` 流程，CI 失败会落到 `pr_check_failed` 流程，通过后等待人工合并。本实现用 Worker Run 而不是平台 update-branch 接口（GitLab 没有等价 REST 接口，GitHub 的接口遇冲突返回 422 仍需 Worker 解冲突）。
+并行开发时，未合并的内部 PR 会落队。就绪轮询还会报告每个打开的内部 PR 是否落后于 base 分支（`behindBase`）：落后时生成合成的 `pr_base_sync` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 把最新 `origin/<baseBranch>` 合入 PR 分支、解决冲突、运行检查并推送；推送会让平台重新对该 PR 运行 CI。相同 `(head, base)` 的重复轮询由路由去重，新的 head 或 base 会再次触发；PR 合并或关闭后不再跟踪；仅覆盖插件创建的内部 PR（`source.kind === 'run'`），外部 PR 不会被改写分支（冲突或落后时改为发评论提示作者，见下文「外部 PR 评审」），release PR（`release/<baseBranch>`）豁免。解冲突失败会落到 `pr_conflict_detected` 流程，CI 失败会落到 `pr_check_failed` 流程，通过后等待人工合并。本实现用 Worker Run 而不是平台 update-branch 接口（GitLab 没有等价 REST 接口，GitHub 的接口遇冲突返回 422 仍需 Worker 解冲突）。
 
 平台支持：GitHub 通过 compare API（`behind_by > 0`，不使用仅在严格分支保护规则下才出现的 `mergeStateStatus=BEHIND`，`baseRefOid` 只是记录时的 base 提交，当前 base head 另行读取）；GitLab 通过 MR 的 `diverged_commits_count > 0`；Gitea 通过 pull 的 `merge_base` 与 `base.sha` 不同；Gitee 通过 compare 的 `base_commit.sha` 与 `merge_base_commit.sha` 不同（读取失败为 `null`）。读取失败或平台不返回该字段时为 `null`（未知），不会触发同步，降级为只在出现真实冲突时走 `pr_conflict_detected`，Worker 提示词仍要求先合并落后于 `origin/<baseBranch>` 的 base。
 
@@ -272,7 +272,7 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 
 ### 合并后发布
 
-`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，合并先进入一个**发布窗口**（`releaseWindowMs`，默认 5 分钟，可按工作区设置；`0` 表示立即发布）。窗口从第一个合并开始计时，后续合并不延长窗口；窗口结束时插件为窗口内所有合并统一创建一个 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release / Gitee Release），说明列出自上一个已发布窗口以来的全部 PR 及其关联 Issue（含此前以 `no_release` 结束的窗口中的 PR，按合并顺序、每个 PR 只出现一次，release PR 不列出），因此 tag 区间内的每个 PR 都会出现在覆盖它的 Release 中。下一版本由自上一个 tag 起合并的内部 PR 标题（Conventional Commits）推导：`feat` 升 minor，`fix` 升 patch，`!` 或 `BREAKING CHANGE` 页脚升 major，`docs`/`chore`/`refactor`/`perf`/`test`/`build`/`ci` 等类型不升版；不符合 Conventional Commits 的标题也不升版。pre-1.0 规则按 release-please 默认（`bump-minor-pre-major` 与 `bump-patch-for-minor-pre-major` 均关闭）。窗口内最高一级升级应用到最新 `vX.Y.Z` tag 得到目标版本（版本被已有 tag 或未完成窗口保留时顺延到下一个可用 patch）；窗口没有任何升级时直接结束为 `no_release`，不创建 release PR、不打 tag、不创建 Release。目标版本存在时：若最后合并提交的 `package.json` `version` 已等于目标版本，插件直接在该合并提交打 tag；否则窗口进入 `version_pr`，由一个 Worker Run 在固定分支 `release/vX.Y.Z` 上打开 **release PR**：把 `package.json` 的 `version` 改成目标版本、同步 `package-lock.json`，并写入生成的 `CHANGELOG.md` 条目（按 release-please 的分组：BREAKING CHANGES 在前，然后是 Features、Bug Fixes 等；隐含类型不列出）。人工合并该 PR 后，插件在这个**release PR 的合并提交**上创建 `vX.Y.Z` tag（版本取自该提交 `package.json` 的 `version`，合并后不再重算）和对应的平台 Release；release PR 本身作为发布 PR 不会进入新的发布窗口。`package.json` 的 `version` 是唯一版本载体，tag 版本必须与其一致。每个 PR 不再需要手写版本文件；PR 标题遵循 Conventional Commits 即自动计入窗口的升级。每次写入都经过持久化的窗口记录（`open → pending → version_pr → tagged → released`，无需发布时为 `no_release`，release PR 重试耗尽且仍有升级时为终态 `blocked`），因此重启或重试可以继续未完成的发布：复用已打开的 release PR 而不是重复创建，不重复打 tag 或重复创建 Release；release PR 重试耗尽后会按当前标题重判（无升级则关闭为 `no_release`，否则进入终态 `blocked`、保留错误并释放版本保留，不再阻塞后续窗口，遗留死窗口也会在下次 tick 自动重判）；任何情况下都不会创建 tag 版本与 tag 指向提交的 `package.json` 不一致的发布（发现不一致时停留在 `version_pr` 状态、不创建 tag，并评论/记录原因）；不同 commit 上的 tag 永远不会被移动（版本被抢占时窗口顺延到下一个可用 patch 版本，并通过新的 release PR 落盘）。多个窗口按顺序发布：release PR 打开期间合并的新业务 PR 会开启后续窗口，后者等前一个窗口发布完成后再基于新 tag 计算版本。在工作区卡片中关闭 `release: false` 即可禁用。
+`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，合并先进入一个**发布窗口**（`releaseWindowMs`，默认 5 分钟，可按工作区设置；`0` 表示第一次合并后立即准备 release PR）。窗口从第一个合并开始计时，后续合并不延长窗口；窗口结束时插件把自上一个 tag 起合并的内部 PR 标题（Conventional Commits）汇总推导下一版本，并在**固定分支** `release/<baseBranch>` 上通过一个 Worker Run 打开 **release PR**：Worker 按项目自己的约定（以及它的 `AGENTS.md`）更新仓库的版本文件（例如 `package.json` 及其 lockfile、`pom.xml`、`pyproject.toml`、`Cargo.toml`），并写入生成的 `CHANGELOG.md` 条目（按 release-please 的分组：`⚠ BREAKING CHANGES` 在前，然后是 Features、Bug Fixes、Performance Improvements、Reverts、Documentation；隐含类型不列出）。插件核心**不读取任何版本文件**：版本基准是最新 `vX.Y.Z` tag，因此没有 `package.json` 的项目（Go、Java、Python、Docker 等）同样可用——没有版本文件时只更新 `CHANGELOG.md`，tag 照常创建。版本推导规则：`feat` 升 minor，`fix` 与 `perf` 升 patch，标题类型或作用域后的 `!`（如 `feat(api)!: ...`）升 major，`docs`/`chore`/`refactor`/`test`/`build`/`ci`/`style`/`revert` 以及不符合 Conventional Commits 的标题不升版；PR 正文里的 `BREAKING CHANGE` 页脚不被读取。pre-1.0 规则按 release-please 默认（`bump-minor-pre-major` 与 `bump-patch-for-minor-pre-major` 均关闭）。窗口内最高一级升级应用到最新 tag 得到目标版本（版本被已有 tag 或未完成窗口保留时顺延到下一个可用 patch）；窗口没有任何升级时直接结束为 `no_release`，不创建 release PR、不打 tag、不创建 Release。**release PR 持续更新同一个 PR**：窗口活跃期间（PR 仍打开）又有业务 PR 合并进 base，它们加入同一个窗口，目标版本与 CHANGELOG 按最新 tag 和全部待发布 PR 重新计算，并在同一 `release/<baseBranch>` 分支上更新同一个 release PR（每个工作区、每个 base 分支最多一个活跃 release PR）；`releaseWindowMs` 只延迟第一个 release PR，后续合并不会开启新窗口。人工合并该 release PR 后，插件先在合并前校验它确实覆盖当前全部待发布 PR 的范围（版本与 PR 列表都与当前目标一致）、tag 未指向其他 commit、版本高于最新 tag：通过则在这个**release PR 的合并提交**上创建 `vX.Y.Z` tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release / Gitee Release），说明列出自上一个已发布窗口以来的全部 PR 及其关联 Issue（含此前以 `no_release` 或 `blocked` 结束的窗口中的 PR，按合并顺序、每个 PR 只出现一次，release PR 不列出）；不通过（例如 release PR 准备好之后又有业务 PR 合并、或版本被别的 commit 抢占）时**绝不移动 tag、也绝不 tag 一个过时的 release PR**，而是为下一个可用 patch 版本生成纠正用的 release PR。同一 commit 的理由评论只发一次。每次写入都经过持久化的窗口记录（`open → pending → version_pr → tagged → released`，无需发布时为 `no_release`，release PR 准备/纠正重试次数达到 `retryLimit` 时为终态 `blocked`），因此重启或重试可以继续未完成的发布：复用已打开的 release PR 而不是重复创建，不重复打 tag 或重复创建 Release。到达重试上限的窗口停在 `blocked`、保留错误并释放版本保留，不再阻塞后续窗口；操作者可在控制面板的「受阻的发布」列表里点击「恢复发布」（`recoverRelease`），把它重置为 `pending` 并清零重试计数（重复恢复返回 `not-blocked`，不会重复动作）。多个窗口按顺序发布：一个窗口未结束前新合并的业务 PR 加入该窗口而不是另起窗口。在工作区卡片中关闭 `release: false` 即可禁用。
 
 ### 恢复
 
@@ -322,12 +322,12 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定开关）�
 - 先阅读 [AGENTS.md](../AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](../GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
 - 在提交前运行 `npm run check`（语法检查 + 单元测试 + lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm test` 与 `npm run lint`。
 - 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
-- 如果改动涉及发布，请按 Conventional Commits 填写 PR 标题（见「合并后发布」）：`feat`/`fix`/`!` 或 `BREAKING CHANGE` 会决定下一版本，其他类型不升版。PR 合并后由插件在发布窗口结束时推导版本、打 tag 并创建 Release；需要写入版本时先由 Worker 打开 release PR（同步 `package.json`/lockfile 与 `CHANGELOG.md`）再由人合并并打 tag，CI 的 `publish` 任务把同一版本发布到 npm。
+- 如果改动涉及发布，请按 Conventional Commits 填写 PR 标题（见「合并后发布」）：`feat` 升 minor，`fix` 与 `perf` 升 patch，`!`（写在类型或作用域后）升 major，其他类型不升版；正文里的 `BREAKING CHANGE` 页脚不参与。PR 合并后由插件在发布窗口结束时以最新 tag 为基准推导版本，在固定分支 `release/<baseBranch>` 上打开/更新一个 release PR（Worker 按项目约定更新版本文件并写入 `CHANGELOG.md`），人工合并后插件打 tag 并创建 Release；本仓库 CI 的 `publish` 任务在推送到 `main` 时把 `package.json` 的同一版本发布到 npm。
 
 ### 项目结构
 
 ```
-package.json          发布版本（`version` 是唯一版本载体，与 tag `vX.Y.Z` 一致）
+package.json          本仓库的 npm 包清单（发布版本，与 tag `vX.Y.Z` 一致；插件核心不读取它）
 lib/index.js          插件入口（apply/inject/Config）、surface
 lib/config.js         Config schema
 lib/admin.js          操作者 RPC（config、grants、requeue、review）
@@ -354,7 +354,7 @@ npm run lint    # 使用 oxlint 的静态检查
 npm run check   # 语法检查、单元测试与 lint
 ```
 
-CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）在所有运行中校验 `package.json` 的 `version` 是严格的 `X.Y.Z` 且与 `package-lock.json` 一致；在 Pull Request 上只会对非 Conventional Commits 的 PR 标题打印一条提示（不失败），不再要求每个 PR bump 版本。
+CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）在所有运行中校验 `package.json` 的 `version` 是严格的 `X.Y.Z` 且与 `package-lock.json` 一致；在 Pull Request 上还要求 PR 标题是 Conventional Commit（不符合或类型不在列表内则失败，因为发布窗口正是从这些标题推导下一版本，不合规的标题会静默不升版），但不要求每个 PR bump 版本。这是本仓库自己的 CI 规则，其他仓库自定；插件核心不读取任何版本文件。
 
 同一个工作流还有一个 `dsh-compat` 矩阵任务，在 `ubuntu-latest` 上用 `actions/setup-node` 安装 Node 24，验证插件对 DSH `0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-alpha.1` 共 3 个版本的兼容性：0.3.0 线的两端版本与当前开发与运行宿主 `0.4.0-alpha.1`。每个矩阵任务先用 `npm install -g @deepseek-ai/dsh@<version> pnpm` 从 npm 安装该精确版本的 DSH 及 `dsh plugin add` 所需的 pnpm，再通过 `DSH_COMPAT_SOURCE`、`DSH_COMPAT_LOGS` 指定检出目录与日志目录后运行 `.github/scripts/dsh-compat.sh`。该脚本校验 `dsh --version` 与矩阵版本一致，在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
 

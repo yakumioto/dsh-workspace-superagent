@@ -215,7 +215,7 @@ test('a closed release version PR reclaims the release worktree; an open one kee
       ticketId: `${binding.workspaceId}|release:pr:9`, objectType: 'pr', number: 0, repository: 'o/r',
       labels: [], source: { kind: 'release' },
     }
-    const branch = 'release/v0.17.0'
+    const branch = 'release/main'
     const tree = await manager.ensure(binding, releaseTicket, branch, undefined)
     const prTicketId = `${binding.workspaceId}|o/r|pr|9`
     await repo.tickets.put(prTicketId, {
@@ -264,7 +264,7 @@ test('an unmerged-closed issue worktree and a legacy no_release release worktree
 
     // Legacy shape: a release tree from a window that closed as no_release
     // whose version PR was closed unmerged.
-    const releaseBranch = 'release/v0.16.1'
+    const releaseBranch = 'release/main'
     const releaseTicket = {
       ticketId: `${binding.workspaceId}|release:pr:86`, objectType: 'pr', number: 0, repository: 'o/r',
       labels: [], source: { kind: 'release' },

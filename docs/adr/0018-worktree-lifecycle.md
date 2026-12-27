@@ -2,6 +2,9 @@
 
 Date: 2026-12-22 · Status: accepted · Stage: worktree lifecycle (issue #94)
 Amends: ADR 0002 §8 (worktree reclamation), ADR 0012, ADR 0017
+Amended by issue #174 (2026-12-27): the release worktree is keyed by the fixed
+`release/<baseBranch>` branch (directory `release-<baseBranch>`), so its slug is no longer
+`release-vX.Y.Z`; the old name is still recognised as plugin-managed for the sweep.
 
 ## Context
 
@@ -30,8 +33,8 @@ keeping the safety rules (no dirty tree, no live Session, no `--force`,
      remains. Legacy snapshot records without the `baseSnapshot` flag are
      recognised by their detached `base-<sha>` path.
    - **Review worktree**: reclaimed when the reviewed PR is merged or closed.
-   - **Release worktree** (`release/vX.Y.Z`): reclaimed when the version PR is
-     closed unmerged, or when no version PR is open and no release record for
+   - **Release worktree** (`release/<baseBranch>`): reclaimed when the release PR is
+     closed unmerged, or when no release PR is open and no release record for
      that branch is still in flight (`pending`/`version_pr`/`tagged`).
    - **Worker worktree**: reclaimed when the branch is delivered (merged PR), or
      when its PR is closed unmerged or its own Issue is closed. A failed or
