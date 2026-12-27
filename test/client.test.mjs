@@ -2699,3 +2699,78 @@ test('duration locale strings mention readable examples and remove the milliseco
   assert.ok(zh['duration.invalid'].includes('30s'))
   assert.ok(en['duration.invalid'].includes('30s'))
 })
+
+test('the workspace card has no API URL field; saving sends the host without apiUrl', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      workspaces: [{
+        workspacePath: '/tmp/w1', repository: 'g/p', forge: 'gitlab', host: 'http://10.190.128.13/', triggerLabels: [],
+        apiUrl: 'http://10.190.128.13/api/v4',
+      }],
+    },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const saves = []
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') { saves.push(payload); return { ok: true, value: { saved: true } } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
+  findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] === 'false' && String(node.props['aria-controls']).includes('-w-0-panel'))[0].props.onClick()
+  tree = await react.render(element)
+  assert.equal(field(tree, 0, 'apiUrl'), undefined, 'the API URL field is not rendered')
+  const dict = ctx.locale.dicts[0].dict
+  for (const lang of ['zh', 'en']) {
+    assert.equal(dict[lang]['field.apiUrl'], undefined, `${lang}: the apiUrl label is removed`)
+    assert.equal(dict[lang]['field.apiUrlHint'], undefined, `${lang}: the apiUrl hint is removed`)
+  }
+  assert.ok(field(tree, 0, 'host'), 'the host field stays')
+  const hint = findAll(tree, node => node.props?.className === 'wsa-hint' && textOf(node.props.children).includes('field.hostHint'))
+  assert.ok(hint.length > 0, 'the host hint explains automatic derivation')
+  field(tree, 0, 'host').props.onChange({ currentTarget: { value: 'git.example.com:8080' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].config.workspaces[0].host, 'git.example.com:8080')
+  assert.equal('apiUrl' in saves[0].config.workspaces[0], false, 'a save never writes apiUrl')
+})
+
+test('a malformed host shows a field-level error so no broken URL is derived', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'g/p', forge: 'gitlab', host: 'git.example.com', triggerLabels: [] }] },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree: loaded, element } = await renderMainPanel(react, ctx, 'workspaces')
+  let tree = loaded
+  findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] === 'false' && String(node.props['aria-controls']).includes('-w-0-panel'))[0].props.onClick()
+  tree = await react.render(element)
+  const hostError = () => {
+    const id = field(tree, 0, 'host').props.id
+    const wrapper = findAll(tree, findNode => findNode.props?.className === 'wsa-field'
+      && findAll(findNode, child => child.props?.id === id).length > 0)[0]
+    return findAll(wrapper, node => node.props?.className === 'wsa-error')[0]
+  }
+  assert.equal(hostError(), undefined, 'a valid host has no error')
+  for (const bad of ['ftp://x', 'git example.com']) {
+    field(tree, 0, 'host').props.onChange({ currentTarget: { value: bad } })
+    tree = await react.render(element)
+    assert.equal(field(tree, 0, 'host').props['aria-invalid'], 'true', bad)
+    assert.ok(hostError(), `host error shown for ${JSON.stringify(bad)}`)
+  }
+  for (const ok of ['git.example.com', 'http://10.190.128.13/', 'git.example.com:8080', 'https://x/gitlab']) {
+    field(tree, 0, 'host').props.onChange({ currentTarget: { value: ok } })
+    tree = await react.render(element)
+    assert.equal(field(tree, 0, 'host').props['aria-invalid'], undefined, ok)
+    assert.equal(hostError(), undefined, ok)
+  }
+})

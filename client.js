@@ -143,9 +143,8 @@ window.__ModuleLoader__.load({
       'field.workspacePathMissing': '{path}（不在 DSH 工作区中）',
       'field.forge': 'Git 平台',
       'field.host': '主机',
-      'field.hostHint': 'GitLab、Gitea 与 Gitee 必填，如 git.example.com。',
-      'field.apiUrl': 'API 地址',
-      'field.apiUrlHint': '可选；默认 https://<host>/api/v4、/api/v1 或 /api/v5。',
+      'field.hostHint': 'GitLab、Gitea 与 Gitee 必填，可写 git.example.com、http://host:8080/ 或带子路径的 https://x/gitlab；API 地址按平台自动推导（如 http://x/gitlab → http://x/gitlab/api/v4）。',
+      'field.hostInvalid': '主机应是 host[:port][/路径] 形式，可带 http:// 或 https:// 开头。',
       'field.proxy': '工作区代理',
       'field.proxyHint': '可选；该工作区的 Git 平台 API 与 git/gh 子进程经此代理访问，例如 http://127.0.0.1:7890（HTTP 代理，HTTPS 目标也经它）或 socks5://127.0.0.1:1080。留空沿用环境变量或直连。',
       'field.proxyPlaceholder': 'http://127.0.0.1:7890 或 socks5://127.0.0.1:1080',
@@ -369,9 +368,8 @@ window.__ModuleLoader__.load({
       'field.workspacePathMissing': '{path} (not a DSH workspace)',
       'field.forge': 'Git platform',
       'field.host': 'Host',
-      'field.hostHint': 'Required for GitLab, Gitea and Gitee, e.g. git.example.com.',
-      'field.apiUrl': 'API URL',
-      'field.apiUrlHint': 'Optional; defaults to https://<host>/api/v4, /api/v1 or /api/v5.',
+      'field.hostHint': 'Required for GitLab, Gitea and Gitee: git.example.com, http://host:8080/ or a subpath such as https://x/gitlab; the API URL is derived per platform (e.g. http://x/gitlab → http://x/gitlab/api/v4).',
+      'field.hostInvalid': 'Host must be host[:port][/path] with an optional http:// or https:// scheme.',
       'field.proxy': 'Workspace proxy',
       'field.proxyHint': 'Optional; this workspace\'s Git API and git/gh subprocesses use this proxy, e.g. http://127.0.0.1:7890 (HTTP proxy, HTTPS targets included) or socks5://127.0.0.1:1080. Empty keeps the environment variables or direct connection.',
       'field.proxyPlaceholder': 'http://127.0.0.1:7890 or socks5://127.0.0.1:1080',
@@ -686,6 +684,37 @@ window.__ModuleLoader__.load({
     }
     // END duration helpers
 
+    // The browser bundle cannot import lib/, so this mirrors
+    // lib/util/host.js; test/host.test.mjs keeps the two in step.
+    // BEGIN host helpers
+    const HOST_SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:\/\//i
+    const HOST_ANY_SCHEME = /^[a-z][a-z0-9+.-]*:(.*)$/i
+    function normalizeHost(value) {
+      if (typeof value !== 'string') return null
+      const text = value.trim()
+      if (text === '') return ''
+      if (text.startsWith('/') || /\s/.test(text)) return null
+      const colon = HOST_ANY_SCHEME.exec(text)
+      if (colon && !HOST_SCHEME_PREFIX.test(text) && !/^\d+([/?#]|$)/.test(colon[1])) return null
+      const hasScheme = HOST_SCHEME_PREFIX.test(text)
+      let url
+      try {
+        url = new URL(hasScheme ? text : `https://${text}`)
+      } catch {
+        return null
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+      if (url.username !== '' || url.password !== '') return null
+      if (url.search !== '' || url.hash !== '') return null
+      if (url.hostname === '') return null
+      const path = url.pathname.replace(/\/+$/, '')
+      return hasScheme ? `${url.protocol}//${url.host}${path}` : `${url.host}${path}`
+    }
+    function hostError(value, t) {
+      return normalizeHost(value) === null ? t('field.hostInvalid') : undefined
+    }
+    // END host helpers
+
     // One option value carries both ids, like the DSH model selector, so a
     // provider or model id may contain anything but NUL.
     const MODEL_KEY_SEP = '\u0000'
@@ -751,7 +780,6 @@ window.__ModuleLoader__.load({
         workspacePath: row.workspacePath ?? '',
         forge: row.forge ?? 'github',
         host: row.host ?? '',
-        apiUrl: row.apiUrl ?? '',
         proxyUrl: typeof proxy === 'string' ? proxy : (typeof proxy?.url === 'string' ? proxy.url : ''),
         proxyNoProxy: proxy && typeof proxy === 'object' && typeof proxy.noProxy === 'string' ? proxy.noProxy : '',
         repository: row.repository ?? '',
@@ -808,7 +836,6 @@ window.__ModuleLoader__.load({
             workspacePath: row.workspacePath.trim(),
             forge: row.forge,
             host: row.host.trim(),
-            apiUrl: row.apiUrl.trim(),
             repository: row.repository.trim(),
             tokenRef: row.tokenRef.trim(),
             triggerLabels: parseList(row.triggerLabels),
@@ -1848,7 +1875,9 @@ window.__ModuleLoader__.load({
                 const id = makeId(rowPrefix, name)
                 const value = row[name]
                 const hint = opts.hint
-                const error = opts.durationMin === undefined ? undefined : durationError(value, opts.durationMin, t)
+                const error = opts.durationMin !== undefined ? durationError(value, opts.durationMin, t)
+                  : name === 'host' ? hostError(value, t)
+                    : undefined
                 const credential = opts.credentialKey ? credentialBadge(row[opts.credentialKey]) : undefined
                 if (opts.kind === 'select') {
                   return h(Field, { key: name, id, label, hint, error, wide: opts.wide, credential },
@@ -1954,7 +1983,6 @@ window.__ModuleLoader__.load({
                   field('host', t('field.host'), { hint: t('field.hostHint'), placeholder: 'git.example.com' }),
                 ),
                 detailsGroup(t('panel.network'), [
-                  field('apiUrl', t('field.apiUrl'), { hint: t('field.apiUrlHint') }),
                   field('tokenRef', t('field.tokenRef'), { hint: t('field.tokenRefHint'), credentialKey: 'tokenRef', kind: 'secret' }),
                   field('proxyUrl', t('field.proxy'), { hint: t('field.proxyHint'), placeholder: t('field.proxyPlaceholder') }),
                   field('proxyNoProxy', t('field.proxyNoProxy'), { hint: t('field.proxyNoProxyHint'), placeholder: t('field.proxyNoProxyPlaceholder') }),

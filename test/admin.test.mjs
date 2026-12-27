@@ -1049,3 +1049,63 @@ test('admin status builds the Gitee Issue link from the string issue id', async 
   assert.equal(result.value.awaitingApproval[0].url, 'https://gitee.com/o/r/issues/IL67YF')
   assert.equal(result.value.awaitingApproval[0].number, 'IL67YF')
 })
+
+test('normalizeDraft normalizes a host with a scheme/port/subpath and rejects malformed hosts', () => {
+  const draft = (host, extra = {}) => normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitlab', host, ...extra }],
+  }, baseConfig, { directoryExists: () => true })
+  assert.equal(draft('http://10.190.128.13/').workspaces[0].host, 'http://10.190.128.13')
+  assert.equal(draft('https://x/').workspaces[0].host, 'https://x')
+  assert.equal(draft('git.example.com:8080').workspaces[0].host, 'git.example.com:8080')
+  assert.equal(draft('http://x/gitlab/').workspaces[0].host, 'http://x/gitlab')
+  assert.equal('host' in draft('github.com', { forge: 'github' }).workspaces[0], false, 'the github.com default stays omitted')
+  for (const bad of ['ftp://x', 'http://', 'git example.com']) {
+    assert.throws(() => draft(bad), (error) => error.code === 'superagent/invalid-config'
+      && error.details.issues.some(issue => issue.path === 'workspaces.0.host'), bad)
+  }
+})
+
+test('normalizeDraft keeps a stored apiUrl the page no longer sends and validates a draft-supplied one', () => {
+  const current = {
+    ...baseConfig,
+    workspaces: [{ ...baseConfig.workspaces[0], forge: 'gitlab', host: 'http://10.190.128.13', apiUrl: 'http://10.190.128.13/api/v4' }],
+  }
+  const kept = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitlab', host: 'http://10.190.128.13/' }],
+  }, current, { directoryExists: () => true })
+  assert.equal(kept.workspaces[0].host, 'http://10.190.128.13')
+  assert.equal(kept.workspaces[0].apiUrl, 'http://10.190.128.13/api/v4', 'an old apiUrl override survives a save without the field')
+  const cleared = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitlab', host: 'http://10.190.128.13', apiUrl: '' }],
+  }, current, { directoryExists: () => true })
+  assert.equal('apiUrl' in cleared.workspaces[0], false)
+  const override = normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitlab', host: 'http://10.190.128.13', apiUrl: 'https://proxy.example/gitlab/api/v4' }],
+  }, current, { directoryExists: () => true })
+  assert.equal(override.workspaces[0].apiUrl, 'https://proxy.example/gitlab/api/v4')
+  assert.throws(() => normalizeDraft({
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'gitlab', host: 'http://10.190.128.13', apiUrl: 'ftp://x/api' }],
+  }, current, { directoryExists: () => true }), (error) => error.code === 'superagent/invalid-config'
+    && error.details.issues.some(issue => issue.path === 'workspaces.0.apiUrl'))
+})
+
+test('admin status builds the Issue link with the host scheme and subpath', async () => {
+  const awaiting = {
+    ticketId: 'w1|g/p|issue|3', workspaceId: 'w1', objectType: 'issue', number: 3, repository: 'g/p',
+    title: 'Host scheme', state: 'awaiting_approval', source: { kind: 'external', actor: 'eve', trusted: false },
+    labels: [], links: [],
+  }
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: {
+        allBindings: () => [{ workspaceId: 'w1', project: { forge: 'gitlab', host: 'http://x/gitlab', repository: 'g/p' } }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+        ticketsOfState: () => [awaiting],
+      },
+    }),
+  })
+  const result = await admin.handle('status', {})
+  assert.equal(result.value.awaitingApproval[0].url, 'http://x/gitlab/g/p/-/issues/3')
+})
