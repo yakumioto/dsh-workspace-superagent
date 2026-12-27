@@ -126,6 +126,8 @@ window.__ModuleLoader__.load({
       'prompts.reviewHint': '外部 PR 审查 Run 的指令部分。',
       'prompts.triage': '分诊提示词',
       'prompts.triageHint': '外部 Issue 只读分诊 Run 的指令部分。分诊 Run 没有分支和开发 worktree，只读一份 base 分支快照；结论由插件从 report 生成一条 Issue 评论。',
+      'prompts.release': 'Release 提示词',
+      'prompts.releaseHint': 'Release PR Worker Run 的指令部分。该 Run 在固定 release 分支上更新仓库版本文件与 CHANGELOG，普通 Worker 不再承担版本文件规则。',
       'prompts.task': '任务提示词',
       'prompts.taskHint': 'IM 发起的一次性任务 Run 的指令部分。任务 Run 在发起对话的工作区自己的分支 worktree 中工作，没有平台 Ticket；任务不受项目或 git 仓库限制，结果会把报告带回原 IM 对话。',
       'prompts.im': 'IM 消息提示词',
@@ -356,6 +358,8 @@ window.__ModuleLoader__.load({
       'prompts.reviewHint': 'The instruction part for an external-PR review Run.',
       'prompts.triage': 'Triage prompt',
       'prompts.triageHint': 'The instruction part for the read-only triage Run of an external Issue. A triage Run has no branch and no development worktree; it reads a base-branch snapshot and the plugin posts one Issue comment from its report.',
+      'prompts.release': 'Release prompt',
+      'prompts.releaseHint': 'The instruction part for the release PR Worker Run. It updates the repository version files and CHANGELOG on the fixed release branch; ordinary Worker Runs no longer carry version-file rules.',
       'prompts.task': 'Task prompt',
       'prompts.taskHint': 'The instruction part for a one-off task Run started from IM. A task Run works in the conversation\'s own workspace on its own branch and has no platform Ticket; the task is not limited to a project or git repository, and its report is delivered back to the originating IM conversation.',
       'prompts.im': 'IM message prompt',
@@ -776,6 +780,7 @@ window.__ModuleLoader__.load({
           worker: promptOf('worker'),
           review: promptOf('review'),
           triage: promptOf('triage'),
+          release: promptOf('release'),
           task: promptOf('task'),
           im: promptOf('im'),
         },
@@ -828,7 +833,7 @@ window.__ModuleLoader__.load({
         return ms === null ? String(text ?? '').trim() : ms
       }
       const prompts = {}
-      for (const role of ['worker', 'review', 'triage', 'task', 'im']) {
+      for (const role of ['worker', 'review', 'triage', 'release', 'task', 'im']) {
         const value = form.prompts?.[role]
         if (typeof value !== 'string' || value.trim() === '') continue
         // The displayed default is not a custom override; omit it (and a
@@ -1862,7 +1867,7 @@ window.__ModuleLoader__.load({
           h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('prompts.title')),
             h('p', { className: 'wsa-hint' }, t('prompts.hint')),
-            h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'task', 'im'].map(role => {
+            h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'release', 'task', 'im'].map(role => {
               const id = makeId(prefix, 'prompt', role)
               const panelId = makeId(prefix, 'prompt', role, 'panel')
               const defaultText = typeof state.defaultPrompts?.[role] === 'string' ? state.defaultPrompts[role] : ''

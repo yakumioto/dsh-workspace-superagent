@@ -132,3 +132,12 @@ test('ci workflow: the test job passes the PR title to the version check and no 
   assert.doesNotMatch(testJob, /fetch-depth: 0/)
   assert.doesNotMatch(testJob, /PR_HEAD_REPO/)
 })
+
+test('ci workflow: editing a PR title re-runs the title-driven version check', async () => {
+  const ci = await readFile(join(repoRoot, '.github/workflows/ci.yml'), 'utf8')
+  const trigger = ci.slice(ci.indexOf('on:'), ci.indexOf('jobs:'))
+  assert.match(trigger, /pull_request:\s*\n\s*types:\s*\[[^\]]*\bedited\b/)
+  for (const type of ['opened', 'synchronize', 'reopened', 'edited']) {
+    assert.match(trigger, new RegExp(`\\b${type}\\b`), `${type} triggers the workflow`)
+  }
+})

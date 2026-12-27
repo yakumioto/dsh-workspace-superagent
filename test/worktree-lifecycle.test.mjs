@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCommandRunner } from '../lib/util/command.js'
@@ -205,6 +205,28 @@ test('a dirty unpublished worktree is never reclaimed', async () => {
   }
 })
 
+test('a user-made .worktrees/release-hotfix is never adopted or reclaimed', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    await mkdir(join(fixture.workspace, '.worktrees'), { recursive: true })
+    const path = join(fixture.workspace, '.worktrees', 'release-hotfix')
+    await git(fixture.workspace, 'worktree', 'add', '-b', 'release/hotfix', path, 'origin/main')
+    await writeFile(join(path, 'local-note.txt'), 'keep me\n')
+
+    await manager.reclaimWorkspace(binding)
+
+    assert.ok((await worktreesInMain(fixture)).includes(path), 'the user worktree is still registered')
+    assert.equal(repo.worktrees.get(`${binding.workspaceId}|release/hotfix`), undefined,
+      'a directory name alone never creates a plugin worktree record')
+    assert.equal(await readFile(join(path, 'local-note.txt'), 'utf8'), 'keep me\n')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test('a closed release version PR reclaims the release worktree; an open one keeps it', async () => {
   const fixture = await makeFixture()
   try {
@@ -316,9 +338,20 @@ test('the periodic sweep reclaims historical leftovers: unflagged snapshots, dea
       objectType: 'issue', number: 99, repository: 'o/r', state: 'closed', externalState: 'closed',
       branch: 'agent/issue-99', labels: [], links: [],
     })
-    // A plugin directory with a git registration but no durable record.
+    // A plugin directory with a git registration but no worktree record: its
+    // Issue ticket is the durable proof the branch is plugin-managed.
     const orphanPath = join(fixture.workspace, '.worktrees', 'issue-98')
     await git(fixture.workspace, 'worktree', 'add', '-b', 'agent/issue-98', orphanPath, 'origin/main')
+    await repo.tickets.put(`${binding.workspaceId}|o/r|issue|98`, {
+      ticketId: `${binding.workspaceId}|o/r|issue|98`, workspaceId: binding.workspaceId,
+      objectType: 'issue', number: 98, repository: 'o/r', state: 'closed', externalState: 'closed',
+      branch: 'agent/issue-98', labels: [], links: [],
+    })
+    // A directory with a plugin-shaped name but no ticket, Run or release
+    // record is the user's own tree and must be kept.
+    const userPath = join(fixture.workspace, '.worktrees', 'release-hotfix')
+    await git(fixture.workspace, 'worktree', 'add', '-b', 'release/hotfix', userPath, 'origin/main')
+    await writeFile(join(userPath, 'note.txt'), 'mine\n')
     // The abandoned directory predates the retention window.
     const old = new Date(Date.now() - WORKTREE_RETENTION_MS - 1000)
     await utimes(orphanPath, old, old)
@@ -335,6 +368,9 @@ test('the periodic sweep reclaims historical leftovers: unflagged snapshots, dea
     assert.equal(repo.worktrees.get(`${binding.workspaceId}|agent/issue-99`).state, 'reclaimed')
     const adopted = [...repo.worktrees.entries()].map(([, value]) => value).find(w => w.path === orphanPath)
     assert.equal(adopted?.state, 'reclaimed')
+    assert.ok((await worktreesInMain(fixture)).includes(userPath), 'the user directory is untouched')
+    assert.equal(repo.worktrees.get(`${binding.workspaceId}|release/hotfix`), undefined)
+    assert.equal(await readFile(join(userPath, 'note.txt'), 'utf8'), 'mine\n')
   } finally {
     await fixture.cleanup()
   }

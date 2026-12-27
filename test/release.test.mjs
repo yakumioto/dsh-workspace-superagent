@@ -62,6 +62,11 @@ function fakeForge({ tags = [], mergeShas = {}, branchPrs = {}, refusedFiles = t
     mergeShas: { ...mergeShas },
     prFacts: new Map(),
     createTagFailure: null,
+    createTagPostFailure: false,
+    listTagsFailures: 0,
+    listTagsFailuresAfterTag: 0,
+    listTagsHold: null,
+    listTagsEntered: null,
   }
   const forge = {
     calls,
@@ -86,12 +91,23 @@ function fakeForge({ tags = [], mergeShas = {}, branchPrs = {}, refusedFiles = t
       return null
     },
     async listTags() {
+      state.listTagsEntered?.()
+      if (state.listTagsHold) await state.listTagsHold
+      if (state.listTagsFailures > 0) {
+        state.listTagsFailures -= 1
+        throw new Error('tag list unavailable')
+      }
       return state.tags.map(tag => ({ ...tag }))
     },
     async createTag(repo, input) {
       if (state.createTagFailure) { const error = new Error(state.createTagFailure); state.createTagFailure = null; throw error }
       calls.tags.push(input)
       state.tags.push({ name: input.name, sha: input.sha })
+      if (state.createTagPostFailure) {
+        state.createTagPostFailure = false
+        state.listTagsFailures += state.listTagsFailuresAfterTag
+        throw new Error('tag create response lost')
+      }
       return { name: input.name, sha: input.sha }
     },
     async createRelease(repo, input) {
@@ -782,4 +798,199 @@ test('release window service seam: the release manager is created with a startVe
   nowMs += 5 * 60_000
   await manager.tick(binding)
   assert.equal(starts, 1)
+})
+
+function deferred() {
+  let resolve
+  const promise = new Promise(done => { resolve = done })
+  return { promise, resolve }
+}
+
+test('release window: the polling path never tags a merged release PR whose refresh Run is still queued', async () => {
+  // 10:00 fix merge (target v0.37.1) -> 10:05 release PR -> 10:06 feat! merge
+  // (target v1.0.0) -> 10:07 refresh Run queued -> 10:08 the old release PR is
+  // merged by a human -> 10:09 the poll finds it merged (no merge event).
+  const env = setup({ tags: [{ name: 'v0.37.0', sha: 'base' }] })
+  const { repo, forge, manager, clock, runs } = env
+  await addPr(repo, 1, { title: 'fix: a bug' })
+  await manager.onPrMerged(binding, merged(1))
+  clock.advance(5 * 60_000)
+  await manager.tick(binding)
+  let record = await settleReleasePr(env, 790)
+  assert.equal(record.version, '0.37.1')
+  assert.equal(runs.length, 1)
+
+  await addPr(repo, 2, { title: 'feat!: break the API' })
+  await manager.onPrMerged(binding, merged(2))
+  await manager.tick(binding)
+  record = repo.releases.get(record.releaseId)
+  assert.equal(record.version, '1.0.0')
+  assert.equal(runs.length, 2, 'a refresh Run is scheduled for the new target')
+  assert.equal(runs[1].status, 'queued')
+
+  // The human merges the OLD release PR snapshot; the poll sees it merged.
+  forge.state.branchPrs.set('release/main', [{ number: 790, state: 'merged', merged: true, url: 'u790', headRefName: 'release/main', headRefOid: 'head-790' }])
+  forge.state.mergeShas[790] = 'merge-790'
+  await manager.tick(binding)
+
+  assert.equal(forge.calls.tags.length, 0, 'never tag a release PR merged before its refresh Run finished')
+  record = repo.releases.get(record.releaseId)
+  assert.notEqual(record.state, 'released')
+  assert.equal(record.version, '1.0.0')
+  assert.match(record.error, /without covering the pending release scope/)
+  assert.equal(record.versionPrNumber, undefined, 'a corrective PR is prepared for the same target version')
+  assert.equal(runs.length, 3)
+})
+
+test('release window: a release PR merged with a different head than the Worker pushed is corrected, not tagged', async () => {
+  const env = setup({ tags: [{ name: 'v0.37.0', sha: 'base' }] })
+  const { repo, forge, manager, clock, runs } = env
+  await addPr(repo, 1, { title: 'fix: a bug' })
+  await manager.onPrMerged(binding, merged(1))
+  clock.advance(5 * 60_000)
+  await manager.tick(binding)
+  let record = await settleReleasePr(env, 791)
+  const run = runs[0]
+  await repo.calls.put(`push:${run.runId}:x`, {
+    callId: `push:${run.runId}:x`, workspaceId: 'w1', runId: run.runId, toolName: 'superagent_push',
+    argumentsDigest: 'x', expectedExternal: { branch: 'release/main', headSha: 'worker-head' },
+    status: 'confirmed', receipt: { branch: 'release/main', headSha: 'worker-head' }, createdAt: 't',
+  })
+  // The merged PR's head is not the head the Worker's confirmed push left.
+  forge.state.branchPrs.set('release/main', [
+    { number: 791, state: 'merged', merged: true, url: 'u791', headRefName: 'release/main', headRefOid: 'someone-else' },
+  ])
+  await manager.onPrMerged(binding, merged(791, { headRef: 'release/main', headSha: 'someone-else' }))
+  await manager.tick(binding)
+  assert.equal(forge.calls.tags.length, 0)
+  record = repo.releases.get(record.releaseId)
+  assert.match(record.error, /not the head the release Worker pushed/)
+})
+
+test('release window: a business PR merged while a tick is reading tags joins the window after the tick and is never lost', async () => {
+  const env = setup({ tags: [{ name: 'v0.14.0', sha: 'base' }] })
+  const { repo, forge, manager, clock } = env
+  await addPr(repo, 1, { title: 'feat: a first feature' })
+  await manager.onPrMerged(binding, merged(1))
+  clock.advance(5 * 60_000)
+  const hold = deferred()
+  const entered = deferred()
+  forge.state.listTagsHold = hold.promise
+  forge.state.listTagsEntered = entered.resolve
+  const ticking = manager.tick(binding)
+  // Once the tick is waiting on the tag listing, deliver a merge event.
+  await entered.promise
+  forge.state.listTagsEntered = null
+  await addPr(repo, 2, { title: 'fix: a later fix' })
+  const merging = manager.onPrMerged(binding, merged(2))
+  hold.resolve()
+  forge.state.listTagsHold = null
+  await Promise.all([ticking, merging])
+  const record = latestRecord(repo)
+  assert.deepEqual(record.items.map(item => item.prNumber), [1, 2], 'the concurrent merge is not overwritten')
+  assert.equal(record.version, '0.15.0')
+})
+
+test('release window: a tag created before a restart (lost response) is verified and released without bumping again', async () => {
+  const env = setup({ tags: [{ name: 'v0.37.0', sha: 'base' }] })
+  const { repo, forge, manager, clock, runs } = env
+  await addPr(repo, 1, { title: 'fix: a bug' })
+  await manager.onPrMerged(binding, merged(1))
+  clock.advance(5 * 60_000)
+  await manager.tick(binding)
+  const record = await settleReleasePr(env, 792)
+  // The tag is created on the platform but the response is lost; the tag
+  // listing is also unavailable for the rest of this attempt (process stops).
+  forge.state.createTagPostFailure = true
+  forge.state.listTagsFailuresAfterTag = 1
+  await mergeReleasePr(env, { record, number: 792, mergeSha: 'merge-792' })
+  assert.equal(forge.state.tags.some(tag => tag.name === 'v0.37.1' && tag.sha === 'merge-792'), true)
+  let after = repo.releases.get(record.releaseId)
+  assert.notEqual(after.state, 'released')
+
+  // A new process resumes from the durable record and the remote facts.
+  const restarted = createReleaseManager({
+    repo, forgeFor: () => forge, now: () => clock.now(), log: () => {},
+    startVersionRun: async () => { throw new Error('must not start another run') },
+  })
+  await restarted.tick(binding)
+  after = repo.releases.get(record.releaseId)
+  assert.equal(after.state, 'released')
+  assert.equal(after.tag, 'v0.37.1')
+  assert.equal(after.version, '0.37.1', 'the existing tag is not used as the next baseline')
+  assert.equal(forge.calls.tags.filter(tag => tag.name === 'v0.37.1').length, 1, 'the tag is created once')
+  assert.equal(forge.state.tags.some(tag => tag.name === 'v0.37.2'), false)
+  assert.equal(runs.length, 1, 'no new release PR run is started')
+  assert.equal(forge.calls.releases.length, 1)
+})
+
+test('release window: a blocked window covered by a later release is superseded and can never be recovered to publish again', async () => {
+  const env = setup({ tags: [{ name: 'v0.37.0', sha: 'base' }] })
+  const { repo, forge, manager, clock } = env
+  const limited = { ...binding, policy: { ...policy, retryLimit: 1 } }
+  await addPr(repo, 1, { title: 'feat: a first feature' })
+  await addPr(repo, 2, { title: 'fix: a second fix' })
+  await manager.onPrMerged(limited, merged(1))
+  clock.advance(5 * 60_000)
+  await manager.tick(limited)
+  const first = latestRecord(repo)
+  await manager.onPrMerged(limited, merged(2))
+  await manager.tick(limited)
+  // Merge the release PR before its refresh Run lands: the round blocks.
+  await mergeReleasePr(env, { record: repo.releases.get(first.releaseId), number: 793, mergeSha: 'merge-793', target: limited })
+  assert.equal(repo.releases.get(first.releaseId).state, 'blocked')
+
+  // A later PR opens a new window that covers #1/#2/#3 and releases.
+  clock.advance(60_000)
+  await addPr(repo, 3, { title: 'fix: a third fix' })
+  await manager.onPrMerged(limited, merged(3))
+  clock.advance(5 * 60_000)
+  await manager.tick(limited)
+  const second = latestRecord(repo)
+  let record = await settleReleasePr(env, 794, limited)
+  const final = await mergeReleasePr(env, { record, number: 794, mergeSha: 'merge-794', target: limited })
+  assert.equal(final[0].state, 'released')
+  assert.equal(final[0].tag, 'v0.38.0')
+  assert.deepEqual(forge.calls.tags.map(tag => tag.name), ['v0.38.0'])
+
+  // The blocked window is superseded: recovery refuses and no second release happens.
+  const old = repo.releases.get(first.releaseId)
+  assert.equal(old.state, 'superseded')
+  const recovered = await manager.recoverRelease(first.releaseId)
+  assert.equal(recovered.recovered, false)
+  await manager.tick(limited)
+  assert.equal(forge.calls.tags.length, 1, 'the already released PRs are never published again')
+  assert.equal(forge.calls.releases.length, 1)
+  assert.equal(latestRecord(repo).releaseId, second.releaseId)
+})
+
+test('release window: a merged release PR freezes its scope so a later business PR starts the next window', async () => {
+  const env = setup({ tags: [{ name: 'v0.14.0', sha: 'base' }] })
+  const { repo, manager, clock } = env
+  await addPr(repo, 1, { title: 'feat: a first feature' })
+  await manager.onPrMerged(binding, merged(1))
+  clock.advance(5 * 60_000)
+  await manager.tick(binding)
+  const first = latestRecord(repo)
+  await settleReleasePr(env, 795)
+  // The release PR merge event freezes the scope before the next tick.
+  const branchList = env.forge.state.branchPrs.get('release/main')
+  env.forge.state.branchPrs.set('release/main', branchList.map(pr => pr.number === 795 ? { ...pr, state: 'merged', merged: true } : pr))
+  env.forge.state.mergeShas[795] = 'merge-795'
+  await manager.onPrMerged(binding, merged(795, { headRef: 'release/main' }))
+  const frozen = repo.releases.get(first.releaseId)
+  assert.equal(frozen.versionPrMerged, true)
+  assert.equal(frozen.frozenVersion, '0.15.0')
+  assert.deepEqual(frozen.frozenItemPrs, [1])
+  assert.equal(frozen.versionPrRunId, 'run-release-1', 'the Worker Run id is kept for snapshot verification')
+
+  // A PR merged after the freeze does not join the frozen (already merged) window.
+  await addPr(repo, 2, { title: 'fix: a later fix' })
+  const joined = await manager.onPrMerged(binding, merged(2))
+  assert.notEqual(joined.releaseId, first.releaseId)
+  assert.equal(repo.releases.get(first.releaseId).items.length, 1)
+  await manager.tick(binding)
+  const released = repo.releases.get(first.releaseId)
+  assert.equal(released.state, 'released')
+  assert.deepEqual(env.forge.calls.tags.map(tag => tag.name), ['v0.15.0'])
 })

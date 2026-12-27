@@ -58,17 +58,39 @@ test('worker prompt includes the latest Issue comments, not only the triggering 
   assert.match(prompt, /bob.*second suggestion/)
 })
 
-test('default worker prompt carries the Conventional Commits and release rule (editable configuration)', () => {
+test('default worker prompt carries the Conventional Commits rule but no version-file release rule (editable configuration)', () => {
   assert.match(DEFAULT_PROMPTS.worker, /Conventional Commits/)
   assert.match(DEFAULT_PROMPTS.worker, /type\(scope\): summary/)
   assert.match(DEFAULT_PROMPTS.worker, /feat.*minor/)
   assert.match(DEFAULT_PROMPTS.worker, /`!` after the type or scope/)
   assert.match(DEFAULT_PROMPTS.worker, /BREAKING CHANGE` footer in the PR body is not read/)
-  assert.match(DEFAULT_PROMPTS.worker, /release PR updates the repository version files/)
   assert.match(DEFAULT_PROMPTS.worker, /`perf` bump the patch/)
+  assert.match(DEFAULT_PROMPTS.worker, /do not edit version files/)
+  assert.doesNotMatch(DEFAULT_PROMPTS.worker, /release PR updates the repository version files/)
   assert.doesNotMatch(DEFAULT_PROMPTS.worker, /VERSION file/)
+  assert.match(DEFAULT_PROMPTS.release, /Update this repository's version files/)
+  assert.match(DEFAULT_PROMPTS.release, /CHANGELOG\.md/)
+  assert.doesNotMatch(DEFAULT_PROMPTS.release, /Do not edit a version file/)
   const prompt = workerPrompt({ binding: { project: { repository: 'o/r' }, policy: { baseBranch: 'main', release: false } } })
   assert.match(prompt, /Conventional Commits/) // prompts are configuration, not gated on policy
+})
+
+test('the release Worker Run uses the release prompt instead of the ordinary worker prompt', () => {
+  const prompt = workerPrompt({
+    release: { releaseId: 'release:w1:o/r:pr:1', version: '0.15.0', tag: 'v0.15.0', changelog: '## 0.15.0 (2026-12-27)\n' },
+    ticket: { ticketId: 'release:1', title: 'Release v0.15.0', state: 'tracking', branch: 'release/main' },
+    branch: 'release/main',
+  })
+  assert.match(prompt, /Update this repository's version files/)
+  assert.doesNotMatch(prompt, /do not edit version files/i)
+  const custom = workerPrompt({
+    release: { releaseId: 'release:w1:o/r:pr:1', version: '0.15.0', tag: 'v0.15.0' },
+    ticket: { ticketId: 'release:1', title: 'Release v0.15.0', state: 'tracking', branch: 'release/main' },
+    branch: 'release/main',
+    prompts: { release: 'RELEASE ONLY {branch}', worker: 'WORKER ONLY {branch}' },
+  })
+  assert.match(custom, /RELEASE ONLY release\/main/)
+  assert.doesNotMatch(custom, /WORKER ONLY/)
 })
 
 test('release PR prompt tells the Worker to update the repository version files, or only CHANGELOG when there are none', () => {

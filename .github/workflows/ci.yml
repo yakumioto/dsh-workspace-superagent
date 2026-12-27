@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+  # `edited` re-runs the title-driven version check when a PR title changes.
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 jobs:
   test:

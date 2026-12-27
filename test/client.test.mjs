@@ -1333,7 +1333,7 @@ test('prompt editors are collapsible, collapsed by default, with accessible cont
 
   // Every prompt starts collapsed, with the role title visible and its editor hidden.
   let toggles = togglesOf(tree)
-  assert.equal(toggles.length, 5, 'one collapse toggle per prompt role')
+  assert.equal(toggles.length, 6, 'one collapse toggle per prompt role')
   assert.equal(promptOf(tree, 'triage').props.value, 'DEFAULT T', 'triage shows its default when unset')
   for (const toggle of toggles) {
     assert.equal(toggle.props['aria-expanded'], 'false')
@@ -2329,7 +2329,7 @@ test('prompts list the placeholder variables per role and keep the im-only ones'
   const state = {
     config: { workspaces: [], prompts: {} },
     revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
-    defaultPrompts: { worker: 'W', review: 'R', triage: 'T', task: 'TA', im: 'M' },
+    defaultPrompts: { worker: 'W', review: 'R', triage: 'T', release: 'REL', task: 'TA', im: 'M' },
   }
   const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
   mod.apply(ctx)
@@ -2337,12 +2337,12 @@ test('prompts list the placeholder variables per role and keep the im-only ones'
   let tree = loaded
 
   const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
-  assert.equal(toggles.length, 5)
+  assert.equal(toggles.length, 6)
   for (const toggle of toggles) toggle.props.onClick()
   tree = await react.render(element)
   const section = findAll(tree, node => node.props?.className === 'wsa-section' && stringsOf(node).join('').includes('prompts.title'))[0]
-  const panels = findAll(section, node => typeof node.props?.id === 'string' && /-prompt-(worker|review|triage|task|im)-panel$/.test(node.props.id))
-  assert.equal(panels.length, 5, 'one panel per prompt role')
+  const panels = findAll(section, node => typeof node.props?.id === 'string' && /-prompt-(worker|review|triage|release|task|im)-panel$/.test(node.props.id))
+  assert.equal(panels.length, 6, 'one panel per prompt role')
   for (const panel of panels) {
     const text = stringsOf(panel).join('')
     assert.ok(text.includes('prompts.variables'))

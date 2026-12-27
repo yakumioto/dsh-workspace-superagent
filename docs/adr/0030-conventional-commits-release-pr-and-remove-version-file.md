@@ -112,3 +112,42 @@ Release PR shape, and removes the `VERSION` file outright (no compatibility path
 - One extra merge (the release PR) remains for any bump.
 - History recorded in ADR 0011 and 0013 is superseded; ADR 0015 and 0019 keep their other
   decisions (window state machine, tag-range release notes, auto base sync).
+
+## Amendment — release state machine hardening (issue #175, 2026-12-28)
+
+The second review of PR #173 found five state-machine and data-safety defects. The
+release flow now follows three invariants:
+
+1. **One workspace's release-state mutations are serial.** `onPrMerged`, `tick` and
+   `recoverRelease` run on a per-workspace promise queue, and `save()` re-reads the
+   latest durable record before merging its patch. A PR merged while a tick is waiting
+   on `listTags()` therefore joins the window instead of being overwritten by an older
+   copy of the record.
+2. **A merged release PR freezes its release scope.** When the release PR merge is
+   confirmed — from the merge event or from the polling path, which now share one
+   handler — the record freezes `frozenVersion`, `frozenTag`, `frozenItemPrs` and the
+   merged head, and keeps `versionPrRunId` (a still-queued refresh Run proves the merged
+   snapshot is stale). After the freeze no new business PR joins that window. The head
+   of the merged PR is verified against the confirmed `superagent_push` receipt of the
+   release Worker Run (`prHeadSha`); the snapshot has to match the frozen version and PR
+   set, and the Worker Run has to have succeeded, before the tag is created.
+3. **Every recovery checks remote facts first.** After a tag is created the target
+   version/tag/SHA stay frozen: a restart lists the tags and, when the tag already
+   exists on that SHA, finishes the Release (creating it if missing) without bumping
+   again; when the tag is absent it creates the frozen tag; when the tag points at
+   another commit it prepares a corrective release PR. `updateTarget()` never recomputes
+   a merged (frozen) window, so a tag the plugin itself created cannot become the next
+   baseline.
+
+A later window that releases every PR of an earlier `blocked` window marks that window
+`superseded`; recovery refuses for it (`already-released`), and `recoverRelease` filters
+out PRs already present in a released window before resetting a blocked window.
+
+The release Worker now has its own prompt key (`prompts.release`): the ordinary
+`prompts.worker` tells a Worker not to edit version files/CHANGELOG/tags, while
+`prompts.release` carries the release-PR instructions. `superagent_create_pr` documents
+only the title `!` for a breaking change (a `BREAKING CHANGE` footer is not read), and
+`.github/workflows/ci.yml` listens to `pull_request` `edited` so an edited title is
+re-checked. Worktree adoption requires a durable ticket/Run/release record for the
+branch; a plugin-shaped directory name alone (for example a user's
+`.worktrees/release-hotfix`) is never adopted or reclaimed.
