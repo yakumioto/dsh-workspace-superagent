@@ -54,8 +54,15 @@ Issue #177 replaces this with three layers of responsibility:
    release instructions, updates the version declarations the project requires, runs the
    release validation the project names, and opens the PR to the task's base branch. The
    plugin has no per-language adapter (Node, Go, Rust, Python, Java, Docker, Monorepo are all
-   the project's concern). The prompt forbids the Worker to calculate or change the target
-   version, create tags or Releases, or publish packages.
+   the project's concern). The Worker also writes the release notes in the PR description
+   between `<!-- superagent:release-notes:start -->` and `<!-- superagent:release-notes:end -->`
+   following the project `AGENTS.md` release-notes style (a generic default otherwise:
+   opening paragraph, grouped user-facing entries with PR/Issue references, and a
+   `Full Changelog` compare link; bilingual projects write both languages, Chinese first,
+   with `[中文](#cn-vX.Y.Z) | [English](#en-vX.Y.Z)` anchors). The block is the plugin
+   contract: a PR description written without it still works but gets the generated fallback.
+   The prompt forbids the Worker to calculate or change the target version, create tags or
+   Releases, or publish packages.
 5. **The project CI validates the version files.** This repository's
    `.github/scripts/check-version.mjs` checks `package.json`/`package-lock.json` consistency on
    every PR, and on a `release/vX.Y.Z` PR requires both to equal the version encoded in the
@@ -117,8 +124,19 @@ Issue #177 replaces this with three layers of responsibility:
    Release. A paused verification — including a target-tag conflict — may therefore be ended
    without moving the existing tag; a task that created its tag (`tagged`/`released`) cannot be
    cancelled. Only a verified commit is tagged `vX.Y.Z` and given a platform Release titled
-   `Release vX.Y.Z`; the notes list the conventional subjects of the commits since the previous
-   tag.
+   `Release vX.Y.Z`.
+   Release notes source and fallback: the version PR description is read from the forge
+   (`viewPr`) on every verification path — after the merge and before the tag, including a
+   retry, a restart and a `recoveredFromTaskId` recovery — and the block between the markers
+   becomes the task's notes used verbatim by the Release (the markers are stripped, the first
+   complete block wins). The notes generated at confirm time from the commit titles stay on
+   the task as the fallback; when the current PR description has no block, an unclosed block
+   or a blank block the release is not blocked, the generated notes are used and the fallback
+   is logged and recorded on the task (`notesSource: 'commits'`, `notesFallback: true`). A
+   retry or recovery re-reads the current PR description, so an edit made before the merge is
+   reflected and stale notes are never copied forward. A CI repair Run still opens no new PR:
+   the block is always read from the existing version PR's current description. `releaseNotes`
+   (tag heading plus commit subjects) remains the deterministic fallback generator.
 7. **The ForgePort reports CI for a commit.** Each platform adapter gains
    `commitCiState(repo, sha)` (GitHub check-runs + combined status, GitLab pipeline jobs,
    Gitea combined status with individual statuses, Gitee check-runs), so the pre-tag verification
