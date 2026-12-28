@@ -190,6 +190,7 @@ test('gitee forge: PR calls use pull number paths and read object head/base fiel
   assert.equal(view.hasConflicts, null)
   assert.equal(view.behindBase, false)
   assert.equal(view.headRefName, 'agent/issue-IL67YF')
+  assert.equal(view.body, 'B', 'Gitee viewPr exposes the PR body')
   const commented = await forge.comment('o/r', 14, 'hi', { objectType: 'pr' })
   assert.equal(commented.id, 99)
   assert.ok(calls.some(call => call.url === `${base}/repos/o/r/pulls/14/comments` && call.method === 'POST'))
