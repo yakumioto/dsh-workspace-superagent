@@ -1375,3 +1375,39 @@ test('service integration: a version PR CI failure event is taken over by the re
     await service.stop()
   }
 })
+
+test('regression 2b: after a closed version PR is retried, a CI failure on the new PR schedules its repair; re-polling the same failed check never schedules twice', async () => {
+  const h = setup({ options: { mergeShas: { 42: 'merge-42' }, ciState: 'pass' } })
+  const { repo, forge, manager, runs } = h
+  const started = await manager.request(binding)
+  const taskId = started.task.taskId
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
+  forge.state.prViews.set(41, { number: 41, state: 'closed', merged: false, headRefName: 'release/v0.38.0', baseRefName: 'main' })
+  forge.state.branchPrs = [{ number: 41, state: 'closed', merged: false, headRefName: 'release/v0.38.0', baseRefName: 'main' }]
+  await manager.tick(binding)
+  assert.equal(repo.releaseTaskOf(taskId).state, 'paused')
+  forge.state.branchPrs = []
+  await manager.retry(binding, taskId)
+  assert.equal(repo.releaseTaskOf(taskId).state, 'preparing')
+  assert.equal(repo.releaseTaskOf(taskId).versionPrNumber, undefined, 'the closed PR number is not kept')
+
+  // The new Run opens PR #42 and ends.
+  await workerOpensVersionPr(h, taskId, { number: 42, branch: 'release/v0.38.0' })
+  for (const run of runs) await repo.runs.put(run.runId, { ...repo.runs.get(run.runId), status: 'succeeded', endedAt: 't' })
+  forge.state.prViews.set(42, { number: 42, state: 'OPEN', merged: false, headRefName: 'release/v0.38.0', baseRefName: 'main', headRefOid: 'head-41' })
+  const event = {
+    objectType: 'pr', number: 42, kind: 'pr_check_failed', headSha: 'head-41', headRef: 'release/v0.38.0',
+    conclusion: 'failure', providerEventId: 'poll:github:check:42:ci:1:failure:t1',
+  }
+  const first = await manager.handlePrEvent(binding, event)
+  assert.equal(first.ok, true, JSON.stringify(first))
+  assert.equal(first.reason, 'scheduled')
+  assert.equal(runs.length, 3)
+  assert.equal(repo.releaseTaskOf(taskId).versionPrNumber, 42)
+  assert.equal(repo.releaseTaskOf(taskId).state, 'pr_open')
+  // The poller observes the same failed check again with a newer timestamp.
+  const again = await manager.handlePrEvent(binding, { ...event, providerEventId: 'poll:github:check:42:ci:1:failure:t2', version: 't2' })
+  assert.equal(again.reason, 'duplicate')
+  assert.equal(runs.length, 3)
+})

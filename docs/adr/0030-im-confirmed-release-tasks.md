@@ -120,8 +120,8 @@ Issue #177 replaces this with three layers of responsibility:
    `Release vX.Y.Z`; the notes list the conventional subjects of the commits since the previous
    tag.
 7. **The ForgePort reports CI for a commit.** Each platform adapter gains
-   `commitCiState(repo, sha)` (GitHub check-runs + combined status, GitLab pipelines, Gitea
-   combined status with individual statuses, Gitee check-runs), so the pre-tag verification
+   `commitCiState(repo, sha)` (GitHub check-runs + combined status, GitLab pipeline jobs,
+   Gitea combined status with individual statuses, Gitee check-runs), so the pre-tag verification
    does not depend on a PR check. The strict release classifiers (`classifyReleaseChecks`,
    `githubReleaseCommitCiState`, etc.) are separate from ordinary PR readiness
    (`classifyChecks`, `isReadyForMerge`), which stays lenient. A failed, partial or malformed

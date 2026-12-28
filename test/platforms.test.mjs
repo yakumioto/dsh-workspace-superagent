@@ -605,3 +605,21 @@ test('release CI classification: all-skipped is none, an unrecognized result is 
   assert.equal(gitlabCiState('success'), 'pass')
   assert.equal(gitlabCiState('unknown-state'), 'unknown')
 })
+
+test('gitlab forge: release commitCiState reads the pipeline jobs; an all-skipped pipeline is none', async () => {
+  const make = (jobs, status = 'success') => {
+    const { fetchImpl } = recorder((call) => {
+      if (call.url.includes('/pipelines?')) return { body: [{ id: 71, sha: 'sha-1', status }] }
+      if (call.url.includes('/pipelines/71/jobs')) return { body: jobs }
+      return { body: [] }
+    })
+    return createGitlabForge({ baseUrl: 'http://l/api/v4', token: async () => 't', fetchImpl })
+  }
+  assert.equal(await make([{ name: 'lint', status: 'skipped' }, { name: 'publish', status: 'manual' }]).commitCiState('g/p', 'sha-1'), 'none')
+  assert.equal(await make([{ name: 'test', status: 'success' }, { name: 'docs', status: 'skipped' }]).commitCiState('g/p', 'sha-1'), 'pass')
+  assert.equal(await make([{ name: 'test', status: 'success' }, { name: 'lint', status: 'running' }]).commitCiState('g/p', 'sha-1'), 'pending')
+  assert.equal(await make([{ name: 'test', status: 'failed' }]).commitCiState('g/p', 'sha-1'), 'fail')
+  assert.equal(await make([{ name: 'test', status: 'weird' }]).commitCiState('g/p', 'sha-1'), 'unknown')
+  const noJobs = make([])
+  assert.equal(await noJobs.commitCiState('g/p', 'sha-1'), 'none', 'a pipeline with no jobs has no valid CI')
+})
