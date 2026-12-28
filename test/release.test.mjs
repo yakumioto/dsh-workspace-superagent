@@ -7,6 +7,7 @@ import {
   bumpVersion, latestTaggedVersion, latestVersionTag, releaseBranchFor, isReleaseVersionBranch,
   targetVersionFromReleaseBranch, parseConventionalCommit, bumpFromCommit, bumpFromCommits,
   createReleaseManager, isReleaseTaskInFlight, isReleaseTaskOpen, NO_TAG_BASELINE,
+  extractReleaseNotes, RELEASE_NOTES_START_MARKER, RELEASE_NOTES_END_MARKER,
 } from '../lib/core/release.js'
 
 function memoryDomain() {
@@ -167,6 +168,20 @@ test('release notes list the conventional subjects of the commits after the tag'
   assert.match(notes, /- add endpoint/)
   assert.match(notes, /- crash/)
   assert.doesNotMatch(notes, /body/)
+})
+
+test('release notes block: the first complete start/end marker pair is extracted; missing, unclosed or blank blocks are null', () => {
+  const body = `Version bump details.\n\n${RELEASE_NOTES_START_MARKER}\n\n## v0.38.0\n\n- Add feature (#12)\n\n${RELEASE_NOTES_END_MARKER}\n\ntrailing text`
+  assert.equal(extractReleaseNotes(body), '## v0.38.0\n\n- Add feature (#12)')
+  assert.equal(extractReleaseNotes('no markers at all'), null)
+  assert.equal(extractReleaseNotes(`${RELEASE_NOTES_START_MARKER}\nunclosed`), null)
+  assert.equal(extractReleaseNotes(`${RELEASE_NOTES_START_MARKER}\n\n ${RELEASE_NOTES_END_MARKER}`), null)
+  assert.equal(extractReleaseNotes(''), null)
+  assert.equal(extractReleaseNotes(undefined), null)
+  // Only the first block counts, and an end marker before the start is ignored.
+  const twice = `${RELEASE_NOTES_START_MARKER}\nfirst\n${RELEASE_NOTES_END_MARKER}\n${RELEASE_NOTES_START_MARKER}\nsecond\n${RELEASE_NOTES_END_MARKER}`
+  assert.equal(extractReleaseNotes(twice), 'first')
+  assert.equal(extractReleaseNotes(`${RELEASE_NOTES_END_MARKER} pre ${RELEASE_NOTES_START_MARKER}\nkept\n${RELEASE_NOTES_END_MARKER}`), 'kept')
 })
 
 // ---- release task request (IM confirm) ----
@@ -352,6 +367,108 @@ test('task flow: the Worker opens the version PR, a human merges it, verificatio
   assert.equal(forge.calls.releases[0].tag, 'v0.38.0')
   assert.equal(forge.calls.releases[0].sha, 'merge-41')
   assert.equal(task.releaseUrl, 'https://x.test/o/r/releases/v0.38.0')
+})
+
+test('release notes: a block in the merged version PR description becomes the Release notes', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+  const { repo, forge, manager } = h
+  const started = await manager.request(binding)
+  const taskId = started.task.taskId
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
+
+  const block = '## v0.38.0\n\n### 新增功能\n\n- 新增发布说明块 (#182)\n\nFull Changelog: https://github.com/o/r/compare/v0.37.0...v0.38.0'
+  // The description is read when the PR is merged, including an edit made
+  // after the PR was opened.
+  await mergeVersionPr(forge, { body: `Bump to 0.38.0.\n\n${RELEASE_NOTES_START_MARKER}\n${block}\n${RELEASE_NOTES_END_MARKER}\n` })
+  await manager.tick(binding)
+  const task = repo.releaseTaskOf(taskId)
+  assert.equal(task.state, 'released')
+  assert.equal(task.notes, block)
+  assert.equal(task.notesSource, 'pr')
+  assert.ok(task.generatedNotes, 'the generated fallback stays recorded')
+  assert.equal(forge.calls.releases[0].notes, block)
+})
+
+test('release notes: a missing or blank block falls back to the generated notes without blocking the release', async () => {
+  for (const body of ['No notes here', `${RELEASE_NOTES_START_MARKER}\n  \n${RELEASE_NOTES_END_MARKER}`, `${RELEASE_NOTES_START_MARKER}\nunclosed`]) {
+    const logs = []
+    const repo = createRepo(memoryDomain())
+    const forge = fakeForge({ tags: [{ name: 'v0.37.0', sha: 'tag-sha' }], mergeShas: { 41: 'merge-41' }, ciState: 'pass' })
+    const manager = createReleaseManager({
+      repo, forgeFor: () => forge, log: line => logs.push(line), now: () => Date.now(),
+      listCommits: async () => ({ baseCommit: 'base-tip', commits: [commit('feat: add feature')] }),
+      startVersionRun: async (bindingArg, task) => {
+        const run = { runId: 'run-release-1', workspaceId: bindingArg.workspaceId, ticketId: `release:${task.taskId}`, releaseTaskId: task.taskId, purpose: 'release', branch: task.versionPrBranch, status: 'queued', startedAt: 't' }
+        await repo.runs.put(run.runId, run)
+        return run
+      },
+    })
+    const h = { repo, forge }
+    const started = await manager.request(binding)
+    const taskId = started.task.taskId
+    const generated = repo.releaseTaskOf(taskId).notes
+    await workerOpensVersionPr(h, taskId)
+    await manager.tick(binding)
+    await mergeVersionPr(forge, { body })
+    await manager.tick(binding)
+    const task = repo.releaseTaskOf(taskId)
+    assert.equal(task.state, 'released', 'the release is not blocked')
+    assert.equal(task.notes, generated, 'the generated notes are used')
+    assert.equal(task.notesSource, 'commits')
+    assert.equal(task.notesFallback, true)
+    assert.equal(forge.calls.releases[0].notes, generated)
+    assert.ok(logs.some(line => /no release-notes block/.test(line)), 'the fallback is logged')
+  }
+})
+
+test('release notes: retry and restart re-read the version PR description and keep the block', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'fail' } })
+  const { repo, forge, manager } = h
+  const block = '## v0.38.0\n\n- 发布说明块 (#182)'
+  const started = await manager.request(binding)
+  const taskId = started.task.taskId
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
+  await mergeVersionPr(forge, { body: `${RELEASE_NOTES_START_MARKER}\n${block}\n${RELEASE_NOTES_END_MARKER}` })
+  await manager.tick(binding)
+  assert.equal(repo.releaseTaskOf(taskId).state, 'paused')
+  assert.equal(repo.releaseTaskOf(taskId).notes, block)
+
+  // A restart resumes the paused task with the same block.
+  const restarted = createReleaseManager({
+    repo, forgeFor: () => forge, log: () => {}, now: () => Date.now(),
+    listCommits: async () => ({ baseCommit: 'other', commits: [commit('feat!: would be a major')] }),
+  })
+  forge.state.ciState = 'pass'
+  const retried = await restarted.retry(binding, taskId)
+  assert.equal(retried.ok, true)
+  const task = repo.releaseTaskOf(taskId)
+  assert.equal(task.state, 'released')
+  assert.equal(task.notes, block)
+  assert.equal(forge.calls.releases[0].notes, block)
+})
+
+test('release notes: recovering a previous task re-reads the PR description instead of copying stale notes', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'fail' } })
+  const { repo, forge, manager } = h
+  const started = await manager.request(binding)
+  await workerOpensVersionPr(h, started.task.taskId)
+  await manager.tick(binding)
+  await mergeVersionPr(forge, { body: `${RELEASE_NOTES_START_MARKER}\nold block\n${RELEASE_NOTES_END_MARKER}` })
+  await manager.tick(binding)
+  assert.equal((await manager.cancel(binding, started.task.taskId)).ok, true)
+
+  // The PR description was edited to a new block before the new confirmation.
+  forge.state.prViews.set(41, { ...forge.state.prViews.get(41), body: `${RELEASE_NOTES_START_MARKER}\n## v0.38.0\n\n- edited block (#182)\n${RELEASE_NOTES_END_MARKER}` })
+  forge.state.ciState = 'pass'
+  const second = await manager.request(binding)
+  assert.equal(second.ok, true)
+  const task = repo.releaseTaskOf(second.task.taskId)
+  assert.equal(task.recoveredFromTaskId, started.task.taskId)
+  assert.equal(task.state, 'released')
+  assert.equal(task.notes, '## v0.38.0\n\n- edited block (#182)')
+  assert.equal(forge.calls.releases[0].notes, '## v0.38.0\n\n- edited block (#182)')
 })
 
 test('task flow: a version PR on the release branch that this task cannot prove it created is never adopted', async () => {

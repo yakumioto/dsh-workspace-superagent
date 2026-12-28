@@ -82,6 +82,7 @@ test('forge readiness: GitLab MR has_conflicts + head_pipeline become hasConflic
   assert.equal(pr.hasConflicts, false)
   assert.equal(pr.ciState, 'pass')
   assert.equal(pr.draft, false)
+  assert.equal(pr.body, 'd', 'GitLab viewPr exposes the MR description as body')
   const withConflict = createGitlabForge({
     baseUrl: 'http://g/api/v4', token: async () => 't',
     fetchImpl: recorder(() => ({ body: { iid: 5, state: 'opened', has_conflicts: true, head_pipeline: { status: 'running' }, sha: 's' } })).fetchImpl,
@@ -118,6 +119,7 @@ test('forge readiness: Gitea pull mergeable + combined commit status become hasC
   const pr = await forge.viewPr('o/r', 6)
   assert.equal(pr.hasConflicts, false)
   assert.equal(pr.ciState, 'pass')
+  assert.equal(pr.body, 'd', 'Gitea viewPr exposes the PR body')
   assert.ok(calls.some(c => c.url.endsWith('/commits/sha-1/status')))
   const failing = createGiteaForge({
     baseUrl: 'http://g/api/v1', token: async () => 't',
@@ -166,6 +168,7 @@ test('forge readiness: GitHub viewPr only requests gh pr view fields gh actually
   assert.equal(pr.hasConflicts, false)
   assert.equal(pr.ciState, 'none')
   assert.equal(pr.baseRefOid, 'base-1')
+  assert.equal(pr.body, 'd', 'GitHub viewPr exposes the PR body')
 })
 
 test('forge readiness: GitHub mergeable + statusCheckRollup become hasConflicts/ciState', async () => {
