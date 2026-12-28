@@ -9,6 +9,8 @@
 // version is the one in the branch name: package.json and the lockfile must
 // both equal it (a mismatch fails the PR). Every other PR is only checked for
 // consistency between the version files — no PR needs to raise a version.
+// On a `vX.Y.Z` tag push (the npm publish job) the tag must equal the version
+// in package.json and the lockfile; a tag naming anything else is refused.
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,9 +38,29 @@ if (lockVersion === null || String(lockVersion).trim() !== version) {
 }
 
 // The release-branch target rule applies to pull requests only: a push to
-// main (the npm publish job) has no head branch to read a target from.
+// main (checks only) has no head branch to read a target from.
 const isPullRequest = process.env.GITHUB_EVENT_NAME === undefined || process.env.GITHUB_EVENT_NAME === 'pull_request'
 const headRef = isPullRequest ? String(process.env.GITHUB_HEAD_REF ?? process.env.PR_HEAD_REF ?? '').trim() : ''
+
+// A tag push publishes npm: the tag (refs/tags/vX.Y.Z) must declare exactly
+// the version in package.json and the lockfile. A malformed or mismatching tag
+// is refused before any publish step can run.
+const isTagPush = process.env.GITHUB_EVENT_NAME === 'push'
+  && (process.env.GITHUB_REF_TYPE === 'tag' || String(process.env.GITHUB_REF ?? '').startsWith('refs/tags/'))
+if (isTagPush) {
+  const tagRef = String(process.env.GITHUB_REF_NAME ?? String(process.env.GITHUB_REF ?? '').replace(/^refs\/tags\//, '')).trim()
+  const target = normalizeVersion(tagRef)
+  if (!target) {
+    console.error(`release tag ${JSON.stringify(tagRef)} is not a vX.Y.Z version tag`)
+    process.exit(1)
+  }
+  if (version !== target) {
+    console.error(`release tag ${tagRef} declares version ${target}, but package.json (and package-lock.json) is ${version}`)
+    process.exit(1)
+  }
+  console.log(`release tag ${tagRef}: package.json and package-lock.json declare ${target}`)
+  process.exit(0)
+}
 const expected = targetVersionFromReleaseBranch(headRef)
 if (expected) {
   if (version !== expected) {

@@ -275,19 +275,22 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 
 一次发布是一个**持久的发布任务**：
 
-1. **IM 确认触发。** 用户在 IM 对话里发送 `/release`（也可 `/release status`、`/release cancel`、`/release retry`），或由 IM 对话 Session 调用 `superagent_release(action="confirm"|"status"|"cancel"|"retry")`。`/release` 命令由插件直接处理并在对话里直接回复，不经过对话 Session。同一项目（按仓库，跨工作区）同时只允许一个进行中的发布任务（`preparing`、`pr_open`、`verifying`、`tagged` 或 `paused`）；第二个确认会被拒绝并回复已有任务。
+1. **IM 确认触发。** 用户在 IM 对话里发送 `/release`（也可 `/release status`、`/release cancel`、`/release retry`），或由 IM 对话 Session 调用 `superagent_release(action="confirm"|"status"|"cancel"|"retry")`。`/release` 命令由插件直接处理并在对话里直接回复，不经过对话 Session。同一项目（按 forge、host、repository 组成的一致项目标识，跨工作区）同时只允许一个进行中的发布任务（`preparing`、`pr_open`、`verifying`、`tagged` 或 `paused`）；第二个确认会被拒绝并回复已有任务，跨工作区并发确认也只会创建一份任务和一个 Worker Run。
 2. **计算并锁定目标版本。** 插件读取最新 `vX.Y.Z` tag 到最新基础分支提交之间的提交，按 Conventional Commits 的消息分类：breaking（类型或 scope 后的 `!`，或正文的 `BREAKING CHANGE:` / `BREAKING-CHANGE:` footer）→ major，`feat` → minor，`fix`/`perf` → patch，其余类型（`docs`/`chore`/`refactor`/`test`/`build`/`ci`/`style`/`revert`）或不符合格式的消息 → none。取最高级别应用到最新 tag（没有 tag 时为 `0.0.0`），得到目标版本（如 `v0.37.0` → `0.38.0`）。范围内没有提交、没有升级提交、或目标 tag 已被占用时不会创建任务，并回复原因。任务记录持久化当前版本/tag、目标版本/tag、bump、Release notes、基础分支与 base commit：**目标一旦确定，在本次发布过程中不变**；重启后恢复同一个目标，不会重新计算。
 3. **Worker 按项目 `AGENTS.md` 准备版本 PR。** 插件创建 `purpose: 'release'` 的临时 Run（分支 `release/vX.Y.Z`，提示词 `prompts.release`），明确给出 `Release current version`、`Target version`、`Target tag`，要求 Worker 阅读目标仓库 `AGENTS.md` 里的发布说明，按项目约定修改版本声明文件、运行项目给出的发布校验、在 `release/vX.Y.Z` 上提交并开 PR；Worker 不得自行计算或更改目标版本，不得创建 tag 或 Release、不得发布产物。插件不提供语言适配。
 4. **项目 CI 校验版本文件。** 发布分支名携带目标版本（`release/v0.38.0`），项目 CI 据此校验自己的版本文件（本仓库的 `check-version.mjs` 要求 `package.json` 与 `package-lock.json` 都等于分支目标版本）；普通 PR 只校验版本文件之间的一致性，不再要求提升版本。CI 失败由 Worker 修复。
-5. **人工合并版本 PR。** 合并后插件做发布前校验，四项任一失败都会把任务**暂停**（`paused`）并记录原因，**禁止自动顺延版本或移动已有 Tag**：
-   - 版本 PR 属于本次发布任务（记录的任务 PR 编号与分支，而不是仅凭分支名匹配任意 PR）；
+5. **人工合并版本 PR。** 合并后插件做发布前校验，任一项不通过都会把任务**暂停**（`paused`）并记录原因，**禁止自动顺延版本或移动已有 Tag**：
+   - 版本 PR 属于本次发布任务：必须能对上该任务版本 PR Run 的 `superagent_create_pr` 创建回执（含仓库、PR 编号、目标分支与提交），仅有同名分支或分支归属的 PR 一律不算，暂停待人工核对；
    - 版本 PR 已合并到任务指定的 base 分支（head/base 与任务记录不符即暂停）；
-   - 合并 SHA 确定（取 PR 的合并提交，缺失时暂停），且该合并提交的 CI 通过（`commitCiState` 为 `pass` 或项目无 CI；失败暂停，pending 等待，无 CI 结果的提交会先等待一个短暂的宽限期再把 `none` 当作通过）；
+   - 合并 SHA 确定（取 PR 的合并提交，缺失时暂停），且该合并提交的 CI **明确**为 `pass`（失败暂停、pending 等待；读取失败、响应不完整或无法解析按 `unknown` 等待重查，绝不放行；`none`（无 CI 结果）也暂停，不再靠超时推断为通过——要求发布校验明确通过）；
+   - 合并提交相对确认时的冻结 base commit 没有新增业务提交（新增 `feat`/`fix`/breaking 等 Conventional Commit 变更时暂停并要求重新确认，避免以冻结目标静默发布范围外变更）；
    - 目标 tag 未被其他提交占用、目标版本仍高于最新 tag。
-   暂停的任务用 `/release retry` 在同一冻结目标上恢复（重试版本 PR 阶段会重新消耗 Worker Run 的重试次数）；tag 创建前可以用 `/release cancel` 取消（包括暂停在发布前校验的任务），tag 创建后不能取消。
-6. **打 tag 与创建 Release。** 只有校验通过的合并提交才会被打上 `vX.Y.Z` tag 并创建平台 Release（GitHub / GitLab / Gitea / Gitee），标题 `Release vX.Y.Z`，说明列出上一个 tag 以来各提交的 Conventional Commit 标题。项目 CI 负责构建和发布产物（npm 等）。
+   首次发布与恢复（`/release retry`）都会重新核对上述 CI、提交范围与远端 tag；创建 Release 前还会再次读取远端 tag，tag 缺失或指向变化即暂停，**不会自动移动或重建 tag**。暂停的任务用 `/release retry` 在同一冻结目标上恢复（重试版本 PR 阶段会重新消耗 Worker Run 的重试次数）。
+6. **打 tag 与创建 Release。** 只有校验通过的合并提交才会被打上 `vX.Y.Z` tag 并创建平台 Release（GitHub / GitLab / Gitea / Gitee），标题 `Release vX.Y.Z`，说明列出上一个 tag 以来各提交的 Conventional Commit 标题。项目 CI 负责构建和发布产物（本仓库的 npm 由 `vX.Y.Z` tag 触发，合并到 `main` 只跑检查）。
 
-任务状态机：`preparing`（查找/创建工作版本 PR）→ `pr_open`（等待人工合并版本 PR）→ `verifying`（发布前校验并打 tag）→ `tagged` → `released`，另有 `paused`（保留 `resumeState`）与 `cancelled`。每次外部写入都由任务记录守护，重启或重试会继续未完成的发布，不会重复打 tag、重复创建 Release 或重新计算目标。旧 tag 与历史 Release 保持不变。在工作区卡片中关闭 `release: false` 即可禁用（`/release` 会回复发布功能已关闭）。
+取消与安全终止：`/release cancel` 会结束尚未成功创建 tag 的任务，**保留失败原因**（`error`），释放项目锁，并停止该任务关联的已排队或运行中的 Worker Run（排队 Run 直接取消，运行中的 Worker 被中断；Worker 在 push、创建 PR 前也会复核任务状态，任务已取消则拒绝写入）。已有 tag 保持不变。任务一旦成功创建了自己的 tag（`tagged` 或已 `released`），不能再取消（回复 `too-late`）；处于暂停（含 paused 且未打 tag）的任务即使版本 PR 已合并且目标 tag 冲突，也可以取消以解除项目锁，再发起新的发布任务。暂停的任务在等待人工处理期间仍占用该项目的发布锁。
+
+任务状态机：`preparing`（查找/创建工作版本 PR）→ `pr_open`（等待人工合并版本 PR）→ `verifying`（发布前校验并打 tag）→ `tagged` → `released`，另有 `paused`（保留 `resumeState`）与 `cancelled`。每次外部写入都由任务记录守护（并在写入前复核 `release` 开关，`/release retry` 与定时 tick 一样遵守 `release: false`），重启或重试会继续未完成的发布，不会重复打 tag、重复创建 Release 或重新计算目标。旧 tag 与历史 Release 保持不变。在工作区卡片中关闭 `release: false` 即可禁用（`/release` 会回复发布功能已关闭）。
 
 ### 恢复
 
@@ -372,7 +375,7 @@ CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:chec
 
 同一个工作流还有一个 `dsh-compat` 矩阵任务，在 `ubuntu-latest` 上用 `actions/setup-node` 安装 Node 24，验证插件对 DSH `0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-alpha.1` 共 3 个版本的兼容性：0.3.0 线的两端版本与当前开发与运行宿主 `0.4.0-alpha.1`。每个矩阵任务先用 `npm install -g @deepseek-ai/dsh@<version> pnpm` 从 npm 安装该精确版本的 DSH 及 `dsh plugin add` 所需的 pnpm，再通过 `DSH_COMPAT_SOURCE`、`DSH_COMPAT_LOGS` 指定检出目录与日志目录后运行 `.github/scripts/dsh-compat.sh`。该脚本校验 `dsh --version` 与矩阵版本一致，在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
 
-推送到 `main` 时，同一个工作流的 `publish` 任务在 `test` 与 `dsh-compat` 都成功后运行（Pull Request 不发布）。它先校验 `package.json` 与 `package-lock.json` 的版本一致（`npm run version:check`），再查询 npm 上是否已有同一版本：已存在则跳过，否则通过 npm Trusted Publishing（OIDC，`id-token: write`）执行 `npm publish --access public --provenance`。首次发布需要维护者完成：包在 npm 上尚不存在时无法配置 Trusted Publisher，先在本地对发布版本执行 `npm publish --access public`，再在 npmjs.com 该包的设置里登记 Trusted Publisher（仓库 `yakumioto/dsh-workspace-superagent`，工作流文件名 `ci.yml`）。之后每次合并到 `main` 且 `package.json` 版本尚未在 npm 上发布时都会自动发布新版本；同一版本不会重复发布。插件自身的发布任务照常创建 `vX.Y.Z` tag 与 GitHub Release。
+合并到 `main` 只运行 `test` 与 `dsh-compat` 检查，**不发布 npm**；只有推送正式版本 tag `vX.Y.Z`（发布任务合并版本 PR 后由插件创建）时，同一个工作流的 `publish` 任务才在 `test` 与 `dsh-compat` 都成功后运行（Pull Request 不发布）。它先运行 `npm run version:check`，要求 tag 名 `vX.Y.Z`、`package.json` 版本与 `package-lock.json` 根包版本三者一致，不一致或 tag 不是 `vX.Y.Z` 格式即拒绝；再查询 npm 上是否已有同一版本：已存在则跳过，否则通过 npm Trusted Publishing（OIDC，`id-token: write`）执行 `npm publish --access public --provenance`，保留 `ci.yml` 文件名以沿用 Trusted Publisher 配置。首次发布需要维护者完成：包在 npm 上尚不存在时无法配置 Trusted Publisher，先在本地对发布版本执行 `npm publish --access public`，再在 npmjs.com 该包的设置里登记 Trusted Publisher（仓库 `yakumioto/dsh-workspace-superagent`，工作流文件名 `ci.yml`）。同一版本不会重复发布。插件自身的发布任务照常创建 `vX.Y.Z` tag 与 GitHub Release。
 
 单元测试覆盖 GitHub 事件归一化、准入规则与 Ticket 状态、DingTalk 适配器契约（先 ACK、按帧 messageId 去重）、微信 iLink 适配器契约（长轮询游标、uint64 message id、context_token 回复）、提示词组装和 router。stage-1 集成 harness 见 [experiments/stage1/README.md](../experiments/stage1/README.md)。
 

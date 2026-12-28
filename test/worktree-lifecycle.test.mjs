@@ -536,3 +536,39 @@ test('a task worktree is kept while its task PR is open and reclaimed once it is
     await fixture.cleanup()
   }
 })
+
+test('commitsBetween reads the merged range and fails closed when the base is not an ancestor or the range is unresolvable', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    // A release branch cut from the frozen base commit with one version commit.
+    const base = await git(fixture.workspace, 'rev-parse', 'origin/main')
+    const branch = 'release/v0.18.0'
+    await git(fixture.workspace, 'checkout', '-q', '-b', branch, base)
+    await writeFile(join(fixture.workspace, 'version.txt'), '0.18.0\n')
+    await git(fixture.workspace, 'add', 'version.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'chore(release): 0.18.0')
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await git(fixture.workspace, 'merge', '--no-ff', '-q', '-m', "Merge branch 'release/v0.18.0'", branch)
+    const mergeSha = await git(fixture.workspace, 'rev-parse', 'HEAD')
+
+    const read = await manager.commitsBetween(binding, { from: base, to: mergeSha })
+    assert.equal(read.ok, true, read.error)
+    assert.ok(read.commits.some(commit => /0\.18\.0/.test(commit.message)))
+    assert.ok(read.commits.every(commit => /^[0-9a-f]{40}$/.test(commit.sha)))
+
+    // A base commit that is not an ancestor (history rewritten) fails closed.
+    const other = await git(fixture.workspace, 'commit-tree', '-m', 'unrelated', `${base}^{tree}`)
+    const unrelated = await manager.commitsBetween(binding, { from: other, to: mergeSha })
+    assert.equal(unrelated.ok, false)
+    assert.match(unrelated.error, /not an ancestor/)
+
+    const missing = await manager.commitsBetween(binding, { from: base, to: 'f'.repeat(40) })
+    assert.equal(missing.ok, false)
+    assert.match(missing.error, /cannot resolve the commit range/)
+  } finally {
+    await fixture.cleanup()
+  }
+})

@@ -19,7 +19,7 @@ function memoryDomain() {
       async put(k, v) { m.set(k, v) }, async delete(k) { return m.delete(k) },
     }
   }
-  return { name: 'test', table }
+  return { name: 'test', table, async close() {} }
 }
 
 const policy = { triggerLabels: [], allowedIdentities: [], maxConcurrency: 2, retryLimit: 3, agentPreset: 'standard', worktreeDir: '.worktrees', baseBranch: 'main' }
@@ -87,6 +87,7 @@ function setup({ options = {}, commits = null, tags } = {}) {
     }
   const manager = createReleaseManager({
     repo, forgeFor: () => forge, listCommits, log: () => {}, now: options.now ?? (() => Date.now()),
+    ...(options.listMergeCommits !== undefined ? { listMergeCommits: options.listMergeCommits } : {}),
     startVersionRun: async (bindingArg, task) => {
       const run = { runId: `run-release-${runs.length + 1}`, workspaceId: bindingArg.workspaceId, ticketId: `release:${task.taskId}`, releaseTaskId: task.taskId, purpose: 'release', branch: task.versionPrBranch, status: 'queued', startedAt: 't' }
       runs.push(run)
@@ -300,7 +301,9 @@ async function workerOpensVersionPr({ repo, forge }, taskId, { number = 41, bran
   const runId = task.versionPrRunId
   await repo.calls.put(`pr:${runId}:${number}`, {
     callId: `pr:${runId}:${number}`, workspaceId: 'w1', runId, toolName: 'superagent_create_pr',
-    argumentsDigest: 'd', status: 'confirmed', receipt: { prNumber: number, url: `u${number}`, headSha: 'head-41' },
+    argumentsDigest: 'd', status: 'confirmed',
+    expectedExternal: { repository: 'o/r', branch, base: 'main', headSha: 'head-41' },
+    receipt: { prNumber: number, url: `u${number}`, headSha: 'head-41', repository: 'o/r' },
     createdAt: 't',
   })
   const ticketId = `w1|o/r|pr|${number}`
@@ -469,7 +472,7 @@ test('task flow: failing CI on the merge commit pauses the task without a tag; r
   assert.deepEqual(forge.calls.tags[0], { name: 'v0.38.0', sha: 'merge-41' })
 })
 
-test('task flow: pending CI waits and a commit with no CI waits out a short grace before "no CI" passes', async () => {
+test('task flow: pending CI waits; no CI result pauses instead of being inferred as a pass after a timeout', async () => {
   let nowMs = 1_000_000
   const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pending', now: () => nowMs } })
   const { repo, forge, manager } = h
@@ -482,15 +485,22 @@ test('task flow: pending CI waits and a commit with no CI waits out a short grac
   assert.equal(repo.releaseTaskOf(taskId).state, 'verifying', 'pending CI waits, no tag yet')
   assert.equal(forge.calls.tags.length, 0)
 
-  // No CI result yet (a project with CI may not have started it): wait.
+  // No CI result: never treated as a pass, no matter how long the task waits.
   forge.state.ciState = 'none'
   await manager.tick(binding)
-  assert.equal(repo.releaseTaskOf(taskId).state, 'verifying')
-  assert.equal(forge.calls.tags.length, 0)
-  // After the grace window "no CI" counts as passed.
   nowMs += 61_000
   await manager.tick(binding)
-  assert.equal(repo.releaseTaskOf(taskId).state, 'released')
+  let task = repo.releaseTaskOf(taskId)
+  assert.equal(task.state, 'paused')
+  assert.match(task.error, /no CI result exists/)
+  assert.equal(forge.calls.tags.length, 0)
+
+  // Only an explicit pass allows the tag.
+  forge.state.ciState = 'pass'
+  const retried = await manager.retry(binding)
+  assert.equal(retried.ok, true)
+  task = repo.releaseTaskOf(taskId)
+  assert.equal(task.state, 'released')
   assert.equal(forge.calls.tags.length, 1)
 })
 
@@ -538,7 +548,7 @@ test('task flow: a version PR closed without merging pauses the task and a retry
   assert.equal(task.targetVersion, '0.38.0', 'the frozen target is unchanged')
 })
 
-test('task cancellation: before the merge a task may be cancelled; once the version PR merged it cannot', async () => {
+test('task cancellation: before the merge a task may be cancelled; a paused verification may be ended, a task that tagged cannot', async () => {
   const h = setup()
   const { repo, manager } = h
   const started = await manager.request(binding)
@@ -559,9 +569,38 @@ test('task cancellation: before the merge a task may be cancelled; once the vers
   assert.equal(refused.reason, 'too-late', 'a merged-but-unobserved version PR cannot be cancelled')
   await merged.manager.tick(binding)
   assert.equal(merged.repo.releaseTaskOf(started2.task.taskId).state, 'paused')
-  const refusedAgain = await merged.manager.cancel(binding)
-  assert.equal(refusedAgain.ok, false)
-  assert.equal(refusedAgain.reason, 'too-late', 'a paused verification cannot be cancelled either')
+  const ended = await merged.manager.cancel(binding)
+  assert.equal(ended.ok, true, 'a paused verification that has not created a tag may be ended safely')
+  const task = merged.repo.releaseTaskOf(started2.task.taskId)
+  assert.equal(task.state, 'cancelled')
+  assert.match(task.error, /CI failed/, 'the error record is kept')
+  assert.equal(merged.forge.calls.tags.length, 0)
+  // The project lock is released so a new release can start.
+  assert.equal((await merged.manager.request(binding)).ok, true)
+
+  // A task that created its tag cannot be cancelled.
+  const released = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+  const started3 = await released.manager.request(binding)
+  await workerOpensVersionPr(released, started3.task.taskId)
+  await released.manager.tick(binding)
+  await mergeVersionPr(released.forge)
+  await released.manager.tick(binding)
+  const tooLate = await released.manager.cancel(binding, started3.task.taskId)
+  assert.equal(tooLate.ok, false)
+  assert.equal(tooLate.reason, 'not-open', 'a released task is already finished')
+
+  // A task that created its tag but whose Release failed is too late to cancel.
+  const tagged = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+  const started4 = await tagged.manager.request(binding)
+  await workerOpensVersionPr(tagged, started4.task.taskId)
+  await tagged.manager.tick(binding)
+  await mergeVersionPr(tagged.forge)
+  tagged.forge.createRelease = async () => { throw new Error('release API down') }
+  await tagged.manager.tick(binding)
+  assert.equal(tagged.repo.releaseTaskOf(started4.task.taskId).state, 'tagged')
+  const taggedCancel = await tagged.manager.cancel(binding, started4.task.taskId)
+  assert.equal(taggedCancel.ok, false)
+  assert.equal(taggedCancel.reason, 'too-late', 'a task whose tag exists cannot be cancelled')
 })
 
 test('task status: the open task is reported; finished tasks remain historical', async () => {
@@ -585,7 +624,7 @@ test('task status: the open task is reported; finished tasks remain historical',
 
 // ---- service integration ----
 
-function fakeSubprocess(calls, { commits = 'feat: add release flow', tag = 'v0.37.0', tagSha = 'tag-sha' } = {}) {
+function fakeSubprocess(calls, { commits = 'feat: add release flow', tag = 'v0.37.0', tagSha = 'tag-sha', branchPrs = [] } = {}) {
   const result = (exitCode, text = '') => ({
     done: Promise.resolve({ exitCode }),
     collected: { stdout: { readFrom: () => ({ text }) }, stderr: { readFrom: () => ({ text: '' }) } },
@@ -596,6 +635,7 @@ function fakeSubprocess(calls, { commits = 'feat: add release flow', tag = 'v0.3
       const command = argv.join(' ')
       if (command.includes('api user')) return result(0, JSON.stringify({ login: 'bot' }))
       if (command.includes('/tags?')) return result(0, JSON.stringify([{ name: tag, commit: { sha: tagSha } }]))
+      if (command.startsWith('gh pr list')) return result(0, JSON.stringify(branchPrs))
       if (command.includes('release view')) return result(1)
       if (command.includes('/contents/')) return result(1)
       if (command.startsWith('git fetch')) return result(0)
@@ -657,4 +697,357 @@ test('service integration: an obsolete releaseWindowMs setting is dropped by the
     { directoryExists: () => true },
   )
   assert.equal('releaseWindowMs' in result.workspaces[0], false, 'an obsolete releaseWindowMs is dropped')
+})
+
+// ---- issue #177 review regression tests ----
+
+test('regression 4a: an existing target tag on the merge commit still requires passing CI before the Release', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'fail' } })
+  const { repo, forge, manager } = h
+  const started = await manager.request(binding)
+  await workerOpensVersionPr(h, started.task.taskId)
+  await manager.tick(binding)
+  await mergeVersionPr(forge)
+  forge.state.tags.push({ name: 'v0.38.0', sha: 'merge-41' })
+  await manager.tick(binding)
+  const task = repo.releaseTaskOf(started.task.taskId)
+  assert.equal(task.state, 'paused', 'a pre-existing tag does not bypass the CI gate')
+  assert.match(task.error, /CI failed/)
+  assert.equal(forge.calls.tags.length, 0, 'the existing tag is never recreated or moved')
+  assert.equal(forge.calls.releases.length, 0, 'no Release for a commit whose CI failed')
+})
+
+test('regression 4b: a Release retry re-checks the remote tag; a moved or missing tag pauses and never recreates it', async () => {
+  for (const mode of ['moved', 'missing']) {
+    const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+    const { repo, forge, manager } = h
+    const started = await manager.request(binding)
+    const taskId = started.task.taskId
+    await workerOpensVersionPr(h, taskId)
+    await manager.tick(binding)
+    await mergeVersionPr(forge)
+    const original = forge.createRelease
+    forge.createRelease = async () => { throw new Error('release API down') }
+    await manager.tick(binding)
+    let task = repo.releaseTaskOf(taskId)
+    assert.equal(task.state, 'tagged', 'the tag exists, the Release creation failed')
+    forge.createRelease = original
+    if (mode === 'moved') forge.state.tags = forge.state.tags.map(tag => tag.name === 'v0.38.0' ? { ...tag, sha: 'moved-sha' } : tag)
+    if (mode === 'missing') forge.state.tags = forge.state.tags.filter(tag => tag.name !== 'v0.38.0')
+    await manager.retry(binding, taskId)
+    task = repo.releaseTaskOf(taskId)
+    assert.equal(task.state, 'paused', mode)
+    assert.match(task.error, mode === 'moved' ? /points at another commit/ : /no longer exists/)
+    assert.equal(forge.calls.tags.length, 1, `${mode}: the tag is not recreated or moved`)
+    assert.equal(forge.calls.releases.length, 0, `${mode}: no Release is created`)
+  }
+})
+
+test('regression 8: a workspace with release: false cannot retry a paused task into a tag', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'fail' } })
+  const { repo, forge, manager } = h
+  const started = await manager.request(binding)
+  const taskId = started.task.taskId
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
+  await mergeVersionPr(forge)
+  await manager.tick(binding)
+  assert.equal(repo.releaseTaskOf(taskId).state, 'paused')
+  forge.state.ciState = 'pass'
+  const off = { ...binding, policy: { ...policy, release: false } }
+  const retried = await manager.retry(off, taskId)
+  assert.equal(retried.ok, false)
+  assert.equal(retried.reason, 'disabled')
+  assert.equal(repo.releaseTaskOf(taskId).state, 'paused')
+  assert.equal(forge.calls.tags.length, 0, 'retry respects the release switch')
+})
+
+
+test('regression 1: a same-name branch PR without a CreatePR receipt is never adopted as the version PR', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+  const { repo, forge, manager } = h
+  const started = await manager.request(binding)
+  // No superagent_create_pr CallIntent: someone else's PR on the same branch.
+  forge.state.branchPrs.push({ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false })
+  await manager.tick(binding)
+  let task = repo.releaseTaskOf(started.task.taskId)
+  assert.equal(task.state, 'paused')
+  assert.match(task.error, /not proven to belong to this release task/)
+  // Even if that PR is merged, no tag or Release is created.
+  await mergeVersionPr(forge)
+  await manager.tick(binding)
+  task = repo.releaseTaskOf(started.task.taskId)
+  assert.equal(task.state, 'paused')
+  assert.equal(forge.calls.tags.length, 0)
+})
+
+test('regression 5: concurrent confirms from two workspaces on the same project create one task and one Worker', async () => {
+  const h = setup({ options: { ciState: 'pass' } })
+  const { repo, manager, runs } = h
+  const other = { ...binding, workspaceId: 'w2', workspacePath: '/tmp/w2' }
+  const [a, b] = await Promise.all([manager.request(binding), manager.request(other)])
+  const ok = [a, b].filter(result => result.ok)
+  assert.equal(ok.length, 1, 'only one confirm wins')
+  assert.equal([a, b].filter(result => result.reason === 'in-progress').length, 1)
+  assert.equal(repo.releaseTasks.size, 1)
+  assert.equal(runs.length, 1, 'one version PR Worker Run')
+
+  // A different forge/host with the same repository name is a different project.
+  const otherHost = { ...other, workspaceId: 'w3', project: { ...binding.project, host: 'git.example.com' } }
+  assert.equal((await manager.request(otherHost)).ok, true)
+  assert.equal(repo.releaseTasks.size, 2)
+})
+
+test('regression 9: business commits merged after the confirmed base pause the release instead of publishing under the frozen version', async () => {
+  let mergeCommits = []
+  const h = setup({
+    options: {
+      mergeShas: { 41: 'merge-41' }, ciState: 'pass',
+      listMergeCommits: async () => ({ ok: true, commits: mergeCommits }),
+    },
+  })
+  const { repo, forge, manager } = h
+  const started = await manager.request(binding)
+  const taskId = started.task.taskId
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
+  await mergeVersionPr(forge)
+  // Only the version bump commit is in the merged range: release proceeds.
+  mergeCommits = [commit('chore(release): 0.38.0', 'm1'), commit('docs: release notes', 'd1')]
+  await manager.tick(binding)
+  assert.equal(repo.releaseTaskOf(taskId).state, 'released')
+
+  // Main received a breaking change after the confirm: the merged range now
+  // contains business commits the frozen target did not account for.
+  mergeCommits = [commit('feat!: breaking change', 'm2')]
+  const h2 = setup({
+    options: {
+      mergeShas: { 41: 'merge-41' }, ciState: 'pass',
+      listMergeCommits: async () => ({ ok: true, commits: mergeCommits }),
+    },
+  })
+  const started2 = await h2.manager.request(binding)
+  await workerOpensVersionPr(h2, started2.task.taskId)
+  await h2.manager.tick(binding)
+  await mergeVersionPr(h2.forge)
+  await h2.manager.tick(binding)
+  const task = h2.repo.releaseTaskOf(started2.task.taskId)
+  assert.equal(task.state, 'paused')
+  assert.match(task.error, /adds business changes after the confirmed base/)
+  assert.equal(h2.forge.calls.tags.length, 0, 'the frozen target is not silently published')
+})
+
+test('regression 7: cancelling a release task cancels its queued Worker Run and any running Worker', async () => {
+  const h = setup({ options: { ciState: 'pass' } })
+  const { repo, forge, runs } = h
+  const cancelledRuns = []
+  const managerWithCancel = createReleaseManager({
+    repo, forgeFor: () => forge, listCommits: async () => ({ baseCommit: 'b', commits: [commit('feat: x')] }),
+    startVersionRun: async (bindingArg, task) => {
+      const run = { runId: `run-release-${runs.length + 1}`, workspaceId: bindingArg.workspaceId, ticketId: `release:${task.taskId}`, releaseTaskId: task.taskId, purpose: 'release', branch: task.versionPrBranch, status: 'queued', startedAt: 't' }
+      runs.push(run)
+      await repo.runs.put(run.runId, run)
+      return run
+    },
+    cancelVersionRuns: async task => { cancelledRuns.push(task.taskId) },
+  })
+  const started = await managerWithCancel.request(binding)
+  const result = await managerWithCancel.cancel(binding, started.task.taskId)
+  assert.equal(result.ok, true)
+  assert.deepEqual(cancelledRuns, [started.task.taskId], 'the service is asked to end the version PR Worker Run')
+})
+
+test('regression 7b: scheduled version runs stop when the release task is cancelled through the service', async () => {
+  // The runner/release callbacks are wired by the service; verify the manager
+  // gives up starting a Worker for an already-cancelled task.
+  const h = setup({ options: { ciState: 'pass' } })
+  const { repo, forge } = h
+  let started = 0
+  const manager = createReleaseManager({
+    repo, forgeFor: () => forge, log: () => {},
+    listCommits: async () => ({ baseCommit: 'b', commits: [commit('feat: x')] }),
+    startVersionRun: async (bindingArg, task) => {
+      started += 1
+      const run = { runId: `run-release-${started}`, workspaceId: bindingArg.workspaceId, ticketId: `release:${task.taskId}`, releaseTaskId: task.taskId, purpose: 'release', branch: task.versionPrBranch, status: 'queued', startedAt: 't' }
+      await repo.runs.put(run.runId, run)
+      return run
+    },
+  })
+  const result = await manager.request(binding)
+  const task = repo.releaseTaskOf(result.task.taskId)
+  await repo.releaseTasks.put(task.taskId, { ...task, state: 'cancelled' })
+  // A tick over a cancelled task never advances it or starts another Worker.
+  await manager.tick(binding)
+  assert.equal(started, 1)
+})
+
+test('service integration: cancelling a release task cancels its queued version PR Run and the pump skips it', async () => {
+  const calls = []
+  const domain = memoryDomain()
+  const ctx = {
+    get(name) {
+      if (name === 'subprocess') return fakeSubprocess(calls)
+      return undefined
+    },
+    on: () => () => {},
+    logger: { info() {} },
+    storageDomain: { open: async () => domain },
+    workspaceRegistry: { create: async () => ({ id: 'w1' }) },
+    agents: { get: () => undefined, list: () => [] },
+    workingDirectory: { get: () => undefined, set: async () => {} },
+    sessionController: { create: async () => ({ sessionId: 'main-1' }), resolveAgent: async () => ({ agent: {} }) },
+    agentPresets: { list: async () => [], mount: async () => {} },
+  }
+  const config = { pollIntervalMs: 0, readinessPollMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }] }
+  const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
+  await service.syncBindings()
+  const binding = service.repo.bindingOf('w1')
+  const executed = []
+  // Hold the Worker Run so it stays queued until the cancel.
+  service.runner.execute = async runId => { executed.push(runId); return new Promise(() => {}) }
+
+  const result = await service.releases.request(binding)
+  const task = service.repo.releaseTaskOf(result.task.taskId)
+  const run = service.repo.runsOfWorkspace('w1').find(item => item.releaseTaskId === task.taskId)
+  assert.ok(run)
+  const cancelled = await service.releases.cancel(binding, task.taskId)
+  assert.equal(cancelled.ok, true)
+  // The queued Run is ended (or was already started and later refused by the runner).
+  const ended = service.repo.runOf(run.runId)
+  assert.equal(ended.status, 'cancelled', 'the queued Worker Run does not run after cancellation')
+  // A pump pass never starts a Worker Run for a cancelled task.
+  const queuedAgain = { ...run, runId: 'run-later', status: 'queued', endedAt: undefined }
+  await service.repo.runs.put('run-later', queuedAgain)
+  const before = executed.length
+  service.pump('w1')
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(service.repo.runOf('run-later').status, 'cancelled')
+  assert.equal(executed.length, before, 'the pump skips the cancelled release Run')
+})
+
+test('regression 6: a tag-conflict pause is retryable but stays paused; cancel ends it, keeps the error and the existing tag, and releases the lock', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+  const { repo, forge, manager } = h
+  const started = await manager.request(binding)
+  const taskId = started.task.taskId
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
+  forge.state.tags.push({ name: 'v0.38.0', sha: 'other-sha' })
+  await mergeVersionPr(forge)
+  await manager.tick(binding)
+  let task = repo.releaseTaskOf(taskId)
+  assert.equal(task.state, 'paused')
+  assert.match(task.error, /points at another commit/)
+
+  // A retry still conflicts: the task stays paused and holds the project lock.
+  const retried = await manager.retry(binding, taskId)
+  assert.equal(retried.ok, true)
+  task = repo.releaseTaskOf(taskId)
+  assert.equal(task.state, 'paused')
+  assert.equal((await manager.request(binding)).reason, 'in-progress')
+
+  // A human ends the unrecoverable task: error kept, tag untouched, lock released.
+  const cancelled = await manager.cancel(binding, taskId)
+  assert.equal(cancelled.ok, true)
+  task = repo.releaseTaskOf(taskId)
+  assert.equal(task.state, 'cancelled')
+  assert.match(task.error, /points at another commit/, 'the error record is kept')
+  assert.equal(forge.state.tags.find(tag => tag.name === 'v0.38.0').sha, 'other-sha')
+  assert.equal(forge.calls.tags.length, 0, 'the existing tag is never moved or recreated')
+  const next = await manager.request(binding)
+  assert.equal(next.ok, true, 'the project lock is released')
+})
+
+test('regression 2: a failed or incomplete CI read on the merge commit never tags', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'unknown' } })
+  const { repo, forge, manager } = h
+  const started = await manager.request(binding)
+  const taskId = started.task.taskId
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
+  await mergeVersionPr(forge)
+  await manager.tick(binding)
+  let task = repo.releaseTaskOf(taskId)
+  assert.equal(task.state, 'verifying', 'an incomplete read waits for a re-check')
+  assert.equal(forge.calls.tags.length, 0)
+
+  // A thrown read also never tags.
+  forge.state.ciState = 'pass'
+  forge.state.failures = undefined
+  const h2 = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass', failures: { commitCiState: 'service unavailable' } } })
+  const started2 = await h2.manager.request(binding)
+  await workerOpensVersionPr(h2, started2.task.taskId)
+  await h2.manager.tick(binding)
+  await mergeVersionPr(h2.forge)
+  await h2.manager.tick(binding)
+  task = h2.repo.releaseTaskOf(started2.task.taskId)
+  assert.equal(task.state, 'verifying')
+  assert.match(task.error, /service unavailable/)
+  assert.equal(h2.forge.calls.tags.length, 0)
+})
+
+
+function serviceContext(calls, subprocessOptions = {}) {
+  const domain = memoryDomain()
+  return {
+    domain,
+    ctx: {
+      get(name) {
+        if (name === 'subprocess') return fakeSubprocess(calls, subprocessOptions)
+        return undefined
+      },
+      on: () => () => {},
+      logger: { info() {} },
+      storageDomain: { open: async () => domain },
+      workspaceRegistry: { create: async () => ({ id: 'w1' }) },
+      agents: { get: () => undefined, list: () => [] },
+      workingDirectory: { get: () => undefined, set: async () => {} },
+      sessionController: { create: async () => ({ sessionId: 'main-1' }), resolveAgent: async () => ({ agent: {} }) },
+      agentPresets: { list: async () => [], mount: async () => {} },
+    },
+  }
+}
+
+test('service integration: restart reconciliation never claims a same-name branch PR for a release task', async () => {
+  const calls = []
+  // A PR exists on the release branch, but it is not the one this Run was
+  // creating (its head commit differs from the intent).
+  const sameName = [{ number: 41, url: 'u41', state: 'OPEN', headRefName: 'release/v0.38.0', headRefOid: 'someone-else' }]
+  const { ctx } = serviceContext(calls, { branchPrs: sameName })
+  const service = await createService({
+    ctx,
+    config: { pollIntervalMs: 0, readinessPollMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }] },
+    log: () => {}, adapters: new Map(),
+  })
+  await service.syncBindings()
+  await service.repo.releaseTasks.put('release-1', {
+    taskId: 'release-1', workspaceId: 'w1', forge: 'github', host: 'github.com', repository: 'o/r',
+    baseBranch: 'main', state: 'preparing', currentVersion: '0.37.0', targetVersion: '0.38.0',
+    targetTag: 'v0.38.0', versionPrBranch: 'release/v0.38.0', createdAt: 't', updatedAt: 't',
+  })
+  await service.repo.runs.put('run-release', {
+    runId: 'run-release', workspaceId: 'w1', ticketId: 'release:release-1', releaseTaskId: 'release-1',
+    purpose: 'release', branch: 'release/v0.38.0', status: 'running', triggerEventIds: [], sessionId: 's-r', startedAt: 't',
+  })
+  await service.repo.calls.put('pr:run-release:x', {
+    callId: 'pr:run-release:x', workspaceId: 'w1', runId: 'run-release', toolName: 'superagent_create_pr',
+    argumentsDigest: 'x', status: 'intent', createdAt: 't',
+    expectedExternal: { repository: 'o/r', branch: 'release/v0.38.0', base: 'main', headSha: 'our-head', releaseTaskId: 'release-1' },
+  })
+  const executed = []
+  service.runner.execute = async runId => { executed.push(runId); return 'succeeded' }
+  await service.start()
+  try {
+    await new Promise(resolve => setTimeout(resolve, 30))
+    const call = service.repo.calls.get('pr:run-release:x')
+    assert.notEqual(call.status, 'confirmed', 'a same-name branch PR is not claimed from a branch-only match')
+    assert.equal(call.receipt, undefined)
+    const task = service.repo.releaseTaskOf('release-1')
+    assert.equal(task.state, 'paused')
+    assert.match(task.error, /could not be proven to belong to this release task after restart/)
+    assert.equal(service.repo.runs.get('run-release')?.purpose, 'release')
+    assert.equal(service.repo.runsOfWorkspace('w1').find(r => r.runId === 'run-release').status, 'interrupted')
+  } finally {
+    await service.stop()
+  }
 })

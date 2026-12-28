@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createGiteaForge } from '../lib/forge/gitea.js'
 import { createGitlabForge } from '../lib/forge/gitlab.js'
 import { createGithubForge } from '../lib/forge/github.js'
+import { createGiteeForge } from '../lib/forge/gitee.js'
 import { resolveTokenValue } from '../lib/util/token-ref.js'
 
 // ---- ForgePorts: assert the exact REST calls against a recording fetch ----
@@ -517,4 +518,52 @@ test('gitea forge: an Issue author is trusted as repo owner or a collaborator wi
   assert.deepEqual(result.objects.map(o => [o.number, o.trusted]), [
     [1, true], [2, true], [3, false], [4, false],
   ])
+})
+
+// ---- issue #177 review: a partial or failed commit CI read is never a pass ----
+
+test('github forge: a failed or partial commit CI read is unknown, never inferred from the other endpoint', async () => {
+  const respond = (calls) => (argv) => {
+    calls.push(argv)
+    const command = argv.join(' ')
+    if (command.includes('/check-runs')) return { code: 1, stderr: 'HTTP 503: service unavailable', stdout: '' }
+    if (command.includes('/status')) return { code: 0, stderr: '', stdout: JSON.stringify({ state: 'success', total_count: 1, statuses: [{ context: 'docs', state: 'success' }] }) }
+    return { code: 0, stderr: '', stdout: '{}' }
+  }
+  const calls = []
+  const forge = createGithubForge(async argv => respond(calls)(argv))
+  assert.equal(await forge.commitCiState('o/r', 'sha-1'), 'unknown', 'check-runs 503 is not rescued by a passing status')
+
+  // The check-runs endpoint parses to an incomplete payload (total_count > returned items).
+  const partial = createGithubForge(async argv => {
+    if (argv.join(' ').includes('/check-runs')) return { code: 0, stderr: '', stdout: JSON.stringify({ total_count: 2, check_runs: [{ status: 'completed', conclusion: 'success' }] }) }
+    return { code: 0, stderr: '', stdout: JSON.stringify({ state: 'success', total_count: 0, statuses: [] }) }
+  })
+  assert.equal(await partial.commitCiState('o/r', 'sha-1'), 'unknown')
+
+  // Both endpoints succeed with empty results: legitimately no CI.
+  const empty = createGithubForge(async argv => {
+    if (argv.join(' ').includes('/check-runs')) return { code: 0, stderr: '', stdout: JSON.stringify({ total_count: 0, check_runs: [] }) }
+    return { code: 0, stderr: '', stdout: JSON.stringify({ state: 'pending', total_count: 0, statuses: [] }) }
+  })
+  assert.equal(await empty.commitCiState('o/r', 'sha-1'), 'none')
+})
+
+test('gitlab, gitea and gitee forges: commitCiState returns unknown on a failed or malformed read', async () => {
+  const gl = recorder(() => ({ status: 503, body: { message: 'down' } }))
+  const gitlab = createGitlabForge({ baseUrl: 'http://l/api/v4', token: async () => 't', fetchImpl: gl.fetchImpl })
+  assert.equal(await gitlab.commitCiState('g/p', 'sha-1'), 'unknown')
+
+  const gt = recorder(() => ({ status: 503, body: { message: 'down' } }))
+  const gitea = createGiteaForge({ baseUrl: 'http://g/api/v1', token: async () => 't', fetchImpl: gt.fetchImpl })
+  assert.equal(await gitea.commitCiState('o/r', 'sha-1'), 'unknown')
+
+  const ge = recorder(() => ({ status: 503, body: { message: 'down' } }))
+  const gitee = createGiteeForge({ baseUrl: 'http://e/api/v5', token: async () => 't', fetchImpl: ge.fetchImpl })
+  assert.equal(await gitee.commitCiState('o/r', 'sha-1'), 'unknown')
+
+  // A 200 response without the required check list is incomplete.
+  const malformed = recorder(() => ({ body: { total_count: 0 } }))
+  const giteeMalformed = createGiteeForge({ baseUrl: 'http://e/api/v5', token: async () => 't', fetchImpl: malformed.fetchImpl })
+  assert.equal(await giteeMalformed.commitCiState('o/r', 'sha-1'), 'unknown')
 })

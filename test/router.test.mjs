@@ -810,3 +810,30 @@ test('router: a PR on a task Run branch is a task PR and is never admitted as wo
   assert.equal(res.admit, false)
   assert.equal(created.length, 0)
 })
+
+test('router: a PR on a release Run branch is never attributed to the release Run by branch name', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  await repo.releaseTasks.put('release-1', {
+    taskId: 'release-1', workspaceId: 'w1', forge: 'github', host: 'github.com', repository: 'o/r',
+    baseBranch: 'main', state: 'preparing', currentVersion: '0.37.0', targetVersion: '0.38.0',
+    targetTag: 'v0.38.0', versionPrBranch: 'release/v0.38.0', versionPrRunId: 'run-release',
+    createdAt: 't', updatedAt: 't',
+  })
+  await repo.runs.put('run-release', {
+    runId: 'run-release', workspaceId: 'w1', ticketId: 'release:release-1', releaseTaskId: 'release-1',
+    purpose: 'release', branch: 'release/v0.38.0', status: 'queued', triggerEventIds: [], sessionId: '', startedAt: 't',
+  })
+  const created = []
+  const router = createRouter({ repo, createRun: async args => { created.push(args); return { runId: `run-${created.length}` } } })
+  await router.handleEvent(binding, {
+    providerEventId: 'p1', repository: 'o/r', objectType: 'pr', number: 41, kind: 'pr_opened', actor: 'bob',
+    version: 'v1', title: 'same-name branch PR', state: 'open', labels: [], headRef: 'release/v0.38.0', headSha: 'h1',
+  })
+  const ticket = repo.ticketOf('w1', 'o/r', 'pr', 41)
+  assert.equal(ticket.source.kind, 'external', 'a same-name branch PR is external, not the release Run')
+  assert.equal(ticket.source.runId, undefined)
+  // At most an ordinary external review may start; never a work Run on the
+  // release branch attributed through the release Run.
+  assert.ok(created.every(run => run.purpose !== 'work' && run.branch !== 'release/v0.38.0'))
+})

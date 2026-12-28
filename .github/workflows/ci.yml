@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 jobs:
@@ -62,7 +63,10 @@ jobs:
   publish:
     name: Publish to npm
     needs: [test, dsh-compat]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'yakumioto/dsh-workspace-superagent'
+    # Only an official vX.Y.Z tag publishes; a push to main (or a PR) only
+    # runs the checks. The version check below requires the tag, package.json
+    # and the lockfile root package to declare the same version.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'yakumioto/dsh-workspace-superagent'
     runs-on: ubuntu-latest
     concurrency:
       group: npm-publish
@@ -77,8 +81,12 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - name: Verify package.json and package-lock.json agree
+      - name: Verify the release tag, package.json and package-lock.json agree
         run: npm run version:check
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_TYPE: tag
+          GITHUB_REF_NAME: ${{ github.ref_name }}
       # Node 24 bundles npm >= 11.5.1, which Trusted Publishing requires.
       - name: Check whether this version is already published
         id: published

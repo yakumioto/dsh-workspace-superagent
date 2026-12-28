@@ -138,3 +138,51 @@ test('ci version check: the workflow no longer refers to a top-level VERSION fil
   const ci = await readFile(join(repoRoot, '.github/workflows/ci.yml'), 'utf8')
   assert.doesNotMatch(ci, /top-level VERSION|VERSION matches|contents\/VERSION/)
 })
+
+// ---- issue #177 review: npm publishes only from an official vX.Y.Z tag ----
+
+test('ci version check: a vX.Y.Z tag push requires the tag to equal package.json and the lockfile version', async () => {
+  const root = await makeFixture()
+  try {
+    const ok = await runCheck(root, {
+      GITHUB_EVENT_NAME: 'push', GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.10.0',
+    })
+    assert.equal(ok.code, 0, ok.stderr)
+    assert.match(ok.stdout, /release tag v0\.10\.0.*0\.10\.0/)
+
+    const mismatch = await runCheck(root, {
+      GITHUB_EVENT_NAME: 'push', GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.11.0',
+    })
+    assert.notEqual(mismatch.code, 0)
+    assert.match(mismatch.stderr, /release tag v0\.11\.0 declares version 0\.11\.0.*is 0\.10\.0/)
+
+    const malformed = await runCheck(root, {
+      GITHUB_EVENT_NAME: 'push', GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'nightly',
+    })
+    assert.notEqual(malformed.code, 0)
+    assert.match(malformed.stderr, /not a vX\.Y\.Z version tag/)
+
+    // The lockfile must agree too.
+    await writeManifest(root, '0.10.0', '0.9.0')
+    const lockMismatch = await runCheck(root, {
+      GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/v0.10.0', GITHUB_REF_NAME: 'v0.10.0',
+    })
+    assert.notEqual(lockMismatch.code, 0)
+    assert.match(lockMismatch.stderr, /package-lock\.json version is 0\.9\.0/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('ci workflow: only a vX.Y.Z tag publishes npm, and a main push runs checks only', async () => {
+  const ci = await readFile(join(repoRoot, '.github/workflows/ci.yml'), 'utf8')
+  assert.match(ci, /push:\n\s+branches: \[main\]\n\s+tags: \['v\*'\]/)
+  const publish = ci.slice(ci.indexOf('  publish:'), ci.length)
+  const condition = publish.slice(publish.indexOf('if:'), publish.indexOf('\n', publish.indexOf('if:')))
+  assert.match(condition, /github\.event_name == 'push'/)
+  assert.match(condition, /startsWith\(github\.ref, 'refs\/tags\/v'\)/)
+  assert.doesNotMatch(condition, /refs\/heads\/main/, 'a main push never publishes npm')
+  assert.match(publish, /npm run version:check/)
+  assert.match(publish, /GITHUB_REF_NAME: \$\{\{ github\.ref_name \}\}/)
+  assert.match(publish, /GITHUB_REF_TYPE: tag/)
+})

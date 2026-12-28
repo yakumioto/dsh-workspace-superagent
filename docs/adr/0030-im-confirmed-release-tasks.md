@@ -61,23 +61,47 @@ Issue #177 replaces this with three layers of responsibility:
    every PR, and on a `release/vX.Y.Z` PR requires both to equal the version encoded in the
    branch name. Ordinary PRs are no longer required to raise a version. The plugin core never
    reads `package.json`.
-6. **Before tagging, the plugin verifies four things.** After a human merges the version PR the
-   plugin checks (a) the version PR belongs to this task (the recorded PR number and branch —
-   never only a branch-name match on an arbitrary PR), (b) it was merged into the task's base
-   branch, (c) the merge SHA is known and the CI state of that commit is `pass` (or the project
-   runs no CI; a commit with no CI result yet is waited on for a short grace period before
-   `none` counts as passed), and (d) the target tag is not already taken by another commit and the target
-   is above the latest tag. Any failure pauses the task with its reason: the target is never
-   auto-incremented and an existing tag is never moved. A paused task resumes the same frozen
-   target through `/release retry`; cancelling is allowed until the verified tag exists (a
-   paused verification may be cancelled so a stuck release never blocks later ones).
-   Only a verified commit is tagged `vX.Y.Z` and given a platform Release titled
-   `Release vX.Y.Z`; the notes list the conventional subjects of the commits since the
-   previous tag.
+6. **Before tagging, the plugin verifies six things.** After a human merges the version PR the
+   plugin checks (a) the version PR belongs to this task through the task's version-PR Run's
+   confirmed `superagent_create_pr` receipt (same repository, PR number, target branch and
+   commit); a same-named branch PR or a PR ticket attributed only by branch is never adopted and
+   pauses for a human check, (b) it was merged into the task's base branch, (c) the merge SHA
+   is known and the CI state of that commit is explicitly `pass` — `fail` pauses, `pending`
+   waits, a failed, partial or unparseable read is `unknown` and waits for a re-check, and
+   `none` (no CI result at all) also pauses: a timeout never infers a pass, and a project that
+   runs no CI is out of scope for now, (d) the merged commit range adds no business commit
+   (`feat`/`fix`/breaking) after the frozen base commit recorded at confirm time; new business
+   commits pause the task and require a new confirmation instead of being published under the
+   frozen target, (e) the target tag is not already taken by another commit and the target is
+   above the latest tag, and (f) before every Release write the remote tag is read again — a
+   missing, unreadable or moved tag pauses and is never recreated or moved. Any failure pauses
+   the task with its reason: the target is never auto-incremented. A paused task resumes the
+   same frozen target through `/release retry`, which re-checks CI, the merge range and the
+   remote tag; the release switch (`release: false`) is re-checked by retry and before every
+   external write, not only by request and tick.
+   Cancellation: a task that has not created its own tag may be ended by `/release cancel`,
+   keeping its error record, releasing the project lock, and stopping its queued/running Worker
+   Runs (queued Runs are cancelled, running Workers interrupted; Worker push/create-PR re-check
+   the task state and refuse a cancelled task). A paused verification — including a target-tag
+   conflict — may therefore be ended without moving the existing tag; a task that created its
+   tag (`tagged`/`released`) cannot be cancelled. Only a verified commit is tagged `vX.Y.Z`
+   and given a platform Release titled `Release vX.Y.Z`; the notes list the conventional
+   subjects of the commits since the previous tag.
 7. **The ForgePort reports CI for a commit.** Each platform adapter gains
    `commitCiState(repo, sha)` (GitHub check-runs + combined status, GitLab pipelines, Gitea
    combined status, Gitee check-runs), so the pre-tag verification does not depend on a PR
-   check. A failed read is `unknown`, never "passed".
+   check. A failed, partial or malformed read is `unknown`, never "passed": GitHub requires
+   both endpoints to return valid complete payloads, and Gitee requires `total_count` to
+   match the returned check runs.
+8. **Project identity is the lock identity.** The release lock (one task per project) and the
+   in-process serialization queue use the same identity — forge, host and repository — so two
+   workspaces bound to the same project serialize their confirms, ticks, retries and cancels,
+   and create one task and one Worker Run.
+9. **npm publishes only from an official version tag.** A push to `main` only runs the checks;
+   a `vX.Y.Z` tag push runs the publish job, and `.github/scripts/check-version.mjs` requires
+   the tag, `package.json` and the lockfile root package version to agree before publishing.
+   The workflow filename `ci.yml` is kept so the npm Trusted Publisher configuration still
+   matches.
 8. **The plugin's own update check reads `package.json`, not `VERSION`.** The remote version
    comes from `package.json` (falling back to the tag); lockfile and registry version reads
    stay.
@@ -92,8 +116,12 @@ Issue #177 replaces this with three layers of responsibility:
 - `releaseWindowMs` and the window state machine are gone from config, the panel, code and
   docs. The durable `release_tasks` table replaces the `releases` table; old release records
   and old tags/Releases stay untouched.
-- A merge commit whose CI fails or is still pending, a taken tag or a version PR merged from
-  another branch all pause the task with a reason instead of guessing a new version.
+- A merge commit whose CI fails, is pending, has no CI result or cannot be read completely, a
+  taken or moved tag, a same-name branch PR without a creation receipt, new business commits
+  merged after the confirmed base, or a version PR merged from another branch all pause the
+  task with a reason instead of guessing a new version.
+- Cancelling a release task stops its Worker and releases the project lock, so a tag conflict
+  never pins the project's release lock forever.
 - The release path needs one more merge (the version PR) for any bump; a project with no
   version file (Go tags) gets a version PR that only follows its `AGENTS.md` release check
   (or none) before the plugin tags the merge commit.
