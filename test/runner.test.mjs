@@ -103,6 +103,7 @@ async function harness({
   const presetCalls = []
   const appended = []
   const drains = []
+  const liveAgents = new Map()
   let restricted = null
   const sandboxPolicy = {
     registerWritableRoot(session, directory) {
@@ -119,6 +120,7 @@ async function harness({
     },
     get(name) {
       if (name === 'sandboxPolicy') return sandboxPolicy
+      if (name === 'agents') return { get: id => liveAgents.get(id), list: () => [...liveAgents.values()] }
       if (name === 'permissionPresets') {
         return { set: (session, preset) => { presetCalls.push({ session, preset }) } }
       }
@@ -178,6 +180,7 @@ async function harness({
   const workerTitles = []
   const createCalls = []
   const memberCalls = []
+  const adoptCalls = []
   const host = {
     async createOwnedSession({ sessionId, title, setup, resume, cwd, previousTitle }) {
       workerTitles.push({ sessionId, title })
@@ -199,6 +202,10 @@ async function harness({
     },
     async ensureMember(workspaceId, agent) {
       memberCalls.push({ workspaceId, sessionId: String(agent.id) })
+    },
+    async adopt(agent, { title, previousTitle } = {}) {
+      adoptCalls.push({ sessionId: String(agent.id), title, previousTitle })
+      return { agent, titleApplied: false, adopted: true, dispose: async () => {} }
     },
     deliver(agent, message) {
       delivered.push(String(agent.id))
@@ -248,7 +255,8 @@ async function harness({
     cancelCauses, turnEnds, comments, forge,
     setCommentFails(next) { commentFails = next },
     setReport(next) { reportToSend = next },
-    workerTitles, createCalls, memberCalls, drains, startCalls,
+    workerTitles, createCalls, memberCalls, adoptCalls, drains, startCalls,
+    liveAgents,
     restricted: () => restricted,
     setRunCommand(next) { runCommand = next },
     setLog(next) { log = next },
@@ -573,6 +581,78 @@ test('runner: an unavailable Session falls back once before delivery and the nex
   assert.equal(next.sessionId, replacement.sessionId)
   assert.deepEqual(attempts, [[original, true], [replacement.sessionId, false], [replacement.sessionId, true]])
   assert.equal(h.delivered.length, 3)
+})
+
+test('runner: a follow-up Run borrows the host idle Agent when its Session is held open in the GUI', async () => {
+  const h = await harness()
+  const pr = await openDevelopmentPr(h)
+  const original = h.delivered[0]
+  const idleAgent = {
+    id: original,
+    status: 'idle',
+    session: { id: original, append: () => {} },
+    cancel() {},
+  }
+  h.liveAgents.set(original, idleAgent)
+  const run = await followUp(h, pr, 'pr_conflict_detected')
+  assert.equal(run.status, 'succeeded')
+  assert.equal(run.sessionId, original)
+  assert.equal(h.adoptCalls.length, 1)
+  assert.equal(h.adoptCalls[0].sessionId, original)
+  assert.equal(h.createCalls.length, 1, 'the follow-up Run never created or resumed the Session itself')
+  assert.equal(h.delivered.at(-1), original)
+  assert.equal(h.events.includes('dispose'), true, 'the host Agent is not disposed by the plugin')
+})
+
+test('runner: a Session held by a busy host Agent or another writer defers the Run without using the retry budget', async () => {
+  for (const reason of ['busy', 'owned']) {
+    const h = await harness()
+    const pr = await openDevelopmentPr(h)
+    const original = h.delivered[0]
+    let attempts = 0
+    const open = h.host.createOwnedSession
+    if (reason === 'busy') {
+      h.liveAgents.set(original, { id: original, status: 'running', session: { id: original }, cancel() {} })
+    }
+    // The host's resume rejects the second writer while its own Agent (busy)
+    // or another process holds the Session's write handle.
+    h.host.createOwnedSession = async options => {
+      attempts++
+      if (options.sessionId === original) {
+        const error = new Error(`session "${original}" is already owned by an active write handle`)
+        error.name = 'SessionAlreadyOwnedError'
+        throw error
+      }
+      return open(options)
+    }
+    const finishesBefore = h.events.filter(event => String(event).startsWith('finish:')).length
+    await h.repo.runs.put('next', { ...h.run, ticketId: pr.ticketId, runId: 'next' })
+    assert.equal(await h.runner.execute('next'), 'queued')
+    const deferred = h.repo.runOf('next')
+    assert.equal(deferred.status, 'queued')
+    assert.equal(deferred.sessionId, original)
+    assert.equal(deferred.endedAt, undefined)
+    assert.ok(Date.parse(deferred.deferredUntil) > Date.now())
+    assert.equal(attempts, 1)
+    assert.equal(h.events.filter(event => String(event).startsWith('finish:')).length, finishesBefore,
+      'a deferred Run is not finished as failed')
+    assert.equal(h.sessions.size, 0)
+    assert.equal(h.delivered.length, 1, 'no prompt was delivered to a Session someone else holds')
+
+    // The owner lets go: the queued Run is retried and succeeds.
+    h.liveAgents.delete(original)
+    h.host.createOwnedSession = async options => {
+      attempts++
+      assert.equal(options.sessionId, original)
+      assert.equal(options.resume, true)
+      return open(options)
+    }
+    const resumed = await h.runner.execute('next')
+    assert.equal(resumed, 'succeeded')
+    assert.equal(h.repo.runOf('next').sessionId, original)
+    assert.equal(h.repo.runOf('next').deferredUntil, undefined)
+    assert.equal(h.repo.runOf('next').status, 'succeeded')
+  }
 })
 
 test('runner: never revive archived Sessions, closed PRs or unrelated branches', async () => {
