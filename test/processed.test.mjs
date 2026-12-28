@@ -33,6 +33,14 @@ test('readiness: processed comment and IM reply name the issue/PR and link', () 
   assert.equal(PROCESSED_LABEL, '已处理')
 })
 
+test('readiness: processed texts carry the PR head short SHA when known so each round reads differently', () => {
+  const issue = { number: 7, title: '导出 PDF' }
+  const pr = { number: 9, url: 'https://x.test/o/r/pull/9', headSha: 'abcdef1234567890' }
+  assert.match(processedCommentText({ issue, pr }), /abcdef1/)
+  assert.match(processedReplyText({ issue, pr }), /abcdef1/)
+  assert.doesNotMatch(processedCommentText({ issue, pr: { number: 9 } }), /提交/)
+})
+
 test('readiness: the PR body gets a closing reference to its Issue exactly once', () => {
   assert.equal(withClosingReference('实现导出', 7), '实现导出\n\nCloses #7')
   assert.equal(withClosingReference('', 7), 'Closes #7')

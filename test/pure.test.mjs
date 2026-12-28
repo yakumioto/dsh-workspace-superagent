@@ -35,6 +35,18 @@ test('an Issue comment admits a new run from waiting_external, processed or need
   assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'waiting_external' }, event: comment, policy: { ...policy, allowedIdentities: ['bob'] } }).reason, 'actor-not-allowed')
 })
 
+test('an Issue edit admits a new run from processed but not from needs_human or awaiting_approval', () => {
+  const edited = {
+    kind: 'issue_edited', objectType: 'issue', number: 42, repository: 'o/r',
+    actor: 'alice', labels: ['ready-for-agent'], title: 'New title', body: 'new body',
+  }
+  assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'processed', externalState: 'open' }, event: edited, policy }).admit, true)
+  assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'needs_human' }, event: edited, policy }).reason, 'needs-human')
+  assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'awaiting_approval', externalState: 'open' }, event: edited, policy }).reason, 'awaiting-approval')
+  assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'waiting_external' }, event: edited, policy }).reason, 'ticket-not-pending')
+  assert.equal(evaluateAdmission({ ticket: { ...issueTicket, state: 'closed' }, event: edited, policy }).reason, 'closed')
+})
+
 test('admission rejects an active run, branch lock and needs_human; concurrency queues instead of denying', () => {
   assert.equal(evaluateAdmission({ ticket: issueTicket, event: labelEvent, policy, activeRun: { runId: 'r' } }).reason, 'ticket-busy')
   assert.equal(evaluateAdmission({ ticket: issueTicket, event: labelEvent, policy, branchBusy: true }).reason, 'branch-busy')
