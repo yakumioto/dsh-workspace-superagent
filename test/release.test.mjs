@@ -311,7 +311,7 @@ async function workerOpensVersionPr({ repo, forge }, taskId, { number = 41, bran
     ticketId, workspaceId: 'w1', objectType: 'pr', number, repository: 'o/r', state: 'tracking',
     externalState: 'open', labels: [], links: [], source: { kind: 'run', runId }, branch, createdAt: 't', updatedAt: 't',
   })
-  forge.state.branchPrs.push({ number, state: 'open', headRefName: branch, baseRefName: 'main', merged: false })
+  forge.state.branchPrs.push({ number, state: 'open', headRefName: branch, baseRefName: 'main', headRefOid: 'head-41', merged: false })
 }
 
 async function mergeVersionPr(forge, { number = 41, headRefName = 'release/v0.38.0', baseRefName = 'main', mergeCommitSha = 'merge-41', ...extra } = {}) {
@@ -427,9 +427,9 @@ test('task flow: an existing target tag whose commit cannot be read pauses; miss
   // A platform whose PR list carries no head/base names: ownership is proven
   // through the Run's CreatePR CallIntent, but the merge cannot be verified.
   await workerOpensVersionPr(noFacts, started2.task.taskId)
-  noFacts.forge.state.branchPrs = [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', merged: false }]
+  noFacts.forge.state.branchPrs = [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', headRefOid: 'head-41', merged: false }]
   await noFacts.manager.tick(binding)
-  noFacts.forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, mergeCommitSha: 'merge-41' })
+  noFacts.forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, mergeCommitSha: 'merge-41', headRefOid: 'head-41' })
   await noFacts.manager.tick(binding)
   const task2 = noFacts.repo.releaseTaskOf(started2.task.taskId)
   assert.equal(task2.state, 'paused')
@@ -1050,4 +1050,18 @@ test('service integration: restart reconciliation never claims a same-name branc
   } finally {
     await service.stop()
   }
+})
+
+test('regression 1b: the version PR must match the creation receipt commit; a PR whose head differs is not adopted', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+  const { repo, forge, manager } = h
+  const started = await manager.request(binding)
+  await workerOpensVersionPr(h, started.task.taskId)
+  // The same PR number now has a different head commit than the receipt.
+  forge.state.branchPrs = forge.state.branchPrs.map(pr => pr.number === 41 ? { ...pr, headRefOid: 'rewritten-head' } : pr)
+  await manager.tick(binding)
+  const task = repo.releaseTaskOf(started.task.taskId)
+  assert.equal(task.state, 'paused')
+  assert.match(task.error, /not proven to belong to this release task/)
+  assert.equal(forge.calls.tags.length, 0)
 })

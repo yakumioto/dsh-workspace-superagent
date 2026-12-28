@@ -102,7 +102,7 @@ Issue #177 replaces this with three layers of responsibility:
    the tag, `package.json` and the lockfile root package version to agree before publishing.
    The workflow filename `ci.yml` is kept so the npm Trusted Publisher configuration still
    matches.
-8. **The plugin's own update check reads `package.json`, not `VERSION`.** The remote version
+10. **The plugin's own update check reads `package.json`, not `VERSION`.** The remote version
    comes from `package.json` (falling back to the tag); lockfile and registry version reads
    stay.
 
