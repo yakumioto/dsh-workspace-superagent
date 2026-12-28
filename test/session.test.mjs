@@ -605,6 +605,63 @@ test('/new unbinds the conversation and replies; the next message starts a fresh
   assert.equal(service.repo.imConversations.get('w1|dingtalk|b1|dm|dm-c1').sessionId, created[1].id)
 })
 
+test('/release is handled by the plugin itself and answered directly, without a Session', async () => {
+  const { service, created, sent, send } = await makeService()
+  const requests = []
+  const original = service.releases.request
+  service.releases.request = async (binding) => {
+    requests.push(binding.repository)
+    return { ok: true, task: { taskId: 'release-1', targetVersion: '0.38.0', targetTag: 'v0.38.0', currentVersion: '0.37.0', versionPrBranch: 'release/v0.38.0' }, record: { taskId: 'release-1' } }
+  }
+  try {
+    await send('m1', '/release')
+    assert.ok(await waitFor(() => sent.length === 1))
+    assert.equal(requests.length, 1)
+    assert.equal(created.length, 0, 'no conversation Session is started for a release command')
+    assert.match(sent[0].text, /v0\.38\.0/)
+    assert.match(sent[0].text, /release\/v0\.38\.0/)
+    assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'done')
+
+    // /release status reports the current task without creating one.
+    service.releases.status = () => ({ taskId: 'release-1', state: 'pr_open', currentVersion: '0.37.0', targetVersion: '0.38.0', targetTag: 'v0.38.0', versionPrNumber: 41 })
+    await send('m2', '/release status')
+    assert.ok(await waitFor(() => sent.length === 2))
+    assert.match(sent[1].text, /pr_open/)
+    assert.match(sent[1].text, /#41/)
+    assert.equal(requests.length, 1)
+    assert.equal(created.length, 0)
+  } finally {
+    service.releases.request = original
+  }
+})
+
+test('/release replies with the reason when a confirm starts no release task', async () => {
+  const { service, sent, send } = await makeService()
+  service.releases.request = async () => ({ ok: false, reason: 'no-bump', currentVersion: '0.37.0', currentTag: 'v0.37.0' })
+  await send('m1', '/release')
+  assert.ok(await waitFor(() => sent.length === 1))
+  assert.match(sent[0].text, /v0\.37\.0/)
+  assert.match(sent[0].text, /没有/)
+})
+
+test('superagent_release is refused for a Worker Run and allowed for an IM conversation Session', async () => {
+  const { service, created, send, turnEnd } = await makeService()
+  await send('m1', '准备发布')
+  const session = created[0]
+  service.releases.status = () => null
+  const result = await service.tool.release({ action: 'status' }, { agent: { id: session.id } })
+  assert.deepEqual(result, { ok: true, action: 'status', task: null })
+  await assert.rejects(
+    service.tool.release({ action: 'status' }, { agent: { id: 'no-such-session' } }),
+    /superagent_release: only an IM conversation Session/,
+  )
+  await assert.rejects(
+    service.tool.release({ action: 'bogus' }, { agent: { id: session.id } }),
+    /action must be confirm, cancel, retry or status/,
+  )
+  turnEnd(session)
+})
+
 test('an archived conversation Session is replaced by a fresh one and the binding is updated', async () => {
   const first = await makeService()
   await first.send('m1', '旧问题')

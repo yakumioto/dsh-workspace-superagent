@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 jobs:
@@ -10,27 +11,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          # Full history and tags: the PR version check compares VERSION against
-          # the base branch and the latest vX.Y.Z tag (ADR 0019).
-          fetch-depth: 0
-          # On a PR, check out the PR head itself (not the synthetic merge
-          # commit) so VERSION is the PR's declaration, not a merged result.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Fetch base branch for the version check
-        if: github.event_name == 'pull_request'
-        run: |
-          git fetch --no-tags origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
-          git fetch --tags --force origin
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
+      # The version check compares package.json/package-lock.json and, on a
+      # release/vX.Y.Z PR, requires both to equal the version in the branch name.
       - run: npm run version:check
-        env:
-          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_BASE_REPO: ${{ github.repository }}
       - run: npm test
       - name: Lint
         run: npm run lint
@@ -75,7 +63,10 @@ jobs:
   publish:
     name: Publish to npm
     needs: [test, dsh-compat]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'yakumioto/dsh-workspace-superagent'
+    # Only an official vX.Y.Z tag publishes; a push to main (or a PR) only
+    # runs the checks. The version check below requires the tag, package.json
+    # and the lockfile root package to declare the same version.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'yakumioto/dsh-workspace-superagent'
     runs-on: ubuntu-latest
     concurrency:
       group: npm-publish
@@ -90,8 +81,12 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - name: Verify VERSION matches package.json
+      - name: Verify the release tag, package.json and package-lock.json agree
         run: npm run version:check
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_TYPE: tag
+          GITHUB_REF_NAME: ${{ github.ref_name }}
       # Node 24 bundles npm >= 11.5.1, which Trusted Publishing requires.
       - name: Check whether this version is already published
         id: published

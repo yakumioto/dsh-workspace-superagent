@@ -1,5 +1,7 @@
 # ADR 0015 — A release window batches merged PRs into one tag and Release
 
+> **Superseded (2026-12-28, issue #177):** the release window (`releaseWindowMs`) and the `VERSION`-declared per-PR bump are removed; releases are IM-confirmed tasks started by a user message and computed from the latest tag to the latest base commit. See ADR 0030.
+
 Date: 2026-12-22 · Status: accepted · Stage: release flow redesign (issue #73);
 amended by issue #82 (version sync PR)
 Amended: 2026-12-22 (issue #88 — an unbumped `VERSION` is not a patch bump; the window targets

@@ -1,5 +1,7 @@
 # ADR 0019 — Auto base sync for open PRs and the version-bump gate
 
+> **Amended (2026-12-28, issue #177):** the version-bump gate (the pre-merge version check, `pr_version_missing` and the CI bump requirement) is removed; auto base sync stays. See ADR 0030.
+
 Date: 2026-12-23 · Status: accepted · Stage: parallel PR base sync and version gate (issue #98)
 
 Amends: ADR 0011 (the pre-merge version check also compares the base branch `VERSION`),

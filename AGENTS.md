@@ -85,3 +85,11 @@ scope, simplicity, and consistency with the glossary and ADRs. Update
 docs alongside code only when warranted. Report verification results,
 skipped checks, and remaining limitations.
 
+
+## Release
+
+- Do not change the project version during ordinary development. Update versions only when preparing a release.
+- Use the exact target version supplied by the release task (from the release branch `release/vX.Y.Z`); never calculate or change it.
+- Run `npm version <version> --no-git-tag-version` to update `package.json` and `package-lock.json` to that version, keeping both consistent.
+- Run `npm run check` before submitting the release PR.
+- Never create Git tags or publish packages manually; SuperAgent creates the tag and Release after the release PR is merged.

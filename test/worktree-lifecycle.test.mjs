@@ -205,6 +205,38 @@ test('a dirty unpublished worktree is never reclaimed', async () => {
   }
 })
 
+test('commitsSince reads the commits after the tag up to the fetched base commit and fails closed on an unresolved tag', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    await git(fixture.workspace, 'tag', 'v0.1.0')
+    const tagSha = await git(fixture.workspace, 'rev-parse', 'v0.1.0')
+    await fixture.advance('v2')
+    await fixture.advance('v3')
+    const read = await manager.commitsSince(binding, { sinceSha: tagSha, sinceTag: 'v0.1.0' })
+    assert.equal(read.ok, true)
+    assert.equal(read.commits.length, 2)
+    const messages = read.commits.map(commit => commit.message)
+    assert.ok(messages.some(message => /update v2/.test(message)))
+    assert.ok(messages.some(message => /update v3/.test(message)))
+    assert.ok(read.commits.every(commit => /^[0-9a-f]{40}$/.test(commit.sha)))
+    assert.equal(read.baseCommit, read.commits[0].sha, 'git log lists the newest commit first')
+
+    // A tag commit not present locally is resolved from its tag name instead.
+    const viaTag = await manager.commitsSince(binding, { sinceSha: 'f'.repeat(40), sinceTag: 'v0.1.0' })
+    assert.equal(viaTag.ok, true)
+    assert.equal(viaTag.commits.length, 2)
+    // Neither the SHA nor the tag resolves: a failure, never a whole-history guess.
+    const missing = await manager.commitsSince(binding, { sinceSha: 'f'.repeat(40), sinceTag: 'v9.9.9' })
+    assert.equal(missing.ok, false)
+    assert.match(missing.error, /cannot resolve the latest release tag/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test('a closed release version PR reclaims the release worktree; an open one keeps it', async () => {
   const fixture = await makeFixture()
   try {
@@ -228,11 +260,12 @@ test('a closed release version PR reclaims the release worktree; an open one kee
     await repo.tickets.put(prTicketId, {
       ...repo.tickets.get(prTicketId), state: 'closed', externalState: 'closed',
     })
-    // A release record still in flight does not hold the tree once its PR is
+    // A release task still in flight does not hold the tree once its PR is
     // closed: the retry tick starts a fresh Run that recreates it.
-    await repo.releases.put('release:1', {
-      releaseId: 'release:1', workspaceId: binding.workspaceId, state: 'version_pr',
-      versionPrBranch: branch, items: [],
+    await repo.releaseTasks.put('release:1', {
+      taskId: 'release:1', workspaceId: binding.workspaceId, repository: 'o/r', baseBranch: 'main',
+      state: 'pr_open', currentVersion: '0.16.0', targetVersion: '0.17.0', targetTag: 'v0.17.0',
+      versionPrBranch: branch, createdAt: 't', updatedAt: 't',
     })
     outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
     assert.equal(outcome.state, 'reclaimed')
@@ -262,8 +295,7 @@ test('an unmerged-closed issue worktree and a legacy no_release release worktree
     assert.equal(issueOutcome.state, 'reclaimed')
     assert.ok(!(await worktreesInMain(fixture)).includes(issueTree.path))
 
-    // Legacy shape: a release tree from a window that closed as no_release
-    // whose version PR was closed unmerged.
+    // A release tree whose version PR was closed unmerged (no task in flight).
     const releaseBranch = 'release/v0.16.1'
     const releaseTicket = {
       ticketId: `${binding.workspaceId}|release:pr:86`, objectType: 'pr', number: 0, repository: 'o/r',
@@ -274,9 +306,6 @@ test('an unmerged-closed issue worktree and a legacy no_release release worktree
     await repo.tickets.put(releasePrId, {
       ticketId: releasePrId, workspaceId: binding.workspaceId, objectType: 'pr', number: 87, repository: 'o/r',
       state: 'closed', externalState: 'closed', branch: releaseBranch, labels: [], links: [], updatedAt: 't',
-    })
-    await repo.releases.put('release:legacy', {
-      releaseId: 'release:legacy', workspaceId: binding.workspaceId, state: 'no_release', items: [],
     })
     const releaseOutcome = await manager.evaluateReclaim(binding, repo.worktrees.get(releaseTree.worktreeId))
     assert.equal(releaseOutcome.state, 'reclaimed')
@@ -503,6 +532,173 @@ test('a task worktree is kept while its task PR is open and reclaimed once it is
     await repo.tickets.put(prTicketId, { ...repo.tickets.get(prTicketId), state: 'closed', externalState: 'merged' })
     outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
     assert.equal(outcome.state, 'reclaimed')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('mergedBaseCommits reads only the base-branch commits that landed after the confirmed base, and fails closed', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    // A release branch cut from the frozen base commit with one version commit.
+    const base = await git(fixture.workspace, 'rev-parse', 'origin/main')
+    const branch = 'release/v0.18.0'
+    await git(fixture.workspace, 'checkout', '-q', '-b', branch, base)
+    await writeFile(join(fixture.workspace, 'version.txt'), '0.18.0\n')
+    await git(fixture.workspace, 'add', 'version.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'chore(release): 0.18.0')
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await git(fixture.workspace, 'merge', '--no-ff', '-q', '-m', "Merge branch 'release/v0.18.0'", branch)
+    const mergeSha = await git(fixture.workspace, 'rev-parse', 'HEAD')
+
+    // The version PR's own commit is not a base-branch advance.
+    const read = await manager.mergedBaseCommits(binding, { base, merge: mergeSha })
+    assert.equal(read.ok, true, read.error)
+    assert.deepEqual(read.commits, [], 'the version PR commits are not base-branch advances')
+
+    // Main advanced after the confirm, then a fresh release branch off the
+    // confirmed base is merged: the base-branch commit is reported while the
+    // version branch's own commit is not.
+    await writeFile(join(fixture.workspace, 'api.txt'), 'breaking\n')
+    await git(fixture.workspace, 'add', 'api.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'feat!: breaking change on main')
+    const moved = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    await git(fixture.workspace, 'checkout', '-q', '-b', 'release/v0.19.0', base)
+    await writeFile(join(fixture.workspace, 'version19.txt'), '0.19.0\n')
+    await git(fixture.workspace, 'add', 'version19.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'chore(release): 0.19.0')
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await git(fixture.workspace, 'merge', '--no-ff', '-q', '-m', "Merge branch 'release/v0.19.0'", 'release/v0.19.0')
+    const merge2 = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const read2 = await manager.mergedBaseCommits(binding, { base, merge: merge2 })
+    assert.equal(read2.ok, true, read2.error)
+    assert.ok(read2.commits.some(commit => commit.sha === moved), 'a base-branch commit after the confirm is reported')
+    // The first version merge is itself a base-branch commit after the older
+    // frozen base; the version branch's own commit is still excluded.
+    assert.ok(read2.commits.some(commit => commit.sha === mergeSha), 'an earlier merge on the base branch is reported')
+    assert.ok(read2.commits.every(commit => /^[0-9a-f]{40}$/.test(commit.sha)))
+
+    // A base commit that is not an ancestor (history rewritten) fails closed.
+    const other = await git(fixture.workspace, 'commit-tree', '-m', 'unrelated', `${base}^{tree}`)
+    const unrelated = await manager.mergedBaseCommits(binding, { base: other, merge: mergeSha })
+    assert.equal(unrelated.ok, false)
+    assert.match(unrelated.error, /not an ancestor/)
+
+    const missing = await manager.mergedBaseCommits(binding, { base, merge: 'f'.repeat(40) })
+    assert.equal(missing.ok, false)
+    assert.match(missing.error, /cannot resolve the commit range/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('mergedBaseCommits detects base-branch advances across normal, squash and rebase merges, and accepts an unchanged baseline', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const base = await git(fixture.workspace, 'rev-parse', 'origin/main')
+    const makeVersionCommit = async (branch, file, text, from = base) => {
+      await git(fixture.workspace, 'checkout', '-q', '-b', branch, from)
+      await writeFile(join(fixture.workspace, file), text)
+      await git(fixture.workspace, 'add', file)
+      await git(fixture.workspace, 'commit', '-q', '-m', 'chore(release): version')
+      return await git(fixture.workspace, 'rev-parse', 'HEAD')
+    }
+    const mergeBusinessBranch = async () => {
+      await git(fixture.workspace, 'checkout', '-q', 'main')
+      await git(fixture.workspace, 'checkout', '-q', '-b', 'business', base)
+      await writeFile(join(fixture.workspace, 'api.txt'), 'removed\n')
+      await git(fixture.workspace, 'add', 'api.txt')
+      await git(fixture.workspace, 'commit', '-q', '-m', 'feat!: remove API')
+      await git(fixture.workspace, 'checkout', '-q', 'main')
+      await git(fixture.workspace, 'merge', '--no-ff', '-q', '-m', "Merge branch 'business'", 'business')
+      return await git(fixture.workspace, 'rev-parse', 'HEAD')
+    }
+
+    // Normal merge, base unchanged: the version PR alone is in range.
+    const v1 = await makeVersionCommit('release/v0.18.0', 'version1.txt', '0.18.0\n')
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await writeFile(join(fixture.workspace, 'base.txt'), 'base\n')
+    await git(fixture.workspace, 'add', 'base.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'chore: note')
+    // (main advanced by one commit after the base; redo the scenario with a fresh base)
+    const freshBase = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const v2 = await makeVersionCommit('release/v0.19.0', 'version2.txt', '0.19.0\n', freshBase)
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await git(fixture.workspace, 'merge', '--no-ff', '-q', '-m', "Merge branch 'release/v0.19.0'", 'release/v0.19.0')
+    const normal = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const ok = await manager.mergedBaseCommits(binding, { base: freshBase, merge: normal, head: v2 })
+    assert.equal(ok.ok, true, ok.error)
+    assert.deepEqual(ok.commits, [], 'an unchanged baseline accepts the normal merge')
+    assert.notEqual(v1, v2)
+
+    // Normal merge after a business branch landed on main: the business
+    // commits (and their merge commit) are reported.
+    const v3 = await makeVersionCommit('release/v0.20.0', 'version3.txt', '0.20.0\n', freshBase)
+    await mergeBusinessBranch()
+    await git(fixture.workspace, 'merge', '--no-ff', '-q', '-m', "Merge branch 'release/v0.20.0'", 'release/v0.20.0')
+    const normalAdvanced = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const normalRead = await manager.mergedBaseCommits(binding, { base: freshBase, merge: normalAdvanced, head: v3 })
+    assert.equal(normalRead.ok, true, normalRead.error)
+    assert.ok(normalRead.commits.some(commit => /remove API/.test(commit.message)), 'the business branch commit is reported')
+    assert.ok(normalRead.commits.some(commit => commit.message.includes('business')), 'the merge commit is reported')
+
+    // Squash merge with an advanced base reports the base-branch commit.
+    const v4 = await makeVersionCommit('release/v0.21.0', 'version4.txt', '0.21.0\n', freshBase)
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await writeFile(join(fixture.workspace, 'other.txt'), 'other\n')
+    await git(fixture.workspace, 'add', 'other.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'fix: base advance')
+    await git(fixture.workspace, 'merge', '--squash', '-q', 'release/v0.21.0')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'chore(release): squash version PR')
+    const squashAdvanced = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const squashRead = await manager.mergedBaseCommits(binding, { base: freshBase, merge: squashAdvanced, head: v4 })
+    assert.equal(squashRead.ok, true, squashRead.error)
+    assert.ok(squashRead.commits.some(commit => /base advance/.test(commit.message)), 'the base-branch commit before the squash is reported')
+
+    // Squash merge on an unchanged baseline passes the tree check.
+    const squashBase = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const v5 = await makeVersionCommit('release/v0.22.0', 'version5.txt', '0.22.0\n', squashBase)
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await git(fixture.workspace, 'merge', '--squash', '-q', 'release/v0.22.0')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'chore(release): squash version PR')
+    const squashOk = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const squashUnchanged = await manager.mergedBaseCommits(binding, { base: squashBase, merge: squashOk, head: v5 })
+    assert.equal(squashUnchanged.ok, true, squashUnchanged.error)
+    assert.deepEqual(squashUnchanged.commits, [], 'a squash merge on the frozen base is accepted')
+
+    // Rebase merge: the replayed commit is verified against the authorized PR
+    // head tree; a base-branch commit before the rebase is reported.
+    const rebaseBase = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    await makeVersionCommit('release/v0.23.0', 'version6.txt', '0.23.0\n', rebaseBase)
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await writeFile(join(fixture.workspace, 'rebase.txt'), 'rebase\n')
+    await git(fixture.workspace, 'add', 'rebase.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'refactor: base before rebase')
+    await git(fixture.workspace, 'checkout', '-q', 'release/v0.23.0')
+    await git(fixture.workspace, 'rebase', '-q', 'main')
+    const rebasedHeads = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await git(fixture.workspace, 'merge', '--ff-only', '-q', 'release/v0.23.0')
+    const rebaseAdvanced = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const rebaseRead = await manager.mergedBaseCommits(binding, { base: rebaseBase, merge: rebaseAdvanced, head: rebasedHeads })
+    assert.equal(rebaseRead.ok, true, rebaseRead.error)
+    assert.ok(rebaseRead.commits.some(commit => /base before rebase/.test(commit.message)), 'the base-branch commit before the rebase is reported')
+
+    // Rebase merge on an unchanged baseline (replayed commit, new SHA).
+    const rebaseOkBase = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const v7 = await makeVersionCommit('release/v0.24.0', 'version7.txt', '0.24.0\n', rebaseOkBase)
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await git(fixture.workspace, 'cherry-pick', v7)
+    const cherryPick = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const rebaseOk = await manager.mergedBaseCommits(binding, { base: rebaseOkBase, merge: cherryPick, head: v7 })
+    assert.equal(rebaseOk.ok, true, rebaseOk.error)
+    assert.deepEqual(rebaseOk.commits, [], 'a rebased commit matching the PR head tree is accepted')
   } finally {
     await fixture.cleanup()
   }

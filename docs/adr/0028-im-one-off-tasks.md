@@ -60,7 +60,7 @@ binding.
 
 A task PR is recorded with `source.kind = 'task'`; it is not an internal
 development PR of that workspace, so it triggers no release, base sync,
-conflict repair, review, review trigger or VERSION check. Its worktree is
+conflict repair, review, review trigger or release task. Its worktree is
 reclaimed after the PR is merged or closed, or after the retention window when
 there is no PR.
 

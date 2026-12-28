@@ -37,7 +37,7 @@ const binding = {
 async function harness({
   purpose = 'work', proxy, sessionTimeoutMs, cancelGraceMs,
   holdTurn = false, cancelEmits = false, disposeOnDeliver = false, baseSync = null,
-  archivedSessionId = null, taskRepository = 'o/r',
+  archivedSessionId = null, taskRepository = 'o/r', forgeExtra = {},
   report = { status: 'succeeded', summary: 'done' }, reviewHead = 'sha-1',
 } = {}) {
   const repo = createRepo(memoryDomain())
@@ -63,13 +63,15 @@ async function harness({
     }
     : null
   if (taskRecord) await repo.tasks.put(taskRecord.taskId, taskRecord)
+  const releaseRoot = 'release-task-1'
   const releaseRecord = release
     ? {
-      releaseId: 'release:w1:o/r:pr:1', workspaceId: 'w1', repository: 'o/r', state: 'version_pr',
-      version: '0.15.0', tag: 'v0.15.0', items: [], createdAt: 't', updatedAt: 't',
+      taskId: releaseRoot, workspaceId: 'w1', repository: 'o/r', baseBranch: 'main', state: 'preparing',
+      currentVersion: '0.14.0', targetVersion: '0.15.0', targetTag: 'v0.15.0',
+      versionPrBranch: 'release/v0.15.0', createdAt: 't', updatedAt: 't',
     }
     : null
-  if (releaseRecord) await repo.releases.put(releaseRecord.releaseId, releaseRecord)
+  if (releaseRecord) await repo.releaseTasks.put(releaseRecord.taskId, releaseRecord)
   const ticket = release || task
     ? null
     : review
@@ -87,11 +89,11 @@ async function harness({
   const taskRunId = 'run-1'
   const run = {
     runId: 'run-1', workspaceId: 'w1',
-    ticketId: task ? `task:${taskRunId}` : release ? `release:${releaseRecord.releaseId}` : ticket.ticketId,
+    ticketId: task ? `task:${taskRunId}` : release ? `release:${releaseRecord.taskId}` : ticket.ticketId,
     triggerEventIds: [],
     sessionId: '', status: 'queued', purpose, startedAt: 't',
     ...(task ? { taskId: taskRecord.taskId, branch: taskBranchFor(taskRecord.taskId) } : {}),
-    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/v0.15.0', releaseId: releaseRecord.releaseId } : triage ? {} : (!task ? { branch: 'agent/issue-1' } : {})),
+    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/v0.15.0', releaseTaskId: releaseRecord.taskId } : triage ? {} : (!task ? { branch: 'agent/issue-1' } : {})),
   }
   await repo.runs.put(run.runId, run)
 
@@ -154,8 +156,8 @@ async function harness({
   }
   const worktreeCalls = []
   const worktrees = {
-    ensure: async (binding_, ticket_, branch) => {
-      worktreeCalls.push({ branch, ticketId: ticket_?.ticketId })
+    ensure: async (binding_, ticket_, branch, baseCommit) => {
+      worktreeCalls.push({ branch, ticketId: ticket_?.ticketId, baseCommit })
       return {
       worktreeId: 'w1|agent/issue-1', path: '/repo/.worktrees/issue-1',
       baseCommit: baseSync?.commit ?? 'base-1',
@@ -243,6 +245,7 @@ async function harness({
       comments.push({ repository, number, body, ...(options ?? {}) })
       return posted
     },
+    ...forgeExtra,
   }
   runner = createRunner({
     ctx, repo, host, worktrees, forge, run: (argv, options) => runCommand(argv, options),
@@ -266,17 +269,19 @@ async function harness({
   }
 }
 
-test('runner: a release version sync Run uses a synthetic release Ticket and the release prompt', async () => {
+test('runner: a release version PR Run uses a synthetic release Ticket and the release prompt', async () => {
   const h = await harness({ purpose: 'release' })
   const status = await h.runner.execute(h.run.runId)
   assert.equal(status, 'succeeded')
   const prompt = h.deliveredPrompts[0]
-  assert.match(prompt, /Release version sync/)
-  assert.match(prompt, /release window release:w1:o\/r:pr:1/)
-  assert.match(prompt, /target version 0\.15\.0 \(tag v0\.15\.0\)/)
-  assert.match(prompt, /package\.json/)
+  assert.match(prompt, /## Release task/)
+  assert.match(prompt, /Release current version: 0\.14\.0/)
+  assert.match(prompt, /Target version: 0\.15\.0/)
+  assert.match(prompt, /Target tag: v0\.15\.0/)
+  assert.match(prompt, /AGENTS\.md/)
   assert.match(prompt, /release\/v0\.15\.0/)
-  assert.equal(h.workerTitles[0].title, `版本 · v0.15.0 · 版本同步 · ${shortHash('run-1', 4)}`)
+  assert.match(prompt, /Do not create a tag or Release/)
+  assert.equal(h.workerTitles[0].title, `版本 · v0.15.0 · 发布版本 PR · ${shortHash('run-1', 4)}`)
 })
 
 test('runner: a task Run works in the conversation\'s workspace on its own branch and reports with the task prompt', async () => {
@@ -553,7 +558,7 @@ test('runner: internal PR repairs and Issue follow-ups reuse the original Sessio
   const h = await harness()
   const pr = await openDevelopmentPr(h)
   const original = h.repo.runOf(h.run.runId)
-  for (const kind of ['pr_conflict_detected', 'pr_check_failed', 'pr_review_submitted', 'issue_commented', 'pr_base_sync', 'pr_version_missing']) {
+  for (const kind of ['pr_conflict_detected', 'pr_check_failed', 'pr_review_submitted', 'issue_commented', 'pr_base_sync']) {
     const run = await followUp(h, kind === 'issue_commented' ? h.ticket : pr, kind)
     assert.equal(run.sessionId, original.sessionId, kind)
     assert.equal(run.worktreeId, original.worktreeId)
@@ -902,4 +907,150 @@ test('runner: a triage Run is capped at 10 minutes (or the configured timeout wh
   const work = await harness({ purpose: 'work' })
   await work.runner.execute(work.run.runId)
   assert.equal(work.startCalls[0].timeoutMs, 24 * 60 * 60 * 1000)
+})
+
+
+// ---- issue #177 review: cancellation and frozen base commit ----
+
+test('runner: a release Run worktree is cut from the release task base commit', async () => {
+  const h = await harness({ purpose: 'release' })
+  await h.repo.releaseTasks.put('release-task-1', { ...h.repo.releaseTasks.get('release-task-1'), baseCommit: 'frozen-base-1' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.equal(h.worktreeCalls[0].baseCommit, 'frozen-base-1')
+})
+
+test('runner: a cancelled release task never starts its queued Worker Run', async () => {
+  const h = await harness({ purpose: 'release' })
+  await h.repo.releaseTasks.put('release-task-1', { ...h.repo.releaseTasks.get('release-task-1'), state: 'cancelled' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'cancelled')
+  assert.equal(h.repo.runOf('run-1').status, 'cancelled')
+  assert.equal(h.delivered.length, 0, 'no prompt is delivered to a cancelled release Worker')
+})
+
+test('runner: a release Run that is cancelled while running aborts the turn and refuses push/PR', async () => {
+  const h = await harness({ purpose: 'release', holdTurn: true })
+  const started = h.runner.execute(h.run.runId)
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  const sessionId = h.delivered[0]
+  await h.repo.releaseTasks.put('release-task-1', { ...h.repo.releaseTasks.get('release-task-1'), state: 'cancelled' })
+  // While the Run is still active on the Session, the worker tools re-check the task.
+  await assert.rejects(() => h.runner.pushFromWorker(sessionId), /release task was cancelled/)
+  await assert.rejects(() => h.runner.createPrFromWorker(sessionId, { title: 'T', body: 'B', base: 'main' }), /release task was cancelled/)
+  assert.equal(h.runCalls.filter(call => call.argv[0] === 'git' && call.argv[1] === 'push').length, 0)
+  // A cancellation recorded while the turn is live also aborts the Worker.
+  h.ctx.emit('session/event', { id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+  assert.equal(await started, 'cancelled')
+})
+
+// ---- issue #177 review: PR creation claims only what matches the intent ----
+
+test('runner: createPr refuses a same-name branch PR that does not match the Run head, and records the receipt fields', async () => {
+  const prs = [{ number: 77, url: 'u77', state: 'open', headRefName: 'release/v0.15.0', baseRefName: 'main', headRefOid: 'someone-else' }]
+  const pushes = []
+  const h = await harness({
+    purpose: 'release', holdTurn: true,
+    forgeExtra: {
+      async findPrForBranch() { return prs },
+      async createPr(repo, input) { pushes.push(input); return { number: 78, url: 'u78', headSha: 'run-head' } },
+    },
+  })
+  // The worktree HEAD is the commit this Run intends to open the PR for.
+  h.setRunCommand(async (argv) => {
+    if (argv.join(' ') === 'git rev-parse HEAD') return { code: 0, stdout: 'run-head\n', stderr: '' }
+    return { code: 0, stdout: '', stderr: '' }
+  })
+  const started = h.runner.execute(h.run.runId)
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  const sessionId = h.delivered[0]
+  // The existing same-name PR has another head: the Run refuses to claim it.
+  await assert.rejects(() => h.runner.createPrFromWorker(sessionId, { title: 'T', body: 'B', base: 'main' }), /does not match this Run's creation intent/)
+  const call = [...h.repo.calls.entries()].map(([, c]) => c).find(c => c.toolName === 'superagent_create_pr')
+  assert.equal(call.status, 'unknown')
+  assert.equal(call.receipt, undefined)
+  h.ctx.emit('session/event', { id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await started
+})
+
+test('runner: a created PR receipt carries the repository, branch, base and head', async () => {
+  const created = []
+  const h = await harness({
+    purpose: 'release', holdTurn: true,
+    forgeExtra: {
+      async findPrForBranch() { return [] },
+      async createPr(repo, input) { created.push(input); return { number: 78, url: 'u78', headSha: 'run-head' } },
+    },
+  })
+  await h.repo.worktrees.put('w1|agent/issue-1', { worktreeId: 'w1|agent/issue-1', path: '/repo/.worktrees/issue-1', state: 'active' })
+  h.setRunCommand(async (argv) => {
+    if (argv.join(' ') === 'git rev-parse HEAD') return { code: 0, stdout: 'run-head\n', stderr: '' }
+    return { code: 0, stdout: '', stderr: '' }
+  })
+  const started = h.runner.execute(h.run.runId)
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  const result = await h.runner.createPrFromWorker(h.delivered[0], { title: 'T', body: 'B', base: 'main' })
+  assert.equal(result.number, 78)
+  const call = h.repo.calls.get(`pr:${h.run.runId}:${shortHash('release/v0.15.0' + 'T')}`)
+  assert.equal(call.status, 'confirmed')
+  assert.deepEqual(
+    { repository: call.receipt.repository, branch: call.receipt.branch, base: call.receipt.base, headSha: call.receipt.headSha },
+    { repository: 'o/r', branch: 'release/v0.15.0', base: 'main', headSha: 'run-head' },
+  )
+  assert.equal(call.expectedExternal.repository, 'o/r', 'the intent records the repository')
+  assert.equal(call.expectedExternal.base, 'main')
+  assert.equal(call.expectedExternal.headSha, 'run-head')
+  const prTicket = h.repo.tickets.get('w1|o/r|pr|78')
+  assert.equal(prTicket.source.kind, 'release', 'a release PR ticket is never an internal development PR')
+  h.ctx.emit('session/event', { id: h.delivered[0] }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await started
+})
+
+// ---- issue #177 second review: authorized repair pushes and repair Runs ----
+
+test('runner: a release Run push records the task-authorized head; a repair Run reuses the existing version PR and never opens a second one', async () => {
+  const h = await harness({ purpose: 'release', holdTurn: true, forgeExtra: {
+    async findPrForBranch() { return [] },
+    async viewPr() { return { number: 41, url: 'u41', state: 'OPEN', headRefName: 'release/v0.15.0', baseRefName: 'main', headRefOid: 'head-42' } },
+    async createPr() { throw new Error('a repair Run must not create a second PR') },
+  } })
+  h.setRunCommand(async (argv) => {
+    const command = argv.join(' ')
+    if (command === 'git rev-parse HEAD') return { code: 0, stdout: 'head-42\n', stderr: '' }
+    if (command === 'git rev-parse --path-format=absolute --git-common-dir') return { code: 0, stdout: '/repo/.git\n', stderr: '' }
+    return { code: 0, stdout: '', stderr: '' }
+  })
+  await h.repo.worktrees.put('w1|agent/issue-1', { worktreeId: 'w1|agent/issue-1', workspaceId: 'w1', path: '/repo/.worktrees/issue-1', branch: 'release/v0.15.0', state: 'active' })
+  const started = h.runner.execute(h.run.runId)
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  const sessionId = h.delivered[0]
+  // A release-task Run's push is recorded on the task as its authorized head.
+  await h.runner.pushFromWorker(sessionId)
+  let release = h.repo.releaseTasks.get('release-task-1')
+  assert.equal(release.versionPrAuthorizedHead, 'head-42')
+  // A repair Run (the same task's next Run) reuses the existing PR.
+  await h.repo.runs.put('run-1', { ...h.repo.runs.get('run-1'), repair: true })
+  await h.repo.releaseTasks.put('release-task-1', { ...h.repo.releaseTasks.get('release-task-1'), versionPrNumber: 41, versionPrHeadSha: 'head-41' })
+  const create = await h.runner.createPrFromWorker(sessionId, { title: 'T', body: 'B', base: 'main' })
+  assert.equal(create.number, 41, 'the repair Run returns the existing version PR')
+  assert.equal(h.repo.releaseTasks.get('release-task-1').versionPrAuthorizedHead, 'head-42')
+  h.ctx.emit('session/event', { id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await started
+})
+
+test('runner: a repair Run with no open version PR refuses to create one', async () => {
+  const h = await harness({ purpose: 'release', holdTurn: true, forgeExtra: {
+    async findPrForBranch() { return [] },
+    async viewPr() { return { number: 41, state: 'MERGED', merged: true } },
+  } })
+  h.repo.runs.put('run-1', { ...h.repo.runs.get('run-1'), repair: true })
+  await h.repo.releaseTasks.put('release-task-1', { ...h.repo.releaseTasks.get('release-task-1'), versionPrNumber: 41, versionPrHeadSha: 'head-41' })
+  const started = h.runner.execute(h.run.runId)
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  await assert.rejects(
+    () => h.runner.createPrFromWorker(h.delivered[0], { title: 'T', body: 'B', base: 'main' }),
+    /is not open/,
+  )
+  h.ctx.emit('session/event', { id: h.delivered[0] }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await started
 })

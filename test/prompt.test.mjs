@@ -58,13 +58,35 @@ test('worker prompt includes the latest Issue comments, not only the triggering 
   assert.match(prompt, /bob.*second suggestion/)
 })
 
-test('default worker prompt carries the release version rule (editable configuration)', () => {
-  assert.match(DEFAULT_PROMPTS.worker, /VERSION/)
-  assert.doesNotMatch(DEFAULT_PROMPTS.worker, /package\.json/)
-  assert.match(DEFAULT_PROMPTS.worker, /vX\.Y\.Z/)
-  assert.match(DEFAULT_PROMPTS.worker, /after a human merges/)
+test('default worker prompt leaves version changes to release tasks', () => {
+  assert.doesNotMatch(DEFAULT_PROMPTS.worker, /VERSION/)
+  assert.match(DEFAULT_PROMPTS.worker, /Do not change project version declarations during ordinary development/)
+  assert.match(DEFAULT_PROMPTS.worker, /release task/)
   const prompt = workerPrompt({ binding: { project: { repository: 'o/r' }, policy: { baseBranch: 'main', release: false } } })
-  assert.match(prompt, /VERSION/) // prompts are configuration, not gated on policy
+  assert.match(prompt, /release task/) // prompts are configuration, not gated on policy
+})
+
+test('release prompt carries the frozen target, the AGENTS.md instruction and the no-tag rule', () => {
+  const release = { taskId: 'release-1', currentVersion: '0.37.0', targetVersion: '0.38.0', targetTag: 'v0.38.0', currentTag: 'v0.37.0' }
+  const prompt = workerPrompt({ release })
+  assert.match(prompt, /Release current version: 0\.37\.0/)
+  assert.match(prompt, /Target version: 0\.38\.0/)
+  assert.match(prompt, /Target tag: v0\.38\.0/)
+  assert.match(prompt, /AGENTS\.md/)
+  assert.match(prompt, /Do not calculate or change the target version/)
+  assert.match(prompt, /Do not create a tag or Release/)
+  assert.match(DEFAULT_PROMPTS.release, /AGENTS\.md/)
+  assert.doesNotMatch(DEFAULT_PROMPTS.release, /VERSION/)
+  const unmatched = workerPrompt({ release, prompts: { release: 'RELEASE {repository} {baseBranch} {branch}' } })
+  assert.match(unmatched, /RELEASE o\/r main agent\/issue-1/)
+
+  // A repair Run repairs the existing version PR and never opens a new one;
+  // an ordinary version PR Run opens the PR.
+  const repair = workerPrompt({ release: { ...release, versionPrNumber: 41 }, releaseRepair: true })
+  assert.match(repair, /repairs the failing CI of the existing version PR #41/)
+  assert.match(repair, /superagent_push/)
+  assert.match(repair, /Do not open a new PR/)
+  assert.doesNotMatch(prompt, /Do not open a new PR/)
 })
 
 test('review prompt uses the configured review template; empty prompt falls back to the default', () => {

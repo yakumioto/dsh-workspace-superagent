@@ -19,7 +19,7 @@
 
 ## 安装
 
-插件发布在 npm，包名 `@yakumioto/dsh-workspace-superagent`；发布版本与仓库顶层 `VERSION` 文件一致，对应 `vX.Y.Z` tag 和 GitHub Release。使用 DSH CLI 将其安装到 DSH profile：
+插件发布在 npm，包名 `@yakumioto/dsh-workspace-superagent`；已发布版本以最新 `vX.Y.Z` Git tag 为准，对应 GitHub Release 与 `package.json` 的版本。使用 DSH CLI 将其安装到 DSH profile：
 
 ```
 dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
@@ -35,7 +35,7 @@ profile 会以包名 `@yakumioto/dsh-workspace-superagent` 记录一个 npm 依�
 
 `package.json` 的 `engines.dsh` 声明支持的 DSH 宿主范围为 `>=0.3.0-rc.1 <0.5.0-0`；0.3.0 之前的宿主已不再支持，因为客户端页面使用 DSH 的客户端 UI primitives（从 0.2.3-alpha.3 起才作为客户端模块提供，见 ADR 0027）。DSH 在安装和加载插件时按含预发布版本的语义化版本比较校验该范围，不满足的宿主会拒绝加载。声明了 `engines.dsh` 后，DSH 只依据该范围判断兼容性，忽略 `peerDependencies` 中的 `@deepseek-ai/dsh-*` 项；`@deepseek-ai/schemastery` 的 peer 声明不受影响。
 
-也可以从 GitHub 源码安装（始终取默认分支最新提交；版本与 `VERSION` 一致，但更新列表显示 commit hash 而不是版本号）：
+也可以从 GitHub 源码安装（始终取默认分支最新提交；版本来自由该提交的 `package.json` 或 tag，但更新列表显示 commit hash 而不是版本号）：
 
 ```
 dsh plugin --profile web add github:yakumioto/dsh-workspace-superagent
@@ -106,8 +106,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
         approveExternalIssues: true            # 默认开启：外部作者的 Issue 先只读分诊并等待面板批准
         maxAwaitingApproval: 20                # 待审批 Issue 达到上限后不再启动新的分诊 Run（0 = 不限制）
         reclaimWorktrees: true                 # 回收已交付且干净的 worktree
-        release: true                          # 合并后打 tag 并创建 GitHub Release（默认开启）
-        releaseWindowMs: 300000                # 发布窗口：收集合并后统一发布的时长（默认 5 分钟）
+        release: true                          # 允许用户在 IM 中确认发布（默认开启）
         model: { provider: ..., model: ... }   # 可选的临时 Session 模型覆盖
         bot:
           botId: my-dingtalk-bot
@@ -119,7 +118,7 @@ DSH 插件页的更新动作只覆盖 registry 包和 commit 固定的 Git 副�
 
 工作区的平台 API 地址由 `host` 按 forge 自动推导，配置页不再提供「API 地址」输入：GitLab 为 `<host>/api/v4`、Gitea 为 `<host>/api/v1`、Gitee 为 `<host>/api/v5`（GitHub 走 `gh`，不需要）。`host` 可写 `git.example.com`、`http://10.190.128.13/`、`git.example.com:8080` 或带子路径的 `http://x/gitlab`：协议按 `host` 自带的 `http://`/`https://`（缺省 `https`），尾斜杠会被去掉，端口与子路径保留，因此 `http://10.190.128.13/` 推导为 `http://10.190.128.13/api/v4`，`http://x/gitlab` 推导为 `http://x/gitlab/api/v4`；保存时 `host` 会被规范化（去掉尾斜杠、保留 scheme 与子路径），非法写法（如 `ftp://x`、带空格或查询串）会在字段上报错。旧配置里写过的 `apiUrl` 仅作兼容保留并继续优先于推导值（用于反向代理等自定义入口），面板不会改写或丢弃它；留空即使用推导值。
 
-工作区的 `sessionTimeoutMs` 是插件 Session 的统一轮次超时（默认 24 小时）；所有 Session 无论由 IM 消息、Issue/PR 事件、review 还是 release 触发都使用它。配置文件中的时长字段用毫秒整数；控制面板里的同类字段（`pollIntervalMs`、`sessionTimeoutMs`、`releaseWindowMs`）接受人类可读写法：`30s`、`5m`、`1h`、`24h`、`7d`，也可组合为 `1h30m`，不带单位的纯数字按毫秒解释（兼容旧配置），单位不区分大小写。面板展示时把已保存的毫秒值格式化成可读写法（如 `1m`、`5m`、`24h`，`0` 显示为 `0`），保存时再写回毫秒整数。`pollIntervalMs` 的 `0` 表示关闭轮询，`releaseWindowMs` 的 `0` 表示立即发布，`sessionTimeoutMs` 最小为 1 毫秒；无法解析、负数或不支持单位的输入会在字段上报错，不会被保存。
+工作区的 `sessionTimeoutMs` 是插件 Session 的统一轮次超时（默认 24 小时）；所有 Session 无论由 IM 消息、Issue/PR 事件、review、release 还是 task 触发都使用它。配置文件中的时长字段用毫秒整数；控制面板里的同类字段（`pollIntervalMs`、`sessionTimeoutMs`）接受人类可读写法：`30s`、`5m`、`1h`、`24h`、`7d`，也可组合为 `1h30m`，不带单位的纯数字按毫秒解释（兼容旧配置），单位不区分大小写。面板展示时把已保存的毫秒值格式化成可读写法（如 `1m`、`5m`、`24h`，`0` 显示为 `0`），保存时再写回毫秒整数。`pollIntervalMs` 的 `0` 表示关闭轮询，`sessionTimeoutMs` 最小为 1 毫秒；无法解析、负数或不支持单位的输入会在字段上报错，不会被保存。
 
 `approveExternalIssues` 默认 `true`：**升级后默认行为会变化**——创建者不是仓库 owner/maintainer 的外部 Issue 不再直接启动 work Run，而是先做一次只读分诊并停在 `awaiting_approval`，等操作者在配置页点击「批准开发」后才启动。设为 `false` 恢复旧行为（外部 Issue 直接进入 work Run，与 base v0.31.0 及以前一致）。`maxAwaitingApproval` 默认 `20`：某工作区里 `awaiting_approval` 的 Issue 达到这个数量后，新的外部 Issue 不再启动分诊 Run（分诊本身也要消耗一次 LLM 调用），直到有 Issue 被批准或拒绝；`0` 表示不限制。详见「外部 Issue 分诊与审批」。
 
@@ -153,18 +152,18 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 
 ### 临时 Session 与触发条件
 
-插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建或恢复 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review` / `prompts.triage` / `prompts.task`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
+插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建或恢复 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review` / `prompts.triage` / `prompts.task` / `prompts.release`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
 
 同一个 IM 对话（`workspaceId|platform|botId|conversationType|conversationId`）长期复用同一个 Session：首次收到授权消息时创建 Session，并把「对话 ↔ Session」绑定持久化在存储域的 `im_conversations` 表（含 Session id 与当前话题标题）；后续每条消息经 `ctx.agents.resume` 恢复它，只投递当前用户消息、发送者与会话信息、`inboundKey`、最新基础分支快照与行为约束，不再注入任何历史块。本轮 `turn/end` 后插件只 `dispose` Agent（释放内存，保留 Session 及其日志），不创建新 Session。插件重启后按该绑定继续恢复原 Session；Session 已归档、被删除或确认无法恢复时自动新建 Session 并更新绑定；仍被使用的 Session（本进程或其他进程持有）不会被替换，消息保持 `pending` 等待重试且不消耗重试次数；宿主只是保活为 idle 的 Agent（例如在 GUI 中打开过的会话）不算占用，插件会直接向它投递本轮消息，本轮结束后也不 `dispose` 它。不同用户私聊、不同群聊之间完全隔离。同一对话内，新消息会**打断**正在进行的 turn：用 DSH 合法的 `user` 取消原因中止旧 Agent 的 turn，被中断的消息标为 `interrupted`（终态，不重试，且拒绝再 `superagent_reply`）；新消息排到队首，待宿主结束被取消的 turn 并释放旧 Agent 后，在同一个 Session 中下一个处理，此前已排队的消息保留原位、之后仍会被答复，不会被丢弃。重试或重放中较早的 `pending` 消息不会打断正在进行的 turn，按到达顺序等待。不同对话仍可并行。Session 在首个 `turn/start` 后加入所属 Workspace 的会话成员列表（创建时保持非成员，避免空白 Session 被 GUI「新会话」复用）。标题为 `问答 · <最新话题摘要>`，直接更新原 Session：话题变化时随之更新，「继续」「好的」「就这样做」等没有独立语义的消息保留原话题标题，不含项目名和短 id，沿用 80 字节截断规则；不为此额外发起 LLM 请求，也不覆盖人工重命名。用户在 IM 中发送 `/new` 会解除当前绑定并回复确认，下一条消息开启全新 Session，不继承旧上下文。仍在绑定的 IM 对话 Session 不会被自动归档；被替换或重置后的旧 Session 按下方规则正常归档。
 
-IM 对话的 Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）、更新已有 Issue（`superagent_update_issue(number, title?, body?, labels?)`，仅限本工作区仓库的 Issue，可改标题、正文或整组标签；变更记录 CallIntent 并经统一事件路径进入准入）并回复（`superagent_reply`）。当该 Issue 正由某个活跃 Run 的 Session 处理时，变更（无论是 `superagent_update_issue` 还是平台上的人工编辑/评论/改标签）会通过 `agent.steer` 作为一条更新消息插队投递到那个 Session 的下一步边界（该消息以 `source.kind = 'user'` 投递，因此在 GUI 中显示为可见的插队/用户消息而不是折叠的上下文注入），不再排成后续 Run；只有通过准入且本会等待 Ticket 锁的事件才走插队，投递不可用（Session 不在本进程、Agent 已释放或不支持 `steer`）时退回 pending，等当前 Run 结束后由 `reevaluatePending` 合并成下一轮；投递成功后轮询读回的同一次修改不再重复触发。对话历史、上下文恢复与压缩完全由 DSH 原生 Session 机制管理。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.im` 禁止编辑代码或文件、禁止运行开发命令，把本工作区项目的改代码请求引导为用 `superagent_create_issue` 创建的 Issue（再用 `superagent_reply` 附上 Issue 链接），而把不属于本项目功能/缺陷的一次性工作引导为用 `superagent_start_task` 发起的任务（见下文「IM 一次性任务」）。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。Run 创建的 Session 标题统一为 `类型 · 对象 · 摘要 · 短 id`（分隔符固定 ` · `，不带插件名）；类型段说明这次 Session 做什么（不是会话类型）：Issue 的 work Run 为 `问题 · #<N> · <Issue 标题> · <4 位 hex>`，PR 的 work Run 为 `合并 · #<N> · <PR 标题> · <4 位 hex>`，PR review Run 为 `评审 · #<N> · <PR 标题> · <4 位 hex>`，外部 Issue 的分诊 Run 为 `分诊 · #<N> · <Issue 标题> · <4 位 hex>`，release 版本同步 Run 为 `版本 · v<X.Y.Z> · 版本同步 · <4 位 hex>`，任务 Run 为 `任务 · <本工作区项目> · <指令摘要> · <4 位 hex>`；短 id 取自 Run id 的哈希前 4 位。IM 对话 Session 的标题为 `问答 · <最新话题摘要>`，不含对象与短 id。标题总长不超过 80 UTF-8 字节，只截断摘要段并在末尾加 `…`，Run 标题的对象与短 id 始终保留。所有 Session 在首次 turn 时加入对应仓库 Workspace。人类自己的 GUI 会话永远不会被选作 IM 对话的 Session；只有绑定 Session 本身被宿主保活时，本轮消息才会投递进它。
+IM 对话的 Session 回答问题、搜索/读取 Issue、创建 Issue（`superagent_create_issue`，按标题幂等；`kind: 'feature'` 添加 `enhancement` 标签，`kind: 'bug'` 添加 `bug` 标签）、更新已有 Issue（`superagent_update_issue(number, title?, body?, labels?)`，仅限本工作区仓库的 Issue，可改标题、正文或整组标签；变更记录 CallIntent 并经统一事件路径进入准入）并回复（`superagent_reply`）。当该 Issue 正由某个活跃 Run 的 Session 处理时，变更（无论是 `superagent_update_issue` 还是平台上的人工编辑/评论/改标签）会通过 `agent.steer` 作为一条更新消息插队投递到那个 Session 的下一步边界（该消息以 `source.kind = 'user'` 投递，因此在 GUI 中显示为可见的插队/用户消息而不是折叠的上下文注入），不再排成后续 Run；只有通过准入且本会等待 Ticket 锁的事件才走插队，投递不可用（Session 不在本进程、Agent 已释放或不支持 `steer`）时退回 pending，等当前 Run 结束后由 `reevaluatePending` 合并成下一轮；投递成功后轮询读回的同一次修改不再重复触发。对话历史、上下文恢复与压缩完全由 DSH 原生 Session 机制管理。它拥有完整工具集（不使用 `tools.restrict`）；默认 `prompts.im` 禁止编辑代码或文件、禁止运行开发命令，把本工作区项目的改代码请求引导为用 `superagent_create_issue` 创建的 Issue（再用 `superagent_reply` 附上 Issue 链接），而把不属于本项目功能/缺陷的一次性工作引导为用 `superagent_start_task` 发起的任务（见下文「IM 一次性任务」）。仓库提供 GitHub Issue 模板（`.github/ISSUE_TEMPLATE/feature_request.md` 和 `bug_report.md`），标签与 `superagent_create_issue` 按类型添加的标签一致。Run 创建的 Session 标题统一为 `类型 · 对象 · 摘要 · 短 id`（分隔符固定 ` · `，不带插件名）；类型段说明这次 Session 做什么（不是会话类型）：Issue 的 work Run 为 `问题 · #<N> · <Issue 标题> · <4 位 hex>`，PR 的 work Run 为 `合并 · #<N> · <PR 标题> · <4 位 hex>`，PR review Run 为 `评审 · #<N> · <PR 标题> · <4 位 hex>`，外部 Issue 的分诊 Run 为 `分诊 · #<N> · <Issue 标题> · <4 位 hex>`，release 版本 PR Run 为 `版本 · v<X.Y.Z> · 发布版本 PR · <4 位 hex>`，任务 Run 为 `任务 · <本工作区项目> · <指令摘要> · <4 位 hex>`；短 id 取自 Run id 的哈希前 4 位。IM 对话 Session 的标题为 `问答 · <最新话题摘要>`，不含对象与短 id。标题总长不超过 80 UTF-8 字节，只截断摘要段并在末尾加 `…`，Run 标题的对象与短 id 始终保留。所有 Session 在首次 turn 时加入对应仓库 Workspace。人类自己的 GUI 会话永远不会被选作 IM 对话的 Session；只有绑定 Session 本身被宿主保活时，本轮消息才会投递进它。
 
 ### IM 一次性任务
 
 IM 对话里可以发起一次性、可以做任何事情的任务（改任何仓库的文档并开 PR、查询或运维类任务，也可以改本项目；它不是本工作区项目的 Issue）。IM 会话在判断工作不属于本项目功能/缺陷时调用 `superagent_start_task(instruction, repository?)`：
 
 - **落点与授权**：任务唯一的落点约束是**在发起对话所在的工作区创建 Session**（`workspaceId` 为对话所在工作区），沿用该工作区的 preset、model、proxy、`sessionTimeoutMs` 与完整工具集。任务**不受项目或 git 仓库限制**：`repository` 是可选提示（`owner/repo`，用于任务提示词与结果报告；Run 标题的对象始终是本工作区项目，避免不受长度约束的自由文本进入不截断的标题对象段），插件既不按配置的工作区校验它，也不拒绝对话所在工作区自己的仓库；任意仓库（含未配置为工作区的仓库）、本项目、或没有仓库的纯查询/运维任务都可以跑。不再有「已配置工作区仓库列表」这层授权边界：授权的是该工作区的 IM 用户在本工作区内执行一次性任务，任务与工作区 Worker 具有相同可达范围。每个发起工作区同时只跑一个任务；一次任务只能由发起它的 IM 对话取消（`superagent_cancel_task`），其他对话或已结束的任务会被拒绝。
-- **执行**：插件创建一条持久的 Task 记录和 `purpose: 'task'` 的临时 Run（无平台 Ticket，合成 Ticket id 为 `task:<runId>`），在发起工作区自己的分支 `task/<8 位 hex>` 的 worktree 中运行（cwd 属于本工作区）。任务 Session 与发起它的 IM 对话 Session 不是同一个 Session，不复用对话绑定；它可用完整工具集（含 shell、git 写、`gh`）。任务需要别的仓库时由 Worker 自己在本工作区检出之外建立一个检出（例如 `git clone` 到临时目录，保持任务 worktree 干净），并在那里用 git/gh 提交与开 PR（`superagent_push` / `superagent_create_pr` 只操作本工作区的 Run 分支）；本工作区检出（用户自己的 working tree）不被插件修改。任务提示词（`prompts.task`）说明任务 Session 在本工作区、不受项目/仓库限制、不改本工作区代码除非任务要求、不建分支/PR 除非任务要求、不合并。任务的 PR 记为 `source.kind = 'task'`：它不是本工作区的内部开发 PR，不触发 release、review、base sync 或 VERSION 检查；任务 worktree 在任务 PR 合并/关闭后（或没有 PR 时超过保留期）被回收。
+- **执行**：插件创建一条持久的 Task 记录和 `purpose: 'task'` 的临时 Run（无平台 Ticket，合成 Ticket id 为 `task:<runId>`），在发起工作区自己的分支 `task/<8 位 hex>` 的 worktree 中运行（cwd 属于本工作区）。任务 Session 与发起它的 IM 对话 Session 不是同一个 Session，不复用对话绑定；它可用完整工具集（含 shell、git 写、`gh`）。任务需要别的仓库时由 Worker 自己在本工作区检出之外建立一个检出（例如 `git clone` 到临时目录，保持任务 worktree 干净），并在那里用 git/gh 提交与开 PR（`superagent_push` / `superagent_create_pr` 只操作本工作区的 Run 分支）；本工作区检出（用户自己的 working tree）不被插件修改。任务提示词（`prompts.task`）说明任务 Session 在本工作区、不受项目/仓库限制、不改本工作区代码除非任务要求、不建分支/PR 除非任务要求、不合并。任务的 PR 记为 `source.kind = 'task'`：它不是本工作区的内部开发 PR，不触发 release、review 或 base sync；任务 worktree 在任务 PR 合并/关闭后（或没有 PR 时超过保留期）被回收。
 - **反馈**：任务 Run 结束（成功、失败、取消或被中断）后，插件把结构化结果作为一条**内部消息**投递回发起它的 IM 对话（复用该对话长期 Session，来源标记 `synthetic`，不更新话题标题、不读基础快照），该 Session 再用 `superagent_reply` 用用户的语言回复实际结果（有 PR 时附上链接）。插件不直接回复用户，避免重复。任务结果消息以 task id 幂等，只投递一次。
 - **资源与恢复**：任务数受每个发起工作区的单任务限制与 `maxConcurrency` 约束，时长沿用发起工作区的 `sessionTimeoutMs`；任务失败不消耗 work 的重试次数。计划内插件停止（配置保存重载）打断的任务在下一次启动时以同一分支重试一次；崩溃打断的任务不重试，启动后把中断结果告诉对话。任务不出现在控制面板的待处理列表中（状态可通过 `status()` 的 `tasks` 查看）。
 
@@ -204,7 +203,7 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 ### 已处理标记（Processed）
 
-关联 PR 通过 CI 且没有合并冲突的 Issue 会被标记为 `processed`：在 Issue 上评论、添加 `已处理` 标签，并向创建该 Issue 的 IM 会话回复（仅限 IM 创建的 Issue；开发者创建的 Issue 只评论和加标签）。插件永不关闭 Issue：PR 正文带有 `Closes #<n>`，由平台在人工合并时关闭。就绪状态在 PR 事件和轮询（`readinessPollMs`）中检查。开启 release 时，就绪检查还要求 PR head 处顶层 `VERSION` 文件的版本严格高于 base 分支（`main`）当前的 `VERSION`，且高于最新的 `vX.Y.Z` tag（无 tag 时按 v0.0.0）；不满足的 PR 不会被标记为就绪，会在 PR 上评论一次（列出当前版本、base 版本与最新 tag），并在其分支上启动提升版本的 Run（`pr_version_missing`）。已存在的版本同步 PR（`release/vX.Y.Z` 分支）不受此规则拦截。Issue 在有活跃 Run 时不重新标记为 `processed`；评论准入会清除该标记，待新改动就绪后再次标记（评论与标签写入按 CallIntent 去重，不会重复发同一条评论）。
+关联 PR 通过 CI 且没有合并冲突的 Issue 会被标记为 `processed`：在 Issue 上评论、添加 `已处理` 标签，并向创建该 Issue 的 IM 会话回复（仅限 IM 创建的 Issue；开发者创建的 Issue 只评论和加标签）。插件永不关闭 Issue：PR 正文带有 `Closes #<n>`，由平台在人工合并时关闭。就绪状态在 PR 事件和轮询（`readinessPollMs`）中检查；普通 PR 不再需要提升版本，发布是独立的发布任务（见「发布」）。Issue 在有活跃 Run 时不重新标记为 `processed`；评论准入会清除该标记，待新改动就绪后再次标记（评论与标签写入按 CallIntent 去重，不会重复发同一条评论）。
 
 ### 冲突修复
 
@@ -212,7 +211,7 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 ### 未合并 PR 自动同步最新 base
 
-并行开发时，未合并的内部 PR 会落队。就绪轮询还会报告每个打开的内部 PR 是否落后于 base 分支（`behindBase`）：落后时生成合成的 `pr_base_sync` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 把最新 `origin/<baseBranch>` 合入 PR 分支、解决冲突、运行检查并推送；推送会让平台重新对该 PR 运行 CI。相同 `(head, base)` 的重复轮询由路由去重，新的 head 或 base 会再次触发；PR 合并或关闭后不再跟踪；仅覆盖插件创建的内部 PR（`source.kind === 'run'`），外部 PR 不会被改写分支（冲突或落后时改为发评论提示作者，见下文「外部 PR 评审」），版本同步 PR（`release/vX.Y.Z`）豁免。解冲突失败会落到 `pr_conflict_detected` 流程，CI 失败会落到 `pr_check_failed` 流程，通过后等待人工合并。本实现用 Worker Run 而不是平台 update-branch 接口（GitLab 没有等价 REST 接口，GitHub 的接口遇冲突返回 422 仍需 Worker 解冲突）。
+并行开发时，未合并的内部 PR 会落队。就绪轮询还会报告每个打开的内部 PR 是否落后于 base 分支（`behindBase`）：落后时生成合成的 `pr_base_sync` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 把最新 `origin/<baseBranch>` 合入 PR 分支、解决冲突、运行检查并推送；推送会让平台重新对该 PR 运行 CI。相同 `(head, base)` 的重复轮询由路由去重，新的 head 或 base 会再次触发；PR 合并或关闭后不再跟踪；仅覆盖插件创建的内部 PR（`source.kind === 'run'`），外部 PR 不会被改写分支（冲突或落后时改为发评论提示作者，见下文「外部 PR 评审」），版本 PR（`release/vX.Y.Z`）豁免。解冲突失败会落到 `pr_conflict_detected` 流程，CI 失败会落到 `pr_check_failed` 流程，通过后等待人工合并。本实现用 Worker Run 而不是平台 update-branch 接口（GitLab 没有等价 REST 接口，GitHub 的接口遇冲突返回 422 仍需 Worker 解冲突）。
 
 平台支持：GitHub 通过 compare API（`behind_by > 0`，不使用仅在严格分支保护规则下才出现的 `mergeStateStatus=BEHIND`，`baseRefOid` 只是记录时的 base 提交，当前 base head 另行读取）；GitLab 通过 MR 的 `diverged_commits_count > 0`；Gitea 通过 pull 的 `merge_base` 与 `base.sha` 不同；Gitee 通过 compare 的 `base_commit.sha` 与 `merge_base_commit.sha` 不同（读取失败为 `null`）。读取失败或平台不返回该字段时为 `null`（未知），不会触发同步，降级为只在出现真实冲突时走 `pr_conflict_detected`，Worker 提示词仍要求先合并落后于 `origin/<baseBranch>` 的 base。
 
@@ -235,7 +234,7 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 ### 提示词即配置
 
-插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
+插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task`、`prompts.release` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务、准备发布版本 PR），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
 
 ### 外部 PR 评审
 
@@ -263,16 +262,36 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 
 - **Worker worktree**：分支已交付（合并的 PR）直接回收；PR 关闭未合并、对应 Issue 已关闭（无 PR）时回收（提交已保存在分支 ref 上）；失败或未推送且 Issue 仍打开的 worktree 在保留期内保留现场（`WORKTREE_RETENTION_MS`，7 天，提供重试/检查的机会），超过保留期后回收。任何脏树（有未提交改动）永不回收，分支 ref 也从不删除。
 - **Review worktree**：被评审的 PR 合并或关闭后回收。
-- **Release worktree**：版本同步 PR 合并并完成发布（`released`/`no_release`/`blocked`）后回收；版本 PR 被关闭（未合并）时回收，下一次重试的 Run 会重建目录；版本 PR 仍打开时保留。
+- **Release worktree**：发布任务完成（`released`/`cancelled`）或暂停后回收；版本 PR 被关闭（未合并）时回收，下一次重试的 Run 会重建目录；版本 PR 仍打开时保留。
 - **Task worktree**：任务 PR 合并或关闭后回收；没有 PR 的任务在保留期（`WORKTREE_RETENTION_MS`）结束后回收；任务 PR 仍打开时保留。
 - **Base 快照**：最后一个读取它的 IM Session 结束（dispose）后回收（外部 Issue 的分诊 Run 也按 Run 持有快照，Run 结束时释放）；还有存活 Session 指向同一快照时保留。
 - **历史遗留**：周期回收扫描（以及 Run 结束、Session dispose、合并/关闭事件）会为 `.worktrees/` 下已有 git 注册但缺少持久记录的目录补建记录（`createdAt` 取目录 mtime），并按上述规则回收；旧版本遗留的目录无需手工删除。目录缺失的记录在 `git worktree prune` 后标记为 `reclaimed`。
 
 回收始终保持安全约束：没有排队/运行中的 Run、没有存活 Session（subagent 除外）指向该目录、没有未提交改动、没有依赖该分支的其他 open ticket，`git worktree remove` 拒绝时保留并标记 `unknown`。Worker 派生的 subagent Session 在其 Run 结束时会被排空（drain），绝不占用 worktree；被阻塞的 worktree 会在 Session 被释放时以及周期性回收扫描中重新评估。
 
-### 合并后发布
+### 发布
 
-`release: true`（默认开启，按工作区配置）：人工把内部 PR 合并进 base 分支后，合并先进入一个**发布窗口**（`releaseWindowMs`，默认 5 分钟，可按工作区设置；`0` 表示立即发布）。窗口从第一个合并开始计时，后续合并不延长窗口；窗口结束时插件为窗口内所有合并统一创建一个 tag 和平台 Release（GitHub Release / GitLab Release / Gitea Release / Gitee Release），说明列出自上一个已发布窗口以来的全部 PR 及其关联 Issue（含此前以 `no_release` 结束的窗口中的 PR，按合并顺序、每个 PR 只出现一次，版本同步 PR 不列出），因此 tag 区间内的每个 PR 都会出现在覆盖它的 Release 中。每个 PR 在合并提交处顶层 `VERSION` 文件（严格 `X.Y.Z`；可选的 `v` 前缀和前后空白会被归一化；tag 为 `vX.Y.Z`，遵循 v0.0.0 规则）中声明自己的具体版本；高于最新 `vX.Y.Z` tag 的声明构成一次升级，等于或低于最新 tag 的声明不构成升级。窗口目标直接取窗口内已声明的最高版本（要求高于最新 tag；已存在的 tag 或其他未完成窗口保留的版本会被跳过，但窗口最后合并提交已声明该版本时直接发布，不因保留而顺延）。例如 10:00 合并声明 0.14.1 的 PR、10:01 合并声明 0.15.0 的 PR、10:03 合并声明 0.14.1 的 PR，10:05 的目标取最高声明 `v0.15.0`。若窗口内没有任何高于最新 tag 的声明，窗口直接结束为 `no_release`，不创建版本同步 PR、不打 tag、不创建 Release。窗口目标高于最新 tag 时，合并提交的 `VERSION`（以及仓库存在时的 `package.json`）若已经等于目标版本，插件直接在该合并提交打 tag；否则窗口进入 `version_pr`，由一个 Worker Run 在固定分支 `release/vX.Y.Z` 上把 `VERSION`（以及 `package.json`、lockfile 等按仓库约定同步的文件）改成目标版本、提交并打开版本同步 PR。人工合并该 PR 后，插件在这个**版本 PR 的合并提交**上创建 `vX.Y.Z` tag（版本取自该提交的 `VERSION`，合并后不再重算）和对应的平台 Release；版本同步 PR 本身作为发布 PR 不会进入新的发布窗口。缺失或无效的 `VERSION` 会在对应 PR 上评论一次（点名 `VERSION`），并按 patch 回退计入窗口，不再阻止整个窗口；绝不回退读取 `package.json` 作为版本来源。就绪检查仍在合并前读取 PR head 的 `VERSION` 并作为提前提醒（见「已处理标记」），但它不是合并门禁。每次写入都经过持久化的窗口记录（`open → pending → version_pr → tagged → released`，无需发布时为 `no_release`，版本同步 PR 重试耗尽且仍有升级时为终态 `blocked`），因此重启或重试可以继续未完成的发布：复用已打开的版本同步 PR 而不是重复创建，不重复打 tag 或重复创建 Release；版本同步 PR 重试耗尽后会按当前声明重判（无升级则关闭为 `no_release`，否则进入终态 `blocked`、保留错误并释放版本保留，不再阻塞后续窗口，遗留死窗口也会在下次 tick 自动重判）；任何情况下都不会创建 tag 版本与 tag 指向提交的 `VERSION`/`package.json` 不一致的发布（发现不一致时停留在 `version_pr` 状态、不创建 tag，并评论/记录原因）；不同 commit 上的 tag 永远不会被移动（版本被抢占时窗口顺延到下一个可用 patch 版本，并通过新的版本同步 PR 落盘）。多个窗口按顺序发布：版本同步 PR 打开期间合并的新业务 PR 会开启后续窗口，后者等前一个窗口发布完成后再基于新 tag 计算版本。在工作区卡片中关闭 `release: false` 即可禁用。
+`release: true`（默认开启，按工作区配置）允许用户通过 IM 确认发布。插件不内置任何语言的版本适配逻辑（Node、Go、Rust、Python、Java、Docker、Monorepo 都由项目自己负责），也不读取仓库里的版本文件；**Git Tag 是已发布版本的唯一事实来源**。
+
+一次发布是一个**持久的发布任务**：
+
+1. **IM 确认触发。** 用户在 IM 对话里发送 `/release`（也可 `/release status`、`/release cancel`、`/release retry`），或由 IM 对话 Session 调用 `superagent_release(action="confirm"|"status"|"cancel"|"retry")`。`/release` 命令由插件直接处理并在对话里直接回复，不经过对话 Session。同一项目（按 forge、host、repository 组成的一致项目标识，跨工作区）同时只允许一个进行中的发布任务（`preparing`、`pr_open`、`verifying`、`tagged` 或 `paused`）；第二个确认会被拒绝并回复已有任务，跨工作区并发确认也只会创建一份任务和一个 Worker Run。
+2. **计算并锁定目标版本。** 插件读取最新 `vX.Y.Z` tag 到最新基础分支提交之间的提交，按 Conventional Commits 的消息分类：breaking（类型或 scope 后的 `!`，或正文的 `BREAKING CHANGE:` / `BREAKING-CHANGE:` footer）→ major，`feat` → minor，`fix`/`perf` → patch，其余类型（`docs`/`chore`/`refactor`/`test`/`build`/`ci`/`style`/`revert`）或不符合格式的消息 → none。取最高级别应用到最新 tag（没有 tag 时为 `0.0.0`），得到目标版本（如 `v0.37.0` → `0.38.0`）。范围内没有提交、没有升级提交、或目标 tag 已被占用时不会创建任务，并回复原因。任务记录持久化当前版本/tag、目标版本/tag、bump、Release notes、基础分支与 base commit：**目标一旦确定，在本次发布过程中不变**；重启后恢复同一个目标，不会重新计算。
+3. **Worker 按项目 `AGENTS.md` 准备版本 PR。** 插件创建 `purpose: 'release'` 的临时 Run（分支 `release/vX.Y.Z`，提示词 `prompts.release`），明确给出 `Release current version`、`Target version`、`Target tag`，要求 Worker 阅读目标仓库 `AGENTS.md` 里的发布说明，按项目约定修改版本声明文件、运行项目给出的发布校验、在 `release/vX.Y.Z` 上提交并开 PR；Worker 不得自行计算或更改目标版本，不得创建 tag 或 Release、不得发布产物。插件不提供语言适配。
+4. **项目 CI 校验版本文件；CI 失败由发布任务接管修复。** 发布分支名携带目标版本（`release/v0.38.0`），项目 CI 据此校验自己的版本文件（本仓库的 `check-version.mjs` 要求 `package.json` 与 `package-lock.json` 都等于分支目标版本）；普通 PR 只校验版本文件之间的一致性，不再要求提升版本。版本 PR 的 CI 失败事件（`pr_check_failed`，且失败的是 PR 当前 head）由发布任务接管：在同一任务、同一分支和同一 Worktree 上调度一个 `purpose: 'release'` 的修复 Run（提示词说明修复已有版本 PR、用 `superagent_push` 推送、不要新建 PR），同一失败事件不会重复调度。任务保留创建回执证明 PR 身份，并另行记录该任务授权的推送 head（`versionPrAuthorizedHead`）；修复后 CI 通过且人工合并即可继续发布，未经该任务授权的 head 变化仍会暂停。
+5. **人工合并版本 PR。** 合并后插件做发布前校验，任一项不通过都会把任务**暂停**（`paused`）并记录原因，**禁止自动顺延版本或移动已有 Tag**：
+   - 版本 PR 属于本次发布任务：必须能对上该任务版本 PR Run 的 `superagent_create_pr` 创建回执（含仓库、PR 编号、目标分支与提交），PR 当前 head 是创建提交或该任务本身授权的修复推送提交；仅有同名分支或分支归属的 PR 一律不算，暂停待人工核对。创建调用尚未落盘回执（`intent`）时先等待其回执，不凭不完整的列表暂停；重试和重启恢复先核对原 Run 的创建意图/回执，匹配时才恢复回执并进入 `pr_open`，只有确认原 Run 没有创建 PR 才启动新的 Worker Run；
+   - 版本 PR 已合并到任务指定的 base 分支（head/base 与任务记录不符即暂停）；
+   - 合并 SHA 确定（取 PR 的合并提交，缺失时暂停），且该合并提交的发布 CI **明确**通过：与普通 PR 就绪判断分开，要求至少一项有效检查明确 `SUCCESS`，所有检查结果完整可判定（全跳过或全 neutral 视为无有效 CI，暂停；已完成但结论缺失/无法解析按 `unknown` 等待重查；读取失败、响应不完整也等待重查）；失败暂停、pending 等待；无 CI 结果（`none`）也暂停，不靠超时推断；
+   - 合并提交的第一父链（base 分支）在确认时的冻结 base commit 之后没有新增提交：普通合并取版本合并提交的第一父提交与冻结 base 比较，合并进来的业务分支提交（含合入它的 merge commit）都算范围外；squash / rebase / fast-forward 等单父提交合并单独验证实际范围（相对冻结 base 的第一父提交及与授权 PR head 的树比较），任何非规范消息、`refactor`、`revert`、merge commit 等都属于确认范围外的变更，暂停并要求重新确认，无法证明范围时同样暂停，避免以冻结目标静默发布范围外变更；
+   - 目标 tag 未被其他提交占用、目标版本仍高于最新 tag。
+   首次发布与恢复（`/release retry`）都会重新核对上述 CI、提交范围与远端 tag；创建 Release 前还会再次读取远端 tag，tag 缺失或指向变化即暂停，**不会自动移动或重建 tag**。创建 tag 的响应丢失（结果未知）时任务保留待核对状态，下一次 tick 或取消前先读取远端 tag：指向已验证的合并 SHA 则恢复为 `tagged` 并继续完成 Release（不重复建 tag/Release），查询失败则保持待核对，指向其他提交按冲突暂停。暂停的任务用 `/release retry` 在同一冻结目标上恢复（重试版本 PR 阶段会重新消耗 Worker Run 的重试次数）。
+   取消后再重新确认同一版本：旧任务的已合并 PR 不会被仅凭分支名认领；若该 PR 可由旧任务的创建回执（及授权 head）证明，新确认会记录 `recoveredFromTaskId` 并恢复该合并 PR 的发布校验；无法证明的历史 PR 不会阻断新任务，新任务会重新启动 Worker。
+6. **打 tag 与创建 Release。** 只有校验通过的合并提交才会被打上 `vX.Y.Z` tag 并创建平台 Release（GitHub / GitLab / Gitea / Gitee），标题 `Release vX.Y.Z`，说明列出上一个 tag 以来各提交的 Conventional Commit 标题。项目 CI 负责构建和发布产物（本仓库的 npm 由 `vX.Y.Z` tag 触发，合并到 `main` 只跑检查）。
+
+取消与安全终止：`/release cancel` 会结束尚未成功创建 tag 的任务，**保留失败原因**（`error`），释放项目锁，并停止该任务关联的已排队或运行中的 Worker Run（排队 Run 直接取消，运行中的 Worker 被中断；Worker 在 push、创建 PR 前也会复核任务状态，任务已取消则拒绝写入）。创建 tag 的结果未知时，取消前先核对远端：目标 tag 指向已验证的合并 SHA 则恢复 `tagged` 并完成 Release（回复 `too-late`）；远端查询失败则保留待核对状态（`tag-unverified`），指向其他提交按冲突暂停（`tag-conflict`），均不取消。已有 tag 保持不变。任务一旦成功创建了自己的 tag（`tagged` 或已 `released`），不能再取消（回复 `too-late`）；处于暂停（含 paused 且未打 tag）的任务即使版本 PR 已合并且目标 tag 冲突，也可以取消以解除项目锁，再发起新的发布任务。暂停的任务在等待人工处理期间仍占用该项目的发布锁。
+
+任务状态机：`preparing`（查找/创建工作版本 PR）→ `pr_open`（等待人工合并版本 PR）→ `verifying`（发布前校验并打 tag）→ `tagged` → `released`，另有 `paused`（保留 `resumeState`）与 `cancelled`。每次外部写入都由任务记录守护（并在写入前复核 `release` 开关，`/release retry` 与定时 tick 一样遵守 `release: false`），重启或重试会继续未完成的发布，不会重复打 tag、重复创建 Release 或重新计算目标。旧 tag 与历史 Release 保持不变。在工作区卡片中关闭 `release: false` 即可禁用（`/release` 会回复发布功能已关闭）。
 
 ### 恢复
 
@@ -286,7 +305,7 @@ bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它�
 
 - 通过需要认证的 Connection RPC 通道 `/workspace-superagent-admin` 读取生效配置和已注册的工作区；
 - 在总览显示就绪状态摘要（运行中、排队中、待跟进、已绑定工作区）与合并的「待办事项」列表（待审批的外部 Issue 显示标题、作者、分诊结论摘要和 Issue 链接，并有「批准开发」「拒绝」按钮，拒绝前会二次确认；`needs_human` 与等待反馈的 Ticket 显示等待原因和「重新排队」按钮，`needs_human` 需先确认）；「工作区状态」表按已启用工作区列出标题与仓库、绑定的 IM 机器人 ID/平台/运行状态（带状态点，未绑定时显示“未绑定 IM 机器人”）以及运行中/排队中计数；每个凭据引用/直接令牌是否已配置（绝不显示密钥值）；
-- 把轮询间隔、**自动归档**开关（默认关闭；勾选后每小时归档超过 24 小时未活动的插件 Session）、四个可编辑提示词（worker / review / triage / im）、**外部 Issue 需先分诊并审批**开关与待审批数量上限，以及工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**合并后打 tag 并发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
+- 把轮询间隔、**自动归档**开关（默认关闭；勾选后每小时归档超过 24 小时未活动的插件 Session）、六个可编辑提示词（worker / review / triage / task / im / release）、**外部 Issue 需先分诊并审批**开关与待审批数量上限，以及工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**允许在 IM 中确认发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
 - 每个工作区行可以从已注册 DSH Workspace 下拉列表中选择 DSH 工作区，选项以 DSH 标题标注；已保存但不再注册的路径仍保留为可选项，不会被悄悄清空；
 - 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；
 - 从 DSH 模型目录（`ctx.remote.models.catalog()`，与 DSH 自己的模型选择器相同）选择模型覆盖：一个按 provider 分组的单项下拉列表，含「跟随宿主默认」空选项（移除 `model` 键），所选模型提供推理强度时还有推理强度下拉；选择“默认”会清除 `reasoningEffort` 以使用模型默认值。已保存但不在目录中的 provider/model 仍保持选中并在保存时保留，同时给出警告；目录或某个 provider 的部分无法读取时页面会提示并保留已保存的值；
@@ -295,7 +314,7 @@ bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它�
 
 IM 机器人区块有明确的**移除机器人**按钮（以及绑定开关）用于解绑。移除工作区行会在下次启动时禁用其持久绑定（ticket 与 Run 历史保留）；移除机器人会删除其持久化机器人记录及该工作区的授权和授权码，因此它会立即从概览中消失。重命名工作区的 `botId` 会替换旧的机器人记录并保留授权。在两个工作区中绑定相同 platform + `botId` 仍会被拒绝。页面不展示的字段（`ghCommand`，以及模型的 `reasoningEffort`）会保留原始行中的值。
 
-保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会记为计划内停止，重启后核对副作用，无未确认的外部动作时自动继续，否则留在 `needs_human` 等人工。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`review`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、kind（`git` 或 `npm`）、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——Git 安装的 version 来自远程 `VERSION`，说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要；npm 安装的 current/latest 是版本号，version 为最新版本，说明来自对应版本的 GitHub Release notes），`checkUpdate` / `updatePlugin` 返回同样的快照；既非浮动 Git 也非 npm 版本的安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
+保存配置会重启插件（Config 没有易变字段）；进行中的 Run 会记为计划内停止，重启后核对副作用，无未确认的外部动作时自动继续，否则留在 `needs_human` 等人工。RPC 通道要求经过认证的所有者 Peer。管理 RPC 端点：`describe`、`status`、`save`、`requeue`、`review`、`authorize`、`revokeGrant`、`checkUpdate`、`updatePlugin`、`ilinkQrStart`、`ilinkQrStatus`、`ilinkQrVerify`、`ilinkQrCancel`。四个 `ilinkQr*` 端点运行微信 iLink 扫码登录；未知 session 会以 `superagent/ilink-qr-unknown` 拒绝。`describe` 包含插件更新快照（`update`：supported、kind（`git` 或 `npm`）、current、latest、available、checkedAt、error，以及远程更新的 version、tag、notes、notesSource——Git 安装的 version 来自远程 `package.json`（读不到时退回 tag），说明来自已安装与最新 commit 之间的 GitHub Release notes，没有 Release 时退回 commit 摘要；npm 安装的 current/latest 是版本号，version 为最新版本，说明来自对应版本的 GitHub Release notes），`checkUpdate` / `updatePlugin` 返回同样的快照；既非浮动 Git 也非 npm 版本的安装调用 `updatePlugin` 会以 `superagent/update-unsupported` 拒绝，更新命令失败时以 `superagent/update-failed` 拒绝。`describe` 与 `status` 按绑定分别报告授权（`status.bindings[].grants`），而不是一份全局列表；`authorize` 与 `revokeGrant` 接受可选的 `workspaceId` 把操作限定在该工作区（其他工作区的授权码会以 `superagent/code-workspace-mismatch` 拒绝，不属于该工作区的授权以 `superagent/unknown-grant` 拒绝）。不传 `workspaceId` 时端点保持原有行为。
 
 ### 已知限制
 
@@ -322,12 +341,11 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定开关）�
 - 先阅读 [AGENTS.md](../AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](../GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
 - 在提交前运行 `npm run check`（语法检查 + 单元测试 + lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm test` 与 `npm run lint`。
 - 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
-- 如果改动涉及发布，记得在顶层 `VERSION` 文件中提升版本（见「合并后发布」）；PR 合并后由插件在发布窗口结束时统一打 tag 并创建 Release（窗口计算出的版本与最后合并提交不一致时，会先由 Worker 打开版本同步 PR，同步 `VERSION`/`package.json`/lockfile 后再由人合并并打 tag），CI 的 `publish` 任务把同一版本发布到 npm。
+- 普通开发不要修改项目版本；发布是独立的发布任务（见「发布」）：用户在 IM 发送 `/release` 后，插件按最新 tag 到最新 base 提交的差异计算并锁定目标版本，由 Worker 按 `AGENTS.md` 的 Release 规则修改 `package.json`/`package-lock.json` 并开 `release/vX.Y.Z` PR，人工合并并通过发布前校验后插件打 tag 并创建 Release，CI 的 `publish` 任务把同一版本发布到 npm。
 
 ### 项目结构
 
 ```
-VERSION               发布版本（v0.0.0 规则的来源；package.json 与其保持同步）
 lib/index.js          插件入口（apply/inject/Config）、surface
 lib/config.js         Config schema
 lib/admin.js          操作者 RPC（config、grants、requeue、review）
@@ -354,11 +372,11 @@ npm run lint    # 使用 oxlint 的静态检查
 npm run check   # 语法检查、单元测试与 lint
 ```
 
-CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）在所有运行中校验顶层 `VERSION` 与 `package.json` 的 `version` 一致；在 Pull Request 上还会校验 PR 的 `VERSION` 严格高于 `origin/<baseRef>:VERSION` 与最新的 `vX.Y.Z` tag（无 tag 时按 v0.0.0），不满足时失败并输出当前版本、基线版本与最新 tag，便于 `pr_check_failed` 流程的 Worker 据此修复；`release/vX.Y.Z` 版本同步分支豁免，`publish` 的 push 运行保持只做一致性校验。为此 `test` 任务以完整历史检出 PR head，并拉取 base 分支与 tags。
+CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）校验 `package.json` 与 `package-lock.json` 的版本一致；在 `release/vX.Y.Z` 的 Pull Request 上还要求两者都等于分支名中的目标版本（例如 `release/v0.38.0` → `0.38.0`），不满足时失败并输出期望版本与实际版本；普通 PR 不要求提升版本。该检查不需要仓库历史、base 分支或 tag。
 
 同一个工作流还有一个 `dsh-compat` 矩阵任务，在 `ubuntu-latest` 上用 `actions/setup-node` 安装 Node 24，验证插件对 DSH `0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-alpha.1` 共 3 个版本的兼容性：0.3.0 线的两端版本与当前开发与运行宿主 `0.4.0-alpha.1`。每个矩阵任务先用 `npm install -g @deepseek-ai/dsh@<version> pnpm` 从 npm 安装该精确版本的 DSH 及 `dsh plugin add` 所需的 pnpm，再通过 `DSH_COMPAT_SOURCE`、`DSH_COMPAT_LOGS` 指定检出目录与日志目录后运行 `.github/scripts/dsh-compat.sh`。该脚本校验 `dsh --version` 与矩阵版本一致，在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
 
-推送到 `main` 时，同一个工作流的 `publish` 任务在 `test` 与 `dsh-compat` 都成功后运行（Pull Request 不发布）。它先校验顶层 `VERSION` 与 `package.json` 的 `version` 一致（`npm run version:check`），再查询 npm 上是否已有同一版本：已存在则跳过，否则通过 npm Trusted Publishing（OIDC，`id-token: write`）执行 `npm publish --access public --provenance`。首次发布需要维护者完成：包在 npm 上尚不存在时无法配置 Trusted Publisher，先在本地对发布版本执行 `npm publish --access public`，再在 npmjs.com 该包的设置里登记 Trusted Publisher（仓库 `yakumioto/dsh-workspace-superagent`，工作流文件名 `ci.yml`）。之后每次合并到 `main` 且提升 `VERSION` 都会自动发布新版本；同一版本不会重复发布。插件自身的合并后发布流程照常创建 `vX.Y.Z` tag 与 GitHub Release。
+合并到 `main` 只运行 `test` 与 `dsh-compat` 检查，**不发布 npm**；只有推送正式版本 tag `vX.Y.Z`（发布任务合并版本 PR 后由插件创建）时，同一个工作流的 `publish` 任务才在 `test` 与 `dsh-compat` 都成功后运行（Pull Request 不发布）。它先运行 `npm run version:check`，要求 tag 名 `vX.Y.Z`、`package.json` 版本与 `package-lock.json` 根包版本三者一致，不一致或 tag 不是 `vX.Y.Z` 格式即拒绝；再查询 npm 上是否已有同一版本：已存在则跳过，否则通过 npm Trusted Publishing（OIDC，`id-token: write`）执行 `npm publish --access public --provenance`，保留 `ci.yml` 文件名以沿用 Trusted Publisher 配置。首次发布需要维护者完成：包在 npm 上尚不存在时无法配置 Trusted Publisher，先在本地对发布版本执行 `npm publish --access public`，再在 npmjs.com 该包的设置里登记 Trusted Publisher（仓库 `yakumioto/dsh-workspace-superagent`，工作流文件名 `ci.yml`）。同一版本不会重复发布。插件自身的发布任务照常创建 `vX.Y.Z` tag 与 GitHub Release。
 
 单元测试覆盖 GitHub 事件归一化、准入规则与 Ticket 状态、DingTalk 适配器契约（先 ACK、按帧 messageId 去重）、微信 iLink 适配器契约（长轮询游标、uint64 message id、context_token 回复）、提示词组装和 router。stage-1 集成 harness 见 [experiments/stage1/README.md](../experiments/stage1/README.md)。
 

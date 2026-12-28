@@ -123,6 +123,8 @@ window.__ModuleLoader__.load({
       'prompts.triageHint': '外部 Issue 只读分诊 Run 的指令部分。分诊 Run 没有分支和开发 worktree，只读一份 base 分支快照；结论由插件从 report 生成一条 Issue 评论。',
       'prompts.task': '任务提示词',
       'prompts.taskHint': 'IM 发起的一次性任务 Run 的指令部分。任务 Run 在发起对话的工作区自己的分支 worktree 中工作，没有平台 Ticket；任务不受项目或 git 仓库限制，结果会把报告带回原 IM 对话。',
+      'prompts.release': '发布提示词',
+      'prompts.releaseHint': '发布版本 PR Run 的指令部分。Worker 按项目 AGENTS.md 的发布说明把版本声明改成已锁定的目标版本并运行发布校验；不得自行计算或更改目标版本，不得创建 tag 或 Release。',
       'prompts.im': 'IM 消息提示词',
       'prompts.imHint': 'IM 对话 Session 回答用户消息的指令部分；同一对话复用同一个 Session，历史由 DSH 原生 Session 机制保留，不再另行注入历史块。留空时的默认提示词已包含「不得修改代码或文件、用 superagent_create_issue 建单、用 superagent_update_issue 更新已有 Issue 并回复 Issue 链接」的约束；用户可发送 /new 开启全新对话。',
       'prompts.placeholder': '留空使用默认',
@@ -172,10 +174,8 @@ window.__ModuleLoader__.load({
       'field.maxAwaitingApproval': '待审批数量上限',
       'field.maxAwaitingApprovalHint': '待审批 Issue 达到该数量后，新的外部 Issue 不再启动分诊 Run（分诊本身也消耗 LLM 调用）；批准或拒绝后恢复。0 表示不限制。默认 20。',
       'field.reclaimWorktrees': '自动回收 worktree',
-      'field.release': '合并后打 tag 并发布 Release',
-      'field.releaseWindowMs': '发布窗口',
-      'field.releaseWindowMsHint': '合并后收集发布的时间窗口，默认 5 分钟（5m）。可写 30s、5m、1h，不带单位按毫秒；0 表示立即发布。',
-      'field.releaseHint': '人工合并内部 PR 到基础分支后，在发布窗口（默认 5 分钟）内收集所有合并，窗口结束时统一创建一个 tag 和 Release。目标版本取窗口内各 PR 在顶层 VERSION 文件中已声明的最高版本（必须高于最新 tag）；所有 PR 的 VERSION 都不高于最新 tag 时窗口直接结束且不发布。若最后合并提交的 VERSION 不等于目标版本，会先由 Worker 打开版本同步 PR，人工合并后再打 tag。默认开启。',
+      'field.release': '允许在 IM 中确认发布',
+      'field.releaseHint': '用户在 IM 对话中确认提升版本后，插件按最新 Git tag 到最新基础分支提交的差异计算并锁定目标版本，由 Worker 按项目 AGENTS.md 创建发布版本 PR（release/vX.Y.Z）；人工合并且校验通过后由插件打 tag 并创建 Release。同一项目同时只允许一个进行中的发布任务。默认开启。',
       'field.model': '模型',
       'field.modelHint': '留空则跟随主机默认模型。',
       'field.modelFollow': '跟随主机默认',
@@ -348,6 +348,8 @@ window.__ModuleLoader__.load({
       'prompts.triageHint': 'The instruction part for the read-only triage Run of an external Issue. A triage Run has no branch and no development worktree; it reads a base-branch snapshot and the plugin posts one Issue comment from its report.',
       'prompts.task': 'Task prompt',
       'prompts.taskHint': 'The instruction part for a one-off task Run started from IM. A task Run works in the conversation\'s own workspace on its own branch and has no platform Ticket; the task is not limited to a project or git repository, and its report is delivered back to the originating IM conversation.',
+      'prompts.release': 'Release prompt',
+      'prompts.releaseHint': 'The instruction part for a release version PR Run. The Worker follows the project AGENTS.md release instructions to update version declarations to the frozen target version and runs the release validation; it must not calculate or change the target version and must not create tags or Releases.',
       'prompts.im': 'IM message prompt',
       'prompts.imHint': 'The instruction part for the IM conversation Session answering a user message; one conversation reuses one Session, and history stays in the native DSH Session instead of an injected history block. The default used when empty forbids editing code or files and requires creating an Issue with superagent_create_issue, updating existing Issues with superagent_update_issue and replying with the Issue link; the user can send /new to start a fresh conversation.',
       'prompts.placeholder': 'Empty uses the default',
@@ -397,10 +399,8 @@ window.__ModuleLoader__.load({
       'field.maxAwaitingApproval': 'Awaiting-approval limit',
       'field.maxAwaitingApprovalHint': 'Once this many Issues await approval, a new external Issue starts no triage Run (triage itself costs LLM calls) until one is approved or rejected. 0 means unlimited. Default 20.',
       'field.reclaimWorktrees': 'Reclaim worktrees automatically',
-      'field.release': 'Tag and release after merge',
-      'field.releaseWindowMs': 'Release window',
-      'field.releaseWindowMsHint': 'Time window after a merge to collect releases; default 5 minutes (5m). Write 30s, 5m or 1h; a plain number is milliseconds; 0 releases immediately.',
-      'field.releaseHint': 'After a human merges internal PRs into the base branch, collect every merge in the release window (5 minutes by default) and create one tag and Release when the window closes. The target is the highest version declared in the top-level VERSION file among the window’s PRs that is above the latest tag; when no PR declares a higher version, the window closes without a release. If the last merged commit’s VERSION differs from that target, a Worker opens a version sync PR first and the tag is created after a human merges it. On by default.',
+      'field.release': 'Allow releases confirmed in IM',
+      'field.releaseHint': 'After a user confirms a version bump in an IM conversation, the plugin computes and freezes the target version from the latest Git tag to the latest base commit, a Worker follows the project AGENTS.md to open a release version PR (release/vX.Y.Z), and the plugin creates the tag and Release once a human merges it and verification passes. One release task per project at a time. On by default.',
       'field.model': 'Model',
       'field.modelHint': 'Empty follows the host default model.',
       'field.modelFollow': 'Follow the host default',
@@ -629,7 +629,7 @@ window.__ModuleLoader__.load({
     const listText = (value) => (Array.isArray(value) ? value.join(', ') : '')
     const parseList = (text) => String(text ?? '').split(',').map(item => item.trim()).filter(item => item !== '')
 
-    // Duration fields (poll interval, Session timeout, release window) accept
+    // Duration fields (poll interval, Session timeout) accept
     // `30s`, `5m`, `1h`, `24h`, `1h30m` or a plain number of milliseconds.
     // The browser bundle cannot import lib/, so this mirrors
     // lib/util/duration.js; test/duration.test.mjs keeps the two in step.
@@ -768,6 +768,7 @@ window.__ModuleLoader__.load({
           triage: promptOf('triage'),
           task: promptOf('task'),
           im: promptOf('im'),
+          release: promptOf('release'),
         },
         workspaces: rows.map(row => fromWorkspace(row)),
       }
@@ -797,7 +798,6 @@ window.__ModuleLoader__.load({
         maxAwaitingApproval: String(row.maxAwaitingApproval ?? 20),
         reclaimWorktrees: row.reclaimWorktrees !== false,
         release: row.release !== false,
-        releaseWindowMs: formatDuration(Number(row.releaseWindowMs ?? 300000)),
         modelKey: modelKeyOf(row.model?.provider, row.model?.model),
         modelEffort: typeof row.model?.reasoningEffort === 'string' ? row.model.reasoningEffort : '',
         bot: bot !== null,
@@ -818,7 +818,7 @@ window.__ModuleLoader__.load({
         return ms === null ? String(text ?? '').trim() : ms
       }
       const prompts = {}
-      for (const role of ['worker', 'review', 'triage', 'task', 'im']) {
+      for (const role of ['worker', 'review', 'triage', 'task', 'im', 'release']) {
         const value = form.prompts?.[role]
         if (typeof value !== 'string' || value.trim() === '') continue
         // The displayed default is not a custom override; omit it (and a
@@ -851,7 +851,6 @@ window.__ModuleLoader__.load({
             maxAwaitingApproval: row.maxAwaitingApproval.trim() === '' ? undefined : row.maxAwaitingApproval.trim(),
             reclaimWorktrees: row.reclaimWorktrees,
             release: row.release,
-            releaseWindowMs: durationValue(row.releaseWindowMs ?? ''),
           }
           if (row.proxyUrl.trim() !== '') {
             next.proxy = {
@@ -1817,7 +1816,7 @@ window.__ModuleLoader__.load({
           h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('prompts.title')),
             h('p', { className: 'wsa-hint' }, t('prompts.hint')),
-            h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'task', 'im'].map(role => {
+            h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'task', 'im', 'release'].map(role => {
               const id = makeId(prefix, 'prompt', role)
               const panelId = makeId(prefix, 'prompt', role, 'panel')
               const defaultText = typeof state.defaultPrompts?.[role] === 'string' ? state.defaultPrompts[role] : ''
@@ -1853,7 +1852,8 @@ window.__ModuleLoader__.load({
                   h('p', { className: 'wsa-hint' }, t(`prompts.${role}Hint`)),
                   h('p', { className: 'wsa-hint' }, t('prompts.variables'),
                     ' · {repository} {baseBranch} {worktreePath} {branch} {runId} {ticketId} {ticketNumber} {ticketTitle} {eventKind}',
-                    role === 'im' ? ' {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}' : null),
+                    role === 'im' ? ' {platform} {conversationType} {conversationId} {sender} {replyTargetRef} {text}' : null,
+                    role === 'release' ? ' {targetVersion} {targetTag} {currentVersion} {currentTag}' : null),
                 ),
               )
             })),
@@ -2006,7 +2006,6 @@ window.__ModuleLoader__.load({
                 detailsGroup(t('panel.release'), [
                   switchField('reclaimWorktrees', t('field.reclaimWorktrees')),
                   switchField('release', t('field.release')),
-                  field('releaseWindowMs', t('field.releaseWindowMs'), { hint: t('field.releaseWindowMsHint'), durationMin: 0 }),
                   h('p', { className: 'wsa-hint', style: { gridColumn: '1 / -1' } }, t('field.releaseHint')),
                 ]),
                 h('div', { className: 'wsa-section' },
