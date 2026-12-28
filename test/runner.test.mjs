@@ -1005,3 +1005,52 @@ test('runner: a created PR receipt carries the repository, branch, base and head
   h.ctx.emit('session/event', { id: h.delivered[0] }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
   await started
 })
+
+// ---- issue #177 second review: authorized repair pushes and repair Runs ----
+
+test('runner: a release Run push records the task-authorized head; a repair Run reuses the existing version PR and never opens a second one', async () => {
+  const h = await harness({ purpose: 'release', holdTurn: true, forgeExtra: {
+    async findPrForBranch() { return [] },
+    async viewPr() { return { number: 41, url: 'u41', state: 'OPEN', headRefName: 'release/v0.15.0', baseRefName: 'main', headRefOid: 'head-42' } },
+    async createPr() { throw new Error('a repair Run must not create a second PR') },
+  } })
+  h.setRunCommand(async (argv) => {
+    const command = argv.join(' ')
+    if (command === 'git rev-parse HEAD') return { code: 0, stdout: 'head-42\n', stderr: '' }
+    if (command === 'git rev-parse --path-format=absolute --git-common-dir') return { code: 0, stdout: '/repo/.git\n', stderr: '' }
+    return { code: 0, stdout: '', stderr: '' }
+  })
+  await h.repo.worktrees.put('w1|agent/issue-1', { worktreeId: 'w1|agent/issue-1', workspaceId: 'w1', path: '/repo/.worktrees/issue-1', branch: 'release/v0.15.0', state: 'active' })
+  const started = h.runner.execute(h.run.runId)
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  const sessionId = h.delivered[0]
+  // A release-task Run's push is recorded on the task as its authorized head.
+  await h.runner.pushFromWorker(sessionId)
+  let release = h.repo.releaseTasks.get('release-task-1')
+  assert.equal(release.versionPrAuthorizedHead, 'head-42')
+  // A repair Run (the same task's next Run) reuses the existing PR.
+  await h.repo.runs.put('run-1', { ...h.repo.runs.get('run-1'), repair: true })
+  await h.repo.releaseTasks.put('release-task-1', { ...h.repo.releaseTasks.get('release-task-1'), versionPrNumber: 41, versionPrHeadSha: 'head-41' })
+  const create = await h.runner.createPrFromWorker(sessionId, { title: 'T', body: 'B', base: 'main' })
+  assert.equal(create.number, 41, 'the repair Run returns the existing version PR')
+  assert.equal(h.repo.releaseTasks.get('release-task-1').versionPrAuthorizedHead, 'head-42')
+  h.ctx.emit('session/event', { id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await started
+})
+
+test('runner: a repair Run with no open version PR refuses to create one', async () => {
+  const h = await harness({ purpose: 'release', holdTurn: true, forgeExtra: {
+    async findPrForBranch() { return [] },
+    async viewPr() { return { number: 41, state: 'MERGED', merged: true } },
+  } })
+  h.repo.runs.put('run-1', { ...h.repo.runs.get('run-1'), repair: true })
+  await h.repo.releaseTasks.put('release-task-1', { ...h.repo.releaseTasks.get('release-task-1'), versionPrNumber: 41, versionPrHeadSha: 'head-41' })
+  const started = h.runner.execute(h.run.runId)
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  await assert.rejects(
+    () => h.runner.createPrFromWorker(h.delivered[0], { title: 'T', body: 'B', base: 'main' }),
+    /is not open/,
+  )
+  h.ctx.emit('session/event', { id: h.delivered[0] }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await started
+})

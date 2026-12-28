@@ -152,7 +152,7 @@ IM 访问由**配对码授权**控制，而不是白名单。没有授权的用�
 
 ### 临时 Session 与触发条件
 
-插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建或恢复 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review` / `prompts.triage` / `prompts.task`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
+插件自建的所有临时 Session 都走同一条生命周期：以任务给出的路径为 `cwd` 创建或恢复 Session（使用绑定配置的预设与模型），注册到唯一的 Session 注册表，投递一个 prompt，等待本轮 `turn/end`（超时则取消，宽限时间后仍未结束也会释放），排空派生的 subagent Session 并 `dispose`。所有临时 Session 都在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）。任务触发来源只决定这次 Session 做什么——提示词（`prompts.im` / `prompts.worker` / `prompts.review` / `prompts.triage` / `prompts.task` / `prompts.release`）、是否绑定 Run 与队列键；所有 Session 共用工作区的 `sessionTimeoutMs`，不再按任务区分会话类型或角色。工具只按 Session 的能力工作（是否拥有活跃 Run、是否带 `inboundKey`），不依赖命名角色。
 
 同一个 IM 对话（`workspaceId|platform|botId|conversationType|conversationId`）长期复用同一个 Session：首次收到授权消息时创建 Session，并把「对话 ↔ Session」绑定持久化在存储域的 `im_conversations` 表（含 Session id 与当前话题标题）；后续每条消息经 `ctx.agents.resume` 恢复它，只投递当前用户消息、发送者与会话信息、`inboundKey`、最新基础分支快照与行为约束，不再注入任何历史块。本轮 `turn/end` 后插件只 `dispose` Agent（释放内存，保留 Session 及其日志），不创建新 Session。插件重启后按该绑定继续恢复原 Session；Session 已归档、被删除或确认无法恢复时自动新建 Session 并更新绑定；仍被使用的 Session（本进程或其他进程持有）不会被替换，消息保持 `pending` 等待重试且不消耗重试次数；宿主只是保活为 idle 的 Agent（例如在 GUI 中打开过的会话）不算占用，插件会直接向它投递本轮消息，本轮结束后也不 `dispose` 它。不同用户私聊、不同群聊之间完全隔离。同一对话内，新消息会**打断**正在进行的 turn：用 DSH 合法的 `user` 取消原因中止旧 Agent 的 turn，被中断的消息标为 `interrupted`（终态，不重试，且拒绝再 `superagent_reply`）；新消息排到队首，待宿主结束被取消的 turn 并释放旧 Agent 后，在同一个 Session 中下一个处理，此前已排队的消息保留原位、之后仍会被答复，不会被丢弃。重试或重放中较早的 `pending` 消息不会打断正在进行的 turn，按到达顺序等待。不同对话仍可并行。Session 在首个 `turn/start` 后加入所属 Workspace 的会话成员列表（创建时保持非成员，避免空白 Session 被 GUI「新会话」复用）。标题为 `问答 · <最新话题摘要>`，直接更新原 Session：话题变化时随之更新，「继续」「好的」「就这样做」等没有独立语义的消息保留原话题标题，不含项目名和短 id，沿用 80 字节截断规则；不为此额外发起 LLM 请求，也不覆盖人工重命名。用户在 IM 中发送 `/new` 会解除当前绑定并回复确认，下一条消息开启全新 Session，不继承旧上下文。仍在绑定的 IM 对话 Session 不会被自动归档；被替换或重置后的旧 Session 按下方规则正常归档。
 
@@ -234,7 +234,7 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 ### 提示词即配置
 
-插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
+插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task`、`prompts.release` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务、准备发布版本 PR），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
 
 ### 外部 PR 评审
 
@@ -278,17 +278,18 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 1. **IM 确认触发。** 用户在 IM 对话里发送 `/release`（也可 `/release status`、`/release cancel`、`/release retry`），或由 IM 对话 Session 调用 `superagent_release(action="confirm"|"status"|"cancel"|"retry")`。`/release` 命令由插件直接处理并在对话里直接回复，不经过对话 Session。同一项目（按 forge、host、repository 组成的一致项目标识，跨工作区）同时只允许一个进行中的发布任务（`preparing`、`pr_open`、`verifying`、`tagged` 或 `paused`）；第二个确认会被拒绝并回复已有任务，跨工作区并发确认也只会创建一份任务和一个 Worker Run。
 2. **计算并锁定目标版本。** 插件读取最新 `vX.Y.Z` tag 到最新基础分支提交之间的提交，按 Conventional Commits 的消息分类：breaking（类型或 scope 后的 `!`，或正文的 `BREAKING CHANGE:` / `BREAKING-CHANGE:` footer）→ major，`feat` → minor，`fix`/`perf` → patch，其余类型（`docs`/`chore`/`refactor`/`test`/`build`/`ci`/`style`/`revert`）或不符合格式的消息 → none。取最高级别应用到最新 tag（没有 tag 时为 `0.0.0`），得到目标版本（如 `v0.37.0` → `0.38.0`）。范围内没有提交、没有升级提交、或目标 tag 已被占用时不会创建任务，并回复原因。任务记录持久化当前版本/tag、目标版本/tag、bump、Release notes、基础分支与 base commit：**目标一旦确定，在本次发布过程中不变**；重启后恢复同一个目标，不会重新计算。
 3. **Worker 按项目 `AGENTS.md` 准备版本 PR。** 插件创建 `purpose: 'release'` 的临时 Run（分支 `release/vX.Y.Z`，提示词 `prompts.release`），明确给出 `Release current version`、`Target version`、`Target tag`，要求 Worker 阅读目标仓库 `AGENTS.md` 里的发布说明，按项目约定修改版本声明文件、运行项目给出的发布校验、在 `release/vX.Y.Z` 上提交并开 PR；Worker 不得自行计算或更改目标版本，不得创建 tag 或 Release、不得发布产物。插件不提供语言适配。
-4. **项目 CI 校验版本文件。** 发布分支名携带目标版本（`release/v0.38.0`），项目 CI 据此校验自己的版本文件（本仓库的 `check-version.mjs` 要求 `package.json` 与 `package-lock.json` 都等于分支目标版本）；普通 PR 只校验版本文件之间的一致性，不再要求提升版本。CI 失败由 Worker 修复。
+4. **项目 CI 校验版本文件；CI 失败由发布任务接管修复。** 发布分支名携带目标版本（`release/v0.38.0`），项目 CI 据此校验自己的版本文件（本仓库的 `check-version.mjs` 要求 `package.json` 与 `package-lock.json` 都等于分支目标版本）；普通 PR 只校验版本文件之间的一致性，不再要求提升版本。版本 PR 的 CI 失败事件（`pr_check_failed`，且失败的是 PR 当前 head）由发布任务接管：在同一任务、同一分支和同一 Worktree 上调度一个 `purpose: 'release'` 的修复 Run（提示词说明修复已有版本 PR、用 `superagent_push` 推送、不要新建 PR），同一失败事件不会重复调度。任务保留创建回执证明 PR 身份，并另行记录该任务授权的推送 head（`versionPrAuthorizedHead`）；修复后 CI 通过且人工合并即可继续发布，未经该任务授权的 head 变化仍会暂停。
 5. **人工合并版本 PR。** 合并后插件做发布前校验，任一项不通过都会把任务**暂停**（`paused`）并记录原因，**禁止自动顺延版本或移动已有 Tag**：
-   - 版本 PR 属于本次发布任务：必须能对上该任务版本 PR Run 的 `superagent_create_pr` 创建回执（含仓库、PR 编号、目标分支与提交），仅有同名分支或分支归属的 PR 一律不算，暂停待人工核对；
+   - 版本 PR 属于本次发布任务：必须能对上该任务版本 PR Run 的 `superagent_create_pr` 创建回执（含仓库、PR 编号、目标分支与提交），PR 当前 head 是创建提交或该任务本身授权的修复推送提交；仅有同名分支或分支归属的 PR 一律不算，暂停待人工核对。创建调用尚未落盘回执（`intent`）时先等待其回执，不凭不完整的列表暂停；重试和重启恢复先核对原 Run 的创建意图/回执，匹配时才恢复回执并进入 `pr_open`，只有确认原 Run 没有创建 PR 才启动新的 Worker Run；
    - 版本 PR 已合并到任务指定的 base 分支（head/base 与任务记录不符即暂停）；
-   - 合并 SHA 确定（取 PR 的合并提交，缺失时暂停），且该合并提交的 CI **明确**为 `pass`（失败暂停、pending 等待；读取失败、响应不完整或无法解析按 `unknown` 等待重查，绝不放行；`none`（无 CI 结果）也暂停，不再靠超时推断为通过——要求发布校验明确通过）；
-   - 合并提交的第一父链（base 分支）在确认时的冻结 base commit 之后没有新增提交（任何非合并提交，包括非规范消息、`refactor`、`revert` 等，都视为确认范围外的变更，暂停并要求重新确认，避免以冻结目标静默发布范围外变更）；
+   - 合并 SHA 确定（取 PR 的合并提交，缺失时暂停），且该合并提交的发布 CI **明确**通过：与普通 PR 就绪判断分开，要求至少一项有效检查明确 `SUCCESS`，所有检查结果完整可判定（全跳过或全 neutral 视为无有效 CI，暂停；已完成但结论缺失/无法解析按 `unknown` 等待重查；读取失败、响应不完整也等待重查）；失败暂停、pending 等待；无 CI 结果（`none`）也暂停，不靠超时推断；
+   - 合并提交的第一父链（base 分支）在确认时的冻结 base commit 之后没有新增提交：普通合并取版本合并提交的第一父提交与冻结 base 比较，合并进来的业务分支提交（含合入它的 merge commit）都算范围外；squash / rebase / fast-forward 等单父提交合并单独验证实际范围（相对冻结 base 的第一父提交及与授权 PR head 的树比较），任何非规范消息、`refactor`、`revert`、merge commit 等都属于确认范围外的变更，暂停并要求重新确认，无法证明范围时同样暂停，避免以冻结目标静默发布范围外变更；
    - 目标 tag 未被其他提交占用、目标版本仍高于最新 tag。
-   首次发布与恢复（`/release retry`）都会重新核对上述 CI、提交范围与远端 tag；创建 Release 前还会再次读取远端 tag，tag 缺失或指向变化即暂停，**不会自动移动或重建 tag**。暂停的任务用 `/release retry` 在同一冻结目标上恢复（重试版本 PR 阶段会重新消耗 Worker Run 的重试次数）。
+   首次发布与恢复（`/release retry`）都会重新核对上述 CI、提交范围与远端 tag；创建 Release 前还会再次读取远端 tag，tag 缺失或指向变化即暂停，**不会自动移动或重建 tag**。创建 tag 的响应丢失（结果未知）时任务保留待核对状态，下一次 tick 或取消前先读取远端 tag：指向已验证的合并 SHA 则恢复为 `tagged` 并继续完成 Release（不重复建 tag/Release），查询失败则保持待核对，指向其他提交按冲突暂停。暂停的任务用 `/release retry` 在同一冻结目标上恢复（重试版本 PR 阶段会重新消耗 Worker Run 的重试次数）。
+   取消后再重新确认同一版本：旧任务的已合并 PR 不会被仅凭分支名认领；若该 PR 可由旧任务的创建回执（及授权 head）证明，新确认会记录 `recoveredFromTaskId` 并恢复该合并 PR 的发布校验；无法证明的历史 PR 不会阻断新任务，新任务会重新启动 Worker。
 6. **打 tag 与创建 Release。** 只有校验通过的合并提交才会被打上 `vX.Y.Z` tag 并创建平台 Release（GitHub / GitLab / Gitea / Gitee），标题 `Release vX.Y.Z`，说明列出上一个 tag 以来各提交的 Conventional Commit 标题。项目 CI 负责构建和发布产物（本仓库的 npm 由 `vX.Y.Z` tag 触发，合并到 `main` 只跑检查）。
 
-取消与安全终止：`/release cancel` 会结束尚未成功创建 tag 的任务，**保留失败原因**（`error`），释放项目锁，并停止该任务关联的已排队或运行中的 Worker Run（排队 Run 直接取消，运行中的 Worker 被中断；Worker 在 push、创建 PR 前也会复核任务状态，任务已取消则拒绝写入）。已有 tag 保持不变。任务一旦成功创建了自己的 tag（`tagged` 或已 `released`），不能再取消（回复 `too-late`）；处于暂停（含 paused 且未打 tag）的任务即使版本 PR 已合并且目标 tag 冲突，也可以取消以解除项目锁，再发起新的发布任务。暂停的任务在等待人工处理期间仍占用该项目的发布锁。
+取消与安全终止：`/release cancel` 会结束尚未成功创建 tag 的任务，**保留失败原因**（`error`），释放项目锁，并停止该任务关联的已排队或运行中的 Worker Run（排队 Run 直接取消，运行中的 Worker 被中断；Worker 在 push、创建 PR 前也会复核任务状态，任务已取消则拒绝写入）。创建 tag 的结果未知时，取消前先核对远端：目标 tag 指向已验证的合并 SHA 则恢复 `tagged` 并完成 Release（回复 `too-late`）；远端查询失败则保留待核对状态（`tag-unverified`），指向其他提交按冲突暂停（`tag-conflict`），均不取消。已有 tag 保持不变。任务一旦成功创建了自己的 tag（`tagged` 或已 `released`），不能再取消（回复 `too-late`）；处于暂停（含 paused 且未打 tag）的任务即使版本 PR 已合并且目标 tag 冲突，也可以取消以解除项目锁，再发起新的发布任务。暂停的任务在等待人工处理期间仍占用该项目的发布锁。
 
 任务状态机：`preparing`（查找/创建工作版本 PR）→ `pr_open`（等待人工合并版本 PR）→ `verifying`（发布前校验并打 tag）→ `tagged` → `released`，另有 `paused`（保留 `resumeState`）与 `cancelled`。每次外部写入都由任务记录守护（并在写入前复核 `release` 开关，`/release retry` 与定时 tick 一样遵守 `release: false`），重启或重试会继续未完成的发布，不会重复打 tag、重复创建 Release 或重新计算目标。旧 tag 与历史 Release 保持不变。在工作区卡片中关闭 `release: false` 即可禁用（`/release` 会回复发布功能已关闭）。
 

@@ -567,3 +567,41 @@ test('gitlab, gitea and gitee forges: commitCiState returns unknown on a failed 
   const giteeMalformed = createGiteeForge({ baseUrl: 'http://e/api/v5', token: async () => 't', fetchImpl: malformed.fetchImpl })
   assert.equal(await giteeMalformed.commitCiState('o/r', 'sha-1'), 'unknown')
 })
+
+// ---- issue #177 review (round 2): release CI requires an explicit success ----
+
+test('release CI classification: all-skipped is none, an unrecognized result is unknown, and skipped/neutral may accompany a success', async () => {
+  const { githubReleaseCommitCiState, giteeReleaseCiState, giteaReleaseCiState } = await import('../lib/forge/readiness.js')
+  const { gitlabCiState } = await import('../lib/forge/readiness.js')
+  const runs = (...items) => ({ total_count: items.length, check_runs: items })
+  const check = (status, conclusion) => ({ status, conclusion })
+
+  // GitHub: all skipped is none, a completed check with no recognized
+  // conclusion stays unknown, and optional skips/neutral next to a success pass.
+  assert.equal(githubReleaseCommitCiState([check('completed', 'skipped')], { statuses: [] }), 'none')
+  assert.equal(githubReleaseCommitCiState([check('completed', 'success'), check('completed', null)], { statuses: [] }), 'unknown')
+  assert.equal(githubReleaseCommitCiState([check('completed', 'success'), check('completed', 'skipped'), check('completed', 'neutral')], { statuses: [] }), 'pass')
+  assert.equal(githubReleaseCommitCiState([check('completed', 'success')], { statuses: [{ context: 'docs', state: 'pending' }] }), 'pending')
+  assert.equal(githubReleaseCommitCiState([check('completed', 'success')], { statuses: [{ context: 'docs', state: 'failure' }] }), 'fail')
+  assert.equal(githubReleaseCommitCiState([check('completed', 'success')], null), 'unknown', 'both endpoints are required')
+
+  // Gitee: all skipped is none; one success cannot mask an unrecognized result.
+  assert.equal(giteeReleaseCiState(runs(check('completed', 'skipped'), check('completed', 'skipped'))), 'none')
+  assert.equal(giteeReleaseCiState(runs(check('completed', 'success'), check('completed', null))), 'unknown')
+  assert.equal(giteeReleaseCiState(runs(check('completed', 'success'), check('completed', 'skipped'))), 'pass')
+  assert.equal(giteeReleaseCiState(runs(check('completed', 'success'), check('in_progress', null))), 'pending')
+  assert.equal(giteeReleaseCiState({ total_count: 2, check_runs: [check('completed', 'success')] }), 'unknown', 'incomplete check list')
+
+  // Gitea: the individual statuses decide; all skipped is none.
+  assert.equal(giteaReleaseCiState({ state: 'success', total_count: 1, statuses: [{ state: 'skipped' }] }), 'none')
+  assert.equal(giteaReleaseCiState({ state: 'success', total_count: 1, statuses: [{ state: 'success' }] }), 'pass')
+  assert.equal(giteaReleaseCiState({ state: 'success', total_count: 2, statuses: [{ state: 'success' }, { state: 'skipped' }] }), 'pass')
+  assert.equal(giteaReleaseCiState({ state: 'success', total_count: 1, statuses: [{ state: 'mystery' }] }), 'unknown')
+  assert.equal(giteaReleaseCiState({ state: 'success', total_count: 1 }), 'unknown', 'individual statuses are required')
+  assert.equal(giteaReleaseCiState({ state: 'success', total_count: 0, statuses: [] }), 'none', 'no CI at all')
+
+  // GitLab: a skipped pipeline is none, never a pass.
+  assert.equal(gitlabCiState('skipped'), 'none', 'a skipped GitLab pipeline is never a pass')
+  assert.equal(gitlabCiState('success'), 'pass')
+  assert.equal(gitlabCiState('unknown-state'), 'unknown')
+})

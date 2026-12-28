@@ -79,6 +79,14 @@ test('release prompt carries the frozen target, the AGENTS.md instruction and th
   assert.doesNotMatch(DEFAULT_PROMPTS.release, /VERSION/)
   const unmatched = workerPrompt({ release, prompts: { release: 'RELEASE {repository} {baseBranch} {branch}' } })
   assert.match(unmatched, /RELEASE o\/r main agent\/issue-1/)
+
+  // A repair Run repairs the existing version PR and never opens a new one;
+  // an ordinary version PR Run opens the PR.
+  const repair = workerPrompt({ release: { ...release, versionPrNumber: 41 }, releaseRepair: true })
+  assert.match(repair, /repairs the failing CI of the existing version PR #41/)
+  assert.match(repair, /superagent_push/)
+  assert.match(repair, /Do not open a new PR/)
+  assert.doesNotMatch(prompt, /Do not open a new PR/)
 })
 
 test('review prompt uses the configured review template; empty prompt falls back to the default', () => {
