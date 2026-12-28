@@ -991,6 +991,36 @@ test('a queued Run alone does not make the service busy', async () => {
   assert.equal(service.isBusy(), false)
 })
 
+test('a Run deferred while its Session is held is not started before its retry time unless the Session is idle again', async () => {
+  const { service, live } = await makeService()
+  const ticket = {
+    ticketId: 'w1|o/r|issue|13', workspaceId: 'w1', objectType: 'issue', number: 13, repository: 'o/r',
+    state: 'tracking', externalState: 'open', labels: [], links: [], createdAt: 't', updatedAt: 't',
+  }
+  await service.repo.tickets.put(ticket.ticketId, ticket)
+  await service.repo.runs.put('run-deferred', {
+    runId: 'run-deferred', workspaceId: 'w1', ticketId: ticket.ticketId, triggerEventIds: [], sessionId: 's-held',
+    branch: 'agent/issue-13', status: 'queued', startedAt: 't',
+    deferredUntil: new Date(Date.now() + 60000).toISOString(),
+  })
+  live.set('s-held', { id: 's-held', status: 'running', session: { id: 's-held' } })
+  const executed = []
+  service.runner.execute = async (runId) => {
+    executed.push(runId)
+    await service.repo.runs.put(runId, { ...service.repo.runOf(runId), status: 'succeeded', endedAt: 't' })
+    return 'succeeded'
+  }
+  service.pump('w1')
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(executed, [], 'a held Session keeps the deferred Run waiting')
+
+  // The host now keeps the Session idle: it can be borrowed without waiting.
+  live.set('s-held', { id: 's-held', status: 'idle', session: { id: 's-held' } })
+  service.pump('w1')
+  assert.ok(await waitFor(() => executed.length === 1))
+  assert.equal(executed[0], 'run-deferred')
+})
+
 test('a conversation queue that is still draining keeps the service busy until its next turn ends', async () => {
   const { service, created, resumed, send, turnStart, emit } = await makeService({ holdCancel: true })
   await send('m1', 'first')
