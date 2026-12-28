@@ -186,7 +186,7 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 准入规则是 `lib/core/ticket-logic.js` 中的纯函数：触发标签（留空 = 不设门槛，打开的 Issue 即启动 Run）、允许的操作者身份、Ticket 状态/锁、分支锁、工作区并发与重试上限。
 
-未关闭 Issue 上的新评论可以在 `waiting_external`、`processed` 或 `needs_human` 状态下准入新一轮 Run，Issue 重新打开也可把 `needs_human` 重新准入（其他事件与标签不会；已关闭 Issue 不自动触发；重试上限耗尽导致的 `needs_human` 仍会被 `retry-limit` 拒绝，只能由操作员重新排队），准入时清除等待状态与 `processed` 标记；Worker 的提示词包含该 Issue 最近的评论（最多 20 条），因此即使多个待处理事件合并成一个 Run，也不会丢掉中间评论的内容。
+未关闭 Issue 上的新评论可以在 `waiting_external`、`processed` 或 `needs_human` 状态下准入新一轮 Run，对 `processed` Issue 的编辑（`issue_edited`，例如 `superagent_update_issue`）同样会开启新一轮开发，Issue 重新打开也可把 `needs_human` 重新准入（其他事件与标签不会；已关闭 Issue 不自动触发；`needs_human` 只接受评论与重新打开，编辑和标签仍等待人工；重试上限耗尽导致的 `needs_human` 仍会被 `retry-limit` 拒绝，只能由操作员重新排队），准入时清除等待状态与 `processed` 标记；Worker 的提示词包含该 Issue 最近的评论（最多 20 条），因此即使多个待处理事件合并成一个 Run，也不会丢掉中间评论的内容。
 
 ### 外部 Issue 分诊与审批
 
@@ -203,7 +203,7 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 ### 已处理标记（Processed）
 
-关联 PR 通过 CI 且没有合并冲突的 Issue 会被标记为 `processed`：在 Issue 上评论、添加 `已处理` 标签，并向创建该 Issue 的 IM 会话回复（仅限 IM 创建的 Issue；开发者创建的 Issue 只评论和加标签）。插件永不关闭 Issue：PR 正文带有 `Closes #<n>`，由平台在人工合并时关闭。就绪状态在 PR 事件和轮询（`readinessPollMs`）中检查；普通 PR 不再需要提升版本，发布是独立的发布任务（见「发布」）。Issue 在有活跃 Run 时不重新标记为 `processed`；评论准入会清除该标记，待新改动就绪后再次标记（评论与标签写入按 CallIntent 去重，不会重复发同一条评论）。
+关联 PR 通过 CI 且没有合并冲突的 Issue 会被标记为 `processed`：在 Issue 上评论、添加 `已处理` 标签，并向创建该 Issue 的 IM 会话回复（仅限 IM 创建的 Issue；开发者创建的 Issue 只评论和加标签）。插件永不关闭 Issue：PR 正文带有 `Closes #<n>`，由平台在人工合并时关闭。就绪状态在 PR 事件和轮询（`readinessPollMs`）中检查；普通 PR 不再需要提升版本，发布是独立的发布任务（见「发布」）。Issue 在有活跃 Run 时不重新标记为 `processed`；评论、编辑或重新打开会清除该标记，待新一轮（该 Issue 上最近一次 work Run）的改动就绪后再次标记，并发布一条新的「已处理」评论、向 IM 会话再回送一次通知（正文带 PR head 短 SHA，以区分轮次）；`已处理` 标签只添加一次。同一轮内的重复轮询、重启与重试按轮次标识去重（评论用轮次作用域的 CallIntent，IM 回复的 outbox 键也带轮次），不会重复发布评论或重复通知。
 
 ### 冲突修复
 
