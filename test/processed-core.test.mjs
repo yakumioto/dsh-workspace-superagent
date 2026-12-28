@@ -326,29 +326,6 @@ test('readiness watcher: after a base sync a conflict goes to the conflict-repai
   assert.equal(ingested.filter(e => e.kind === 'pr_base_sync').length, 1, 'no new sync once the PR is up to date')
 })
 
-test('readiness watcher: a release version sync branch is exempt from the version-bump check', async () => {
-  const repo = createRepo(memoryDomain())
-  await repo.bindings.put('w1', binding)
-  const { issue, pr } = seedTickets(repo)
-  pr.headSha = 'head-1'
-  pr.headRef = 'release/v0.18.0'
-  pr.branch = 'release/v0.18.0'
-  await repo.tickets.put(issue.ticketId, issue)
-  await repo.tickets.put(pr.ticketId, pr)
-  let reads = 0
-  const forge = {
-    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u', headRefName: 'release/v0.18.0' }),
-    async getFile() { reads += 1; return '0.18.0' },
-    async listTags() { return [{ name: 'v0.17.0', sha: 'old' }] },
-  }
-  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
-  const ingested = []
-  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, ingest: async (b, e) => ingested.push(e) })
-  await watcher.poll()
-  assert.equal(reads, 0, 'release PR is not version-checked')
-  assert.equal(ingested.length, 0)
-})
-
 test('readiness watcher: an up-to-date external PR gets no comment and a closed Issue is not marked', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)

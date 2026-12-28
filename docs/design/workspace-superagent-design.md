@@ -209,12 +209,12 @@ export interface ImAdapter {
 | `AuthCode` | `code` | `workspaceId`, `type`, `targetId`, `label?`, `expiresAt`, `usedAt?` |
 | `Event` | `(workspaceId, platform, providerEventId)` | `kind`, `objectRef`, `actor`, `version`, `receivedAt`, `payloadHash`, `status` |
 | `Ticket` | `(workspaceId, forge, repository, objectType, objectNumber)` | `state`（§4.2）, `source`, `links [{ticketId, relation, originRunId}]`, `waitReason`, `recoveryCondition`, `lastObservedVersion` |
-| `Run` | `runId`（递增） | `ticketId`, `triggerEventIds`, `sessionId`, `worktreeId?`, `branch`, `baseCommit`, `baseSync?`, `purpose?`（work / review / release）, `releaseId?`, `status`, `startedAt`, `endedAt`, `resultSummary`, `evidence`, `error`, `attemptOf?` |
+| `Run` | `runId`（递增） | `ticketId`, `triggerEventIds`, `sessionId`, `worktreeId?`, `branch`, `baseCommit`, `baseSync?`, `purpose?`（work / review / release / triage / task）, `releaseTaskId?`, `status`, `startedAt`, `endedAt`, `resultSummary`, `evidence`, `error`, `attemptOf?` |
 | `Session` | `sessionId` | `runId?`, `status` |
 | `Worktree` | `worktreeId` / `path` | `repository`, `path`, `branch`, `baseCommit`, `baseSync?`, `baseSnapshot?`, `ownerTicketIds`, `state`（active / retained / reclaimable / reclaimed / unknown） |
 | `OutboxItem` | `outboxId` | `kind`（im-reply / forge-comment / forge-pr / push）, `idempotencyKey`, `payload`, `status`, `attempts` |
 | `CallIntent` | `callId` | `runId`, `toolName`, `argumentsDigest`, `expectedExternal`, `createdAt`, `status`, `receipt` |
-| `Release` | `releaseId`（`workspaceId|repository|pr:<首 PR>`） | `openedAt`, `dueAt`, `items [{prNumber, title, issueNumber?, sha?, declaredVersion?, bump?, invalidVersion?}]`, `sha?`, `version?`, `tag?`, `notes?`, `url?`, `state`（§4.2）, `error?`, `versionPrBranch?`, `versionPrNumber?`, `versionPrNumbers?`, `versionPrRunId?`, `versionPrMerged?`, `versionPrMergeSha?`, `versionPrAttempts?`, `updatedAt` |
+| `ReleaseTask` | `taskId`（`release-<uuid>`） | `workspaceId`, `repository`, `baseBranch`, `state`（§4.2）, `resumeState?`, `currentVersion`, `currentTag?`, `targetVersion`, `targetTag`, `bump?`, `notes?`, `baseCommit?`, `versionPrBranch`, `versionPrRunId?`, `versionPrAttempts?`, `versionPrNumber?`, `versionPrHead?`, `versionPrBase?`, `mergeSha?`, `tagSha?`, `ciState?`, `releaseUrl?`, `error?`, `createdAt`, `updatedAt` |
 | `Cursor` | `(workspaceId, source)` | 轮询游标、最后已处理事件时间 |
 | `InboundQueueItem` | `(platform, botId, key)` | `payload`, `state`（pending / dispatched / done / interrupted / dead） |
 

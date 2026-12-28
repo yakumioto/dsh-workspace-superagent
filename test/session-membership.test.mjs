@@ -156,7 +156,7 @@ test('formatSessionTitle joins type, object, summary and short id with the fixed
   assert.equal(formatSessionTitle({ type: '问题', object: '#91', summary: '修复登录', id: 'abcd' }), '问题 · #91 · 修复登录 · abcd')
   assert.equal(formatSessionTitle({ type: '合并', object: '#93', summary: '统一标题', id: 'abcd' }), '合并 · #93 · 统一标题 · abcd')
   assert.equal(formatSessionTitle({ type: '评审', object: '#93', summary: '统一标题', id: 'abcd' }), '评审 · #93 · 统一标题 · abcd')
-  assert.equal(formatSessionTitle({ type: '版本', object: 'v0.16.3', summary: '版本同步', id: 'abcd' }), '版本 · v0.16.3 · 版本同步 · abcd')
+  assert.equal(formatSessionTitle({ type: '版本', object: 'v0.16.3', summary: '发布版本 PR', id: 'abcd' }), '版本 · v0.16.3 · 发布版本 PR · abcd')
 })
 
 test('formatSessionTitle truncates only the summary, keeps the short id and stays within 80 bytes', () => {

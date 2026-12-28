@@ -325,6 +325,61 @@ test('task flow: the merge commit must belong to this task - a version PR merged
   }
 })
 
+test('task flow: a pause for a wrong head/base stays paused on retry - the verification is re-proven', async () => {
+  const { repo, forge, manager } = setup({
+    options: { branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }], mergeShas: { 41: 'merge-41' }, ciState: 'pass' },
+  })
+  const started = await manager.request(binding)
+  forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, headRefName: 'release/v0.38.0', baseRefName: 'develop', mergeCommitSha: 'merge-41' })
+  await manager.tick(binding)
+  let task = repo.releaseTaskOf(started.task.taskId)
+  assert.equal(task.state, 'paused')
+  assert.equal(task.versionPrBase, 'develop', 'the mismatching fact is recorded')
+  const retried = await manager.retry(binding)
+  assert.equal(retried.ok, true)
+  task = repo.releaseTaskOf(started.task.taskId)
+  assert.equal(task.state, 'paused', 'the wrong-base merge is refused again on retry')
+  assert.match(task.error, /merged into develop/)
+  assert.equal(forge.calls.tags.length, 0)
+})
+
+test('task flow: an existing target tag whose commit cannot be read pauses the task; missing PR head/base fails closed', async () => {
+  const { repo, forge, manager } = setup({
+    options: { branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }], mergeShas: { 41: 'merge-41' }, ciState: 'pass' },
+  })
+  const started = await manager.request(binding)
+  forge.state.tags.push({ name: 'v0.38.0', sha: '' })
+  forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, headRefName: 'release/v0.38.0', baseRefName: 'main', mergeCommitSha: 'merge-41' })
+  await manager.tick(binding)
+  const task = repo.releaseTaskOf(started.task.taskId)
+  assert.equal(task.state, 'paused')
+  assert.match(task.error, /cannot be read/)
+  assert.equal(forge.calls.tags.length, 0)
+
+  const noFacts = setup({
+    options: { branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }], mergeShas: { 41: 'merge-41' }, ciState: 'pass' },
+  })
+  const started2 = await noFacts.manager.request(binding)
+  // The PR merge is seen but neither the event nor a later view gives its head/base.
+  noFacts.forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, mergeCommitSha: 'merge-41' })
+  await noFacts.manager.tick(binding)
+  const task2 = noFacts.repo.releaseTaskOf(started2.task.taskId)
+  assert.equal(task2.state, 'paused')
+  assert.match(task2.error, /head\/base could not be verified/)
+  assert.equal(noFacts.forge.calls.tags.length, 0)
+})
+
+test('task flow: a mid-task tick that fires a version PR Run while one is already queued starts no duplicate', async () => {
+  const { repo, manager, runs } = setup({ options: { branchPrs: [] } })
+  const started = await manager.request(binding)
+  const taskId = started.task.taskId
+  assert.equal(runs.length, 1)
+  await manager.tick(binding)
+  await manager.tick(binding)
+  assert.equal(runs.length, 1, 'the active version PR Run is awaited, not duplicated')
+  assert.equal(repo.releaseTaskOf(taskId).versionPrAttempts, 1)
+})
+
 test('task flow: failing CI on the merge commit pauses the task without a tag; retry resumes the same frozen target', async () => {
   const { repo, forge, manager } = setup({
     options: {
