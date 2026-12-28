@@ -36,8 +36,8 @@ Issue #177 replaces this with three layers of responsibility:
    `/release status|cancel|retry`) in an IM conversation, or the IM Session calls
    `superagent_release(action="confirm"|"status"|"cancel"|"retry")`. Only a confirm computes a
    target; the command is handled by the plugin itself and answered directly, not by the
-   Session. One release task per project at a time: an open task (`preparing`, `pr_open`,
-   `verifying`, `tagged` or `paused`) refuses a new confirm.
+   Session. One release task per project at a time (the lock is per repository, across workspaces): an
+   open task (`preparing`, `pr_open`, `verifying`, `tagged` or `paused`) refuses a new confirm.
 3. **The target version is computed once and frozen from the latest Git tag to the latest base
    commit.** The commit range is the commits after the latest `vX.Y.Z` tag up to the latest
    `origin/<baseBranch>` commit. The bump level is the highest Conventional Commit category in
@@ -65,7 +65,8 @@ Issue #177 replaces this with three layers of responsibility:
    plugin checks (a) the version PR belongs to this task (the recorded PR number and branch —
    never only a branch-name match on an arbitrary PR), (b) it was merged into the task's base
    branch, (c) the merge SHA is known and the CI state of that commit is `pass` (or the project
-   runs no CI), and (d) the target tag is not already taken by another commit and the target
+   runs no CI; a commit with no CI result yet is waited on for a short grace period before
+   `none` counts as passed), and (d) the target tag is not already taken by another commit and the target
    is above the latest tag. Any failure pauses the task with its reason: the target is never
    auto-incremented and an existing tag is never moved. A paused task resumes the same frozen
    target through `/release retry`; cancelling is allowed until the verified tag exists (a

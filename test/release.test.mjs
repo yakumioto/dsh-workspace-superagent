@@ -86,7 +86,7 @@ function setup({ options = {}, commits = null, tags } = {}) {
       return { baseCommit: 'base-tip', commits: commits ?? [] }
     }
   const manager = createReleaseManager({
-    repo, forgeFor: () => forge, listCommits, log: () => {},
+    repo, forgeFor: () => forge, listCommits, log: () => {}, now: options.now ?? (() => Date.now()),
     startVersionRun: async (bindingArg, task) => {
       const run = { runId: `run-release-${runs.length + 1}`, workspaceId: bindingArg.workspaceId, ticketId: `release:${task.taskId}`, releaseTaskId: task.taskId, purpose: 'release', branch: task.versionPrBranch, status: 'queued', startedAt: 't' }
       runs.push(run)
@@ -225,6 +225,24 @@ test('release request: one release task per project; a second confirm is refused
   assert.equal(repo.releaseTasks.size, 1)
 })
 
+test('release lock: two workspaces bound to the same repository share one in-progress release task', async () => {
+  const { manager, repo } = setup()
+  const other = { ...binding, workspaceId: 'w2', workspacePath: '/tmp/w2' }
+  const first = await manager.request(binding)
+  assert.equal(first.ok, true)
+  const second = await manager.request(other)
+  assert.equal(second.ok, false)
+  assert.equal(second.reason, 'in-progress')
+  assert.equal(second.task.taskId, first.task.taskId)
+  // A different repository is independent.
+  const otherRepo = { ...other, project: { ...binding.project, repository: 'o/other' } }
+  assert.equal((await manager.request(otherRepo)).ok, true)
+  // A workspace cannot retry or cancel a task it does not own.
+  assert.equal((await manager.retry(other, first.task.taskId)).reason, 'not-found')
+  assert.equal((await manager.cancel(other, first.task.taskId)).reason, 'not-found')
+  assert.equal(repo.releaseTasks.size, 2)
+})
+
 test('release request: a disabled workspace refuses, and no tag baseline starts from 0.0.0', async () => {
   const disabled = setup()
   const off = await disabled.manager.request({ ...binding, policy: { ...policy, release: false } })
@@ -258,7 +276,7 @@ test('restart durability: a new manager resumes the same frozen target and never
     listCommits: async () => ({ baseCommit: 'later', commits: [commit('feat!: breaking'), commit('feat: more')] }),
     startVersionRun: async () => ({ runId: 'run-later' }),
   })
-  const resumed = restarted.current(binding)
+  const resumed = restarted.displayedTask(binding)
   assert.equal(resumed.taskId, task.taskId)
   assert.equal(resumed.targetVersion, '0.38.0')
   assert.equal(resumed.targetTag, 'v0.38.0')
@@ -272,27 +290,53 @@ test('restart durability: a new manager resumes the same frozen target and never
 
 // ---- task state machine ----
 
-test('task flow: preparing finds the open version PR, a human merges it, verification passes, then the plugin tags and releases', async () => {
-  const { repo, forge, manager, runs } = setup({
-    options: {
-      branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }],
-      mergeShas: { 41: 'merge-41' },
-      ciState: 'pass',
-    },
+/**
+ * Simulate the release Worker Run opening the version PR through the plugin
+ * tool: the PR ticket is attributed to the Run's CreatePR CallIntent (the
+ * ownership evidence) and the branch lists the PR.
+ */
+async function workerOpensVersionPr({ repo, forge }, taskId, { number = 41, branch = 'release/v0.38.0' } = {}) {
+  const task = repo.releaseTaskOf(taskId)
+  const runId = task.versionPrRunId
+  await repo.calls.put(`pr:${runId}:${number}`, {
+    callId: `pr:${runId}:${number}`, workspaceId: 'w1', runId, toolName: 'superagent_create_pr',
+    argumentsDigest: 'd', status: 'confirmed', receipt: { prNumber: number, url: `u${number}`, headSha: 'head-41' },
+    createdAt: 't',
   })
+  const ticketId = `w1|o/r|pr|${number}`
+  await repo.tickets.put(ticketId, {
+    ticketId, workspaceId: 'w1', objectType: 'pr', number, repository: 'o/r', state: 'tracking',
+    externalState: 'open', labels: [], links: [], source: { kind: 'run', runId }, branch, createdAt: 't', updatedAt: 't',
+  })
+  forge.state.branchPrs.push({ number, state: 'open', headRefName: branch, baseRefName: 'main', merged: false })
+}
+
+async function mergeVersionPr(forge, { number = 41, headRefName = 'release/v0.38.0', baseRefName = 'main', mergeCommitSha = 'merge-41', ...extra } = {}) {
+  forge.state.prViews.set(number, { number, state: 'MERGED', merged: true, headRefName, baseRefName, headRefOid: 'head-41', mergeCommitSha, ...extra })
+}
+
+test('task flow: the Worker opens the version PR, a human merges it, verification passes, then the plugin tags and releases', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+  const { repo, forge, manager, runs } = h
   const started = await manager.request(binding)
   const taskId = started.task.taskId
   let task = repo.releaseTaskOf(taskId)
+  assert.equal(task.state, 'preparing')
+  assert.equal(runs.length, 1, 'a version PR Worker Run is started')
+
+  // The Worker opens the version PR through the plugin tool (ownership evidence).
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
+  task = repo.releaseTaskOf(taskId)
   assert.equal(task.state, 'pr_open')
   assert.equal(task.versionPrNumber, 41)
-  assert.equal(runs.length, 0, 'an existing open version PR on the branch is reused without a new Run')
 
   // While the PR is open, a tick changes nothing and creates no tag.
   await manager.tick(binding)
   assert.equal(forge.calls.tags.length, 0)
 
   // The human merges the version PR.
-  forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, headRefName: 'release/v0.38.0', baseRefName: 'main', headRefOid: 'head-41', mergeCommitSha: 'merge-41' })
+  await mergeVersionPr(forge)
   const afterMerge = await manager.tick(binding)
   assert.equal(afterMerge.length, 1)
   task = repo.releaseTaskOf(taskId)
@@ -307,16 +351,33 @@ test('task flow: preparing finds the open version PR, a human merges it, verific
   assert.equal(task.releaseUrl, 'https://x.test/o/r/releases/v0.38.0')
 })
 
+test('task flow: a version PR on the release branch that this task cannot prove it created is never adopted', async () => {
+  const { repo, forge, manager, runs } = setup({ options: { ciState: 'pass' } })
+  const started = await manager.request(binding)
+  const taskId = started.task.taskId
+  // A leftover open PR on the branch from an earlier, cancelled release: no
+  // CreatePR CallIntent of this task's Run and no attributed PR ticket.
+  forge.state.branchPrs.push({ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false })
+  await manager.tick(binding)
+  const task = repo.releaseTaskOf(taskId)
+  assert.equal(task.state, 'paused')
+  assert.match(task.error, /not proven to belong to this release task/)
+  assert.equal(runs.length, 1)
+  assert.equal(forge.calls.tags.length, 0)
+})
+
 test('task flow: the merge commit must belong to this task - a version PR merged into another base or from another head pauses the task', async () => {
   for (const [label, facts] of [
     ['another base', { headRefName: 'release/v0.38.0', baseRefName: 'develop' }],
     ['another head', { headRefName: 'release/v9.9.9', baseRefName: 'main' }],
   ]) {
-    const { repo, forge, manager } = setup({
-      options: { branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }], mergeShas: { 41: 'merge-41' } },
-    })
+    const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+    const { repo, forge, manager } = h
     const started = await manager.request(binding)
-    forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, headRefOid: 'h', mergeCommitSha: 'merge-41', ...facts })
+    await workerOpensVersionPr(h, started.task.taskId)
+    await manager.tick(binding)
+    assert.equal(repo.releaseTaskOf(started.task.taskId).state, 'pr_open')
+    await mergeVersionPr(forge, { ...facts })
     await manager.tick(binding)
     const task = repo.releaseTaskOf(started.task.taskId)
     assert.equal(task.state, 'paused', label)
@@ -326,11 +387,12 @@ test('task flow: the merge commit must belong to this task - a version PR merged
 })
 
 test('task flow: a pause for a wrong head/base stays paused on retry - the verification is re-proven', async () => {
-  const { repo, forge, manager } = setup({
-    options: { branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }], mergeShas: { 41: 'merge-41' }, ciState: 'pass' },
-  })
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+  const { repo, forge, manager } = h
   const started = await manager.request(binding)
-  forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, headRefName: 'release/v0.38.0', baseRefName: 'develop', mergeCommitSha: 'merge-41' })
+  await workerOpensVersionPr(h, started.task.taskId)
+  await manager.tick(binding)
+  await mergeVersionPr(forge, { baseRefName: 'develop' })
   await manager.tick(binding)
   let task = repo.releaseTaskOf(started.task.taskId)
   assert.equal(task.state, 'paused')
@@ -343,24 +405,27 @@ test('task flow: a pause for a wrong head/base stays paused on retry - the verif
   assert.equal(forge.calls.tags.length, 0)
 })
 
-test('task flow: an existing target tag whose commit cannot be read pauses the task; missing PR head/base fails closed', async () => {
-  const { repo, forge, manager } = setup({
-    options: { branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }], mergeShas: { 41: 'merge-41' }, ciState: 'pass' },
-  })
+test('task flow: an existing target tag whose commit cannot be read pauses; missing PR head/base fails closed', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+  const { repo, forge, manager } = h
   const started = await manager.request(binding)
+  await workerOpensVersionPr(h, started.task.taskId)
+  await manager.tick(binding)
   forge.state.tags.push({ name: 'v0.38.0', sha: '' })
-  forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, headRefName: 'release/v0.38.0', baseRefName: 'main', mergeCommitSha: 'merge-41' })
+  await mergeVersionPr(forge)
   await manager.tick(binding)
   const task = repo.releaseTaskOf(started.task.taskId)
   assert.equal(task.state, 'paused')
   assert.match(task.error, /cannot be read/)
   assert.equal(forge.calls.tags.length, 0)
 
-  const noFacts = setup({
-    options: { branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }], mergeShas: { 41: 'merge-41' }, ciState: 'pass' },
-  })
+  const noFacts = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
   const started2 = await noFacts.manager.request(binding)
-  // The PR merge is seen but neither the event nor a later view gives its head/base.
+  // A platform whose PR list carries no head/base names: ownership is proven
+  // through the Run's CreatePR CallIntent, but the merge cannot be verified.
+  await workerOpensVersionPr(noFacts, started2.task.taskId)
+  noFacts.forge.state.branchPrs = [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', merged: false }]
+  await noFacts.manager.tick(binding)
   noFacts.forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, mergeCommitSha: 'merge-41' })
   await noFacts.manager.tick(binding)
   const task2 = noFacts.repo.releaseTaskOf(started2.task.taskId)
@@ -370,7 +435,7 @@ test('task flow: an existing target tag whose commit cannot be read pauses the t
 })
 
 test('task flow: a mid-task tick that fires a version PR Run while one is already queued starts no duplicate', async () => {
-  const { repo, manager, runs } = setup({ options: { branchPrs: [] } })
+  const { repo, manager, runs } = setup()
   const started = await manager.request(binding)
   const taskId = started.task.taskId
   assert.equal(runs.length, 1)
@@ -381,16 +446,13 @@ test('task flow: a mid-task tick that fires a version PR Run while one is alread
 })
 
 test('task flow: failing CI on the merge commit pauses the task without a tag; retry resumes the same frozen target', async () => {
-  const { repo, forge, manager } = setup({
-    options: {
-      branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }],
-      mergeShas: { 41: 'merge-41' },
-      ciState: 'fail',
-    },
-  })
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'fail' } })
+  const { repo, forge, manager } = h
   const started = await manager.request(binding)
   const taskId = started.task.taskId
-  forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, headRefName: 'release/v0.38.0', baseRefName: 'main', mergeCommitSha: 'merge-41' })
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
+  await mergeVersionPr(forge)
   await manager.tick(binding)
   let task = repo.releaseTaskOf(taskId)
   assert.equal(task.state, 'paused')
@@ -407,36 +469,57 @@ test('task flow: failing CI on the merge commit pauses the task without a tag; r
   assert.deepEqual(forge.calls.tags[0], { name: 'v0.38.0', sha: 'merge-41' })
 })
 
-test('task flow: a taken tag by another commit pauses the task - the existing tag is never moved', async () => {
-  const { repo, forge, manager } = setup({
-    options: {
-      branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }],
-      mergeShas: { 41: 'merge-41' },
-      ciState: 'pass',
-    },
-  })
+test('task flow: pending CI waits and a commit with no CI waits out a short grace before "no CI" passes', async () => {
+  let nowMs = 1_000_000
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pending', now: () => nowMs } })
+  const { repo, forge, manager } = h
   const started = await manager.request(binding)
   const taskId = started.task.taskId
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
+  await mergeVersionPr(forge)
+  await manager.tick(binding)
+  assert.equal(repo.releaseTaskOf(taskId).state, 'verifying', 'pending CI waits, no tag yet')
+  assert.equal(forge.calls.tags.length, 0)
+
+  // No CI result yet (a project with CI may not have started it): wait.
+  forge.state.ciState = 'none'
+  await manager.tick(binding)
+  assert.equal(repo.releaseTaskOf(taskId).state, 'verifying')
+  assert.equal(forge.calls.tags.length, 0)
+  // After the grace window "no CI" counts as passed.
+  nowMs += 61_000
+  await manager.tick(binding)
+  assert.equal(repo.releaseTaskOf(taskId).state, 'released')
+  assert.equal(forge.calls.tags.length, 1)
+})
+
+test('task flow: a taken tag by another commit pauses the task - the existing tag is never moved', async () => {
+  const h = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
+  const { repo, forge, manager } = h
+  const started = await manager.request(binding)
+  const taskId = started.task.taskId
+  await workerOpensVersionPr(h, taskId)
+  await manager.tick(binding)
   // Someone else took v0.38.0 between the request and the merge.
   forge.state.tags.push({ name: 'v0.38.0', sha: 'other-sha' })
-  forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, headRefName: 'release/v0.38.0', baseRefName: 'main', mergeCommitSha: 'merge-41' })
+  await mergeVersionPr(forge)
   await manager.tick(binding)
   const task = repo.releaseTaskOf(taskId)
   assert.equal(task.state, 'paused')
   assert.match(task.error, /already points at another commit/)
   assert.equal(forge.calls.tags.length, 0, 'the taken tag is not moved or recreated')
-  // The other commit's tag remains intact.
   assert.equal(forge.state.tags.find(tag => tag.name === 'v0.38.0').sha, 'other-sha')
 })
 
 test('task flow: a version PR closed without merging pauses the task and a retry starts a fresh version PR Run', async () => {
-  const { repo, forge, manager, runs } = setup({ options: { branchPrs: [] } })
+  const h = setup()
+  const { repo, forge, manager, runs } = h
   const started = await manager.request(binding)
   const taskId = started.task.taskId
   assert.equal(runs.length, 1, 'no version PR yet: a Worker Run is started')
   assert.equal(repo.releaseTaskOf(taskId).state, 'preparing')
-  // The Worker opened the version PR.
-  forge.state.branchPrs = [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }]
+  await workerOpensVersionPr(h, taskId)
   await manager.tick(binding)
   assert.equal(repo.releaseTaskOf(taskId).state, 'pr_open')
   forge.state.prViews.set(41, { number: 41, state: 'closed', merged: false, headRefName: 'release/v0.38.0', baseRefName: 'main' })
@@ -455,10 +538,9 @@ test('task flow: a version PR closed without merging pauses the task and a retry
   assert.equal(task.targetVersion, '0.38.0', 'the frozen target is unchanged')
 })
 
-test('task cancellation: a preparing/pr_open task or a paused verification can be cancelled; a tagged task cannot', async () => {
-  const { repo, manager } = setup({
-    options: { branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }] },
-  })
+test('task cancellation: before the merge a task may be cancelled; once the version PR merged it cannot', async () => {
+  const h = setup()
+  const { repo, manager } = h
   const started = await manager.request(binding)
   const cancelled = await manager.cancel(binding)
   assert.equal(cancelled.ok, true)
@@ -466,41 +548,31 @@ test('task cancellation: a preparing/pr_open task or a paused verification can b
   // A cancelled task no longer blocks a new release.
   assert.equal((await manager.request(binding)).ok, true)
 
-  // A paused verification (CI failed, tag taken) can still be cancelled: the
-  // tag was never created, so no half-done release exists.
-  const pausedVerifying = setup({
-    options: {
-      branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }],
-      mergeShas: { 41: 'merge-41' }, ciState: 'fail',
-    },
-  })
-  const started2 = await pausedVerifying.manager.request(binding)
-  pausedVerifying.forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, headRefName: 'release/v0.38.0', baseRefName: 'main', mergeCommitSha: 'merge-41' })
-  await pausedVerifying.manager.tick(binding)
-  assert.equal(pausedVerifying.repo.releaseTaskOf(started2.task.taskId).state, 'paused')
-  assert.equal((await pausedVerifying.manager.cancel(binding)).ok, true)
-
-  // Once the tag exists the release is irreversible.
-  const tagged = setup({
-    options: {
-      branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }],
-      mergeShas: { 41: 'merge-41' }, ciState: 'pass',
-    },
-  })
-  const started3 = await tagged.manager.request(binding)
-  tagged.forge.state.prViews.set(41, { number: 41, state: 'MERGED', merged: true, headRefName: 'release/v0.38.0', baseRefName: 'main', mergeCommitSha: 'merge-41' })
-  await tagged.manager.tick(binding)
-  assert.equal(tagged.repo.releaseTaskOf(started3.task.taskId).state, 'released')
-  const refused = await tagged.manager.cancel(binding, started3.task.taskId)
+  // Merged version PR (even before a tick observed it): cancel is refused.
+  const merged = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'fail' } })
+  const started2 = await merged.manager.request(binding)
+  await workerOpensVersionPr(merged, started2.task.taskId)
+  await merged.manager.tick(binding)
+  await mergeVersionPr(merged.forge)
+  const refused = await merged.manager.cancel(binding)
   assert.equal(refused.ok, false)
-  assert.equal(refused.reason, 'not-open')
+  assert.equal(refused.reason, 'too-late', 'a merged-but-unobserved version PR cannot be cancelled')
+  await merged.manager.tick(binding)
+  assert.equal(merged.repo.releaseTaskOf(started2.task.taskId).state, 'paused')
+  const refusedAgain = await merged.manager.cancel(binding)
+  assert.equal(refusedAgain.ok, false)
+  assert.equal(refusedAgain.reason, 'too-late', 'a paused verification cannot be cancelled either')
 })
 
 test('task status: the open task is reported; finished tasks remain historical', async () => {
-  const { repo, manager } = setup({ options: { ciState: 'pass', branchPrs: [{ number: 41, state: 'open', headRefName: 'release/v0.38.0', baseRefName: 'main', merged: false }] } })
+  const h = setup({ options: { ciState: 'pass' } })
+  const { repo, manager } = h
   assert.equal(manager.status(binding), null)
   const started = await manager.request(binding)
   assert.equal(manager.status(binding).taskId, started.task.taskId)
+  assert.equal(manager.status(binding).state, 'preparing')
+  await workerOpensVersionPr(h, started.task.taskId)
+  await manager.tick(binding)
   assert.equal(manager.status(binding).state, 'pr_open')
   assert.equal(isReleaseTaskOpen('pr_open'), true)
   assert.equal(isReleaseTaskInFlight('pr_open'), true)

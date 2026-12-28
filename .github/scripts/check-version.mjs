@@ -12,14 +12,13 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { normalizeVersion, targetVersionFromReleaseBranch } from '../../lib/core/release.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const version = typeof manifest.version === 'string' ? manifest.version.trim() : ''
-const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
-const RELEASE_BRANCH_RE = /^release\/v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 
-if (!VERSION_RE.test(version)) {
+if (normalizeVersion(version) !== version) {
   console.error(`package.json has no valid X.Y.Z version: ${JSON.stringify(version)}`)
   process.exit(1)
 }
@@ -40,9 +39,8 @@ if (lockVersion === null || String(lockVersion).trim() !== version) {
 // main (the npm publish job) has no head branch to read a target from.
 const isPullRequest = process.env.GITHUB_EVENT_NAME === undefined || process.env.GITHUB_EVENT_NAME === 'pull_request'
 const headRef = isPullRequest ? String(process.env.GITHUB_HEAD_REF ?? process.env.PR_HEAD_REF ?? '').trim() : ''
-const match = RELEASE_BRANCH_RE.exec(headRef)
-if (match) {
-  const expected = `${match[1]}.${match[2]}.${match[3]}`
+const expected = targetVersionFromReleaseBranch(headRef)
+if (expected) {
   if (version !== expected) {
     console.error(`release branch ${headRef} expects version ${expected}, but package.json (and package-lock.json) is ${version}`)
     process.exit(1)
