@@ -142,30 +142,97 @@ test('readiness watcher: polls open internal PRs and marks the linked Issue only
   assert.equal(replies.length, 1)
 })
 
-test('readiness watcher: an Issue revived by a comment is marked processed again without a duplicate comment', async () => {
+test('readiness watcher: an Issue revived by a new work Run is marked processed again with a new comment and IM reply', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)
   await repo.tickets.put(issue.ticketId, issue)
   await repo.tickets.put(pr.ticketId, pr)
-  const forge = fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' })
-  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const facts = { state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u', headRefOid: 'head-1' }
+  const forge = fakeForge(facts)
+  const replies = []
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async (k, t, o) => { replies.push({ k, t, o }); return { ok: true } } })
   const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, log: () => {} })
   await watcher.poll()
   assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
   assert.equal(forge.calls.comments.length, 1)
+  assert.equal(replies.length, 1)
 
-  // A new comment admitted a Run and cleared the processed marker.
+  // A new comment admitted a work Run (run-2) and cleared the processed marker;
+  // the Worker pushed head-2.
   const current = repo.tickets.get(issue.ticketId)
   const cleared = { ...current }
   delete cleared.processed
+  await repo.runs.put('run-2', {
+    runId: 'run-2', workspaceId: 'w1', ticketId: issue.ticketId, triggerEventIds: [],
+    sessionId: '', branch: 'agent/issue-7', purpose: 'work', status: 'succeeded',
+    startedAt: '2026-01-02T00:00:00.000Z',
+  })
   await repo.tickets.put(issue.ticketId, { ...cleared, state: 'tracking' })
+  facts.headRefOid = 'head-2'
   await watcher.poll()
   const again = repo.tickets.get(issue.ticketId)
   assert.equal(again.state, 'processed')
   assert.equal(again.processed.complete, true)
-  assert.equal(forge.calls.comments.length, 1, 'the same processed comment is not posted twice')
+  assert.equal(again.processed.round, 'run-2')
+  assert.equal(forge.calls.comments.length, 2, 'a new round posts a new processed comment')
+  assert.equal(forge.calls.labels.length, 1, 'the processed label is added only once')
+  assert.equal(replies.length, 2, 'the IM conversation is notified again for the new round')
+  assert.match(replies[1].t, /head-2/)
+  assert.match(forge.calls.comments[1].body, /head-2/)
+
+  // Repeated polls in the same round never repeat the notifications.
+  await watcher.poll()
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 2)
   assert.equal(forge.calls.labels.length, 1)
+  assert.equal(replies.length, 2)
+})
+
+test('readiness watcher: a marker resumed after restart in the same round does not repeat the processed writes', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u', headRefOid: 'head-1' })
+  const replies = []
+  const first = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async (k, t) => { replies.push(t); return { ok: true } } })
+  const facts = { number: 9, url: 'u', ...await forge.viewPr('o/r', 9) }
+  await first.mark(binding, issue, pr, facts)
+  assert.equal(forge.calls.comments.length, 1)
+  // A fresh process restarts with a new marker instance over the same store.
+  const restarted = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async (k, t) => { replies.push(t); return { ok: true } } })
+  const res = await restarted.mark(binding, repo.tickets.get(issue.ticketId), pr, facts)
+  assert.equal(res.reason, 'already-processed')
+  assert.equal(forge.calls.comments.length, 1)
+  assert.equal(forge.calls.labels.length, 1)
+  assert.equal(replies.length, 1)
+})
+
+test('readiness watcher: a new round for a developer-created Issue posts a new comment but never an IM reply', async () => {
+  const repo = createRepo(memoryDomain())
+  const { issue, pr } = seedTickets(repo)
+  issue.source = { kind: 'external', actor: 'alice' }
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const facts = { state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u', headRefOid: 'head-1' }
+  const forge = fakeForge(facts)
+  let replies = 0
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => { replies += 1; return { ok: true } } })
+  await marker.mark(binding, issue, pr, { number: 9, url: 'u', ...facts })
+  await repo.runs.put('run-2', {
+    runId: 'run-2', workspaceId: 'w1', ticketId: issue.ticketId, triggerEventIds: [],
+    sessionId: '', branch: 'agent/issue-7', purpose: 'work', status: 'succeeded', startedAt: '2026-01-02T00:00:00.000Z',
+  })
+  const cleared = { ...repo.tickets.get(issue.ticketId) }
+  delete cleared.processed
+  await repo.tickets.put(issue.ticketId, { ...cleared, state: 'tracking' })
+  facts.headRefOid = 'head-2'
+  await marker.mark(binding, repo.tickets.get(issue.ticketId), pr, { number: 9, url: 'u', ...facts })
+  assert.equal(forge.calls.comments.length, 2)
+  assert.equal(forge.calls.labels.length, 1)
+  assert.equal(replies, 0)
 })
 
 test('readiness watcher: does not mark processed while an active Run owns the Issue', async () => {
@@ -978,4 +1045,159 @@ test('readiness watcher: an external PR is notified once per head, not per base 
   await watcher.poll()
   assert.equal(forge.calls.comments.length, 3)
   assert.match(forge.calls.comments[2].body, /conflict/i)
+})
+
+test('service: a second round notifies the IM conversation again while the same round stays deduplicated', async () => {
+  const domain = memoryDomain()
+  const ghCalls = []
+  const ctx = {
+    get: (name) => name === 'subprocess'
+      ? {
+        spawn({ argv }) {
+          ghCalls.push(argv)
+          const command = argv.join(' ')
+          let out = ''
+          if (command.includes('api user')) out = JSON.stringify({ login: 'bot' })
+          else if (command.includes('/comments')) out = JSON.stringify({ id: 41, html_url: 'https://x.test/c/41' })
+          else if (command.includes('/labels')) out = '[]'
+          return {
+            done: Promise.resolve({ exitCode: 0 }),
+            collected: { stdout: { readFrom: () => ({ text: out }) }, stderr: { readFrom: () => ({ text: '' }) } },
+          }
+        },
+      }
+      : undefined,
+    on: () => () => {},
+    logger: { info() {} },
+    storageDomain: { open: async () => domain },
+    workspaceRegistry: { create: async () => ({ id: 'w1' }) },
+    agents: { get: () => undefined, list: () => [] },
+    workingDirectory: { get: () => undefined, set: async () => {} },
+    sessionController: { create: async () => ({ sessionId: 'main-1' }), resolveAgent: async () => ({ agent: {} }) },
+    agentPresets: { list: async () => [], mount: async () => {} },
+  }
+  const config = {
+    pollIntervalMs: 0, readinessPollMs: 0,
+    workspaces: [{
+      workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github',
+      bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', enabled: true },
+    }],
+  }
+  const sent = []
+  const adapter = {
+    platform: 'dingtalk', async start() {}, async stop() {},
+    async send(bot, target, text) { sent.push({ bot, target, text }); return { messageId: `m-${sent.length}` } },
+    status: () => 'running',
+  }
+  const service = await createService({ ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]) })
+  await service.syncBindings()
+  const bindingRow = service.repo.bindingOf('w1')
+  const { issue, pr } = seedTickets(service.repo)
+  await service.repo.tickets.put(issue.ticketId, issue)
+  await service.repo.tickets.put(pr.ticketId, pr)
+  await service.repo.inbound.put('dingtalk|b1|m1', {
+    key: 'dingtalk|b1|m1', platform: 'dingtalk', botId: 'b1', workspaceId: 'w1',
+    conversationId: 'dm-c1', senderId: 'u1', text: '导出 PDF', replyTarget: { kind: 'dingtalk' },
+    receivedAt: 't', state: 'done',
+  })
+  const head1 = { number: 9, url: 'https://x.test/o/r/pull/9', state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', headRefOid: 'abcdef1234567890' }
+  const first = await service.marker.mark(bindingRow, issue, pr, head1)
+  assert.equal(first.done, true)
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].text, /abcdef1/)
+
+  // Same round, polled again: nothing is sent or posted again.
+  const again = await service.marker.mark(bindingRow, service.repo.tickets.get(issue.ticketId), pr, head1)
+  assert.equal(again.reason, 'already-processed')
+  assert.equal(sent.length, 1)
+
+  // A revived Issue finishes new work in run-2; the same failure-free round
+  // notifies the conversation and comments again, the label stays single.
+  await service.repo.runs.put('run-1', {
+    runId: 'run-1', workspaceId: 'w1', ticketId: issue.ticketId, triggerEventIds: [], sessionId: '',
+    branch: 'agent/issue-7', purpose: 'work', status: 'succeeded', startedAt: '2026-01-01T00:00:00.000Z',
+  })
+  await service.repo.runs.put('run-2', {
+    runId: 'run-2', workspaceId: 'w1', ticketId: issue.ticketId, triggerEventIds: [], sessionId: '',
+    branch: 'agent/issue-7', purpose: 'work', status: 'succeeded', startedAt: '2026-01-02T00:00:00.000Z',
+  })
+  const cleared = { ...service.repo.tickets.get(issue.ticketId) }
+  delete cleared.processed
+  await service.repo.tickets.put(issue.ticketId, { ...cleared, state: 'tracking' })
+  const head2 = { ...head1, headRefOid: 'fedcba9876543210' }
+  const second = await service.marker.mark(bindingRow, service.repo.tickets.get(issue.ticketId), pr, head2)
+  assert.equal(second.done, true)
+  assert.equal(sent.length, 2, 'the IM conversation is notified again for the new round')
+  assert.match(sent[1].text, /fedcba9/)
+  assert.equal(service.repo.tickets.get(issue.ticketId).processed.round, 'run-2')
+  const commentPosts = ghCalls.filter(argv => argv.join(' ').includes('/issues/7/comments')).length
+  const labelPosts = ghCalls.filter(argv => argv.join(' ').includes('/issues/7/labels') && argv.join(' ').includes('labels[]=已处理')).length
+  assert.equal(commentPosts, 2, 'a new round posts a new processed comment')
+  assert.equal(labelPosts, 1, 'the processed label is added only once')
+
+  // Re-polling the same round after the second notification never repeats it.
+  const third = await service.marker.mark(bindingRow, service.repo.tickets.get(issue.ticketId), pr, head2)
+  assert.equal(third.reason, 'already-processed')
+  assert.equal(sent.length, 2)
+})
+
+test('readiness watcher: an edit on a processed Issue revives it and notifies again after the new round is ready', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.headSha = 'head-1'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const facts = { state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u', headRefOid: 'head-1' }
+  const forge = fakeForge(facts)
+  const replies = []
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async (k, t) => { replies.push(t); return { ok: true } } })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, log: () => {} })
+  const created = []
+  const router = createRouter({
+    repo,
+    createRun: async (args) => {
+      const run = {
+        runId: 'run-2', workspaceId: 'w1', ticketId: args.ticket.ticketId, triggerEventIds: [],
+        sessionId: '', purpose: args.purpose, status: 'queued', startedAt: '2026-01-02T00:00:00.000Z',
+      }
+      created.push(run)
+      await repo.runs.put(run.runId, run)
+      return run
+    },
+  })
+  await repo.runs.put('run-1', {
+    runId: 'run-1', workspaceId: 'w1', ticketId: issue.ticketId, triggerEventIds: [], sessionId: '',
+    branch: 'agent/issue-7', purpose: 'work', status: 'succeeded', startedAt: '2026-01-01T00:00:00.000Z',
+  })
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
+  assert.equal(forge.calls.comments.length, 1)
+  assert.equal(replies.length, 1)
+  const edited = await router.handleEvent(binding, {
+    providerEventId: 'update:u1', kind: 'issue_edited', repository: 'o/r', objectType: 'issue', number: 7,
+    actor: 'alice', title: '导出 PDF v2', body: '补充一页', labels: issue.labels, state: 'open', version: 'v2',
+  })
+  assert.equal(edited.admit, true)
+  assert.equal(created[0].purpose, 'work')
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'tracking')
+  assert.equal(repo.tickets.get(issue.ticketId).processed, undefined)
+  // The edited round is still being worked on: readiness waits for the Run.
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'tracking')
+  // The Worker pushed head-2, the Run ended and CI passes: the new round is
+  // notified again (comment + IM reply), the label is not re-added.
+  await repo.runs.put('run-2', { ...created[0], status: 'succeeded' })
+  facts.headRefOid = 'head-2'
+  await watcher.poll()
+  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
+  assert.equal(repo.tickets.get(issue.ticketId).processed.round, 'run-2')
+  assert.equal(forge.calls.comments.length, 2)
+  assert.equal(forge.calls.labels.length, 1)
+  assert.equal(replies.length, 2)
+  assert.match(replies[1], /head-2/)
+  // Re-polling the notified round never duplicates it.
+  await watcher.poll()
+  assert.equal(forge.calls.comments.length, 2)
+  assert.equal(replies.length, 2)
 })

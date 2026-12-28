@@ -87,6 +87,25 @@ const commentEvent = (delivery, extra = {}) => ({
   labels: ['ready-for-agent'], version: 'v1', title: 'Fix', state: 'open', ...extra,
 })
 
+test('router: an edit on a processed Issue revives it as a new work Run', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const created = []
+  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}` } } })
+  await repo.tickets.put('w1|o/r|issue|1', {
+    ticketId: 'w1|o/r|issue|1', workspaceId: 'w1', objectType: 'issue', number: 1, repository: 'o/r',
+    state: 'processed', externalState: 'open', labels: ['ready-for-agent'], links: [],
+    processed: { at: 't', prNumber: 3, round: 'run-1', complete: true }, createdAt: 't', updatedAt: 't',
+  })
+  const edited = await router.handleEvent(binding, labelEvent('edit-1', { kind: 'issue_edited', version: 'v2', body: 'updated requirement' }))
+  assert.equal(edited.admit, true)
+  assert.equal(created.length, 1)
+  assert.equal(created[0].purpose, 'work')
+  const ticket = repo.ticketOf('w1', 'o/r', 'issue', 1)
+  assert.equal(ticket.state, 'tracking')
+  assert.equal(ticket.processed, undefined)
+})
+
 test('router: a comment on a waiting_external or processed Issue admits a Run and clears waiting/processed state', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
