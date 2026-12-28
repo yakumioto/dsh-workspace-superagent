@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { createRepo } from '../lib/store/repo.js'
 import { createRouter } from '../lib/core/router.js'
 import { createProcessedMarker, createReadinessWatcher } from '../lib/core/processed.js'
-import { versionFixEvent } from '../lib/core/readiness.js'
 import { evaluateAdmission } from '../lib/core/ticket-logic.js'
 import { createService } from '../lib/core/service.js'
 
@@ -220,152 +219,6 @@ test('readiness watcher: a conflicting PR dispatches one conflict-repair event b
   assert.match(ingested[0].body, /conflict/i)
 })
 
-test('readiness watcher: a PR whose VERSION file is not bumped is reported before merge and not marked processed', async () => {
-  const repo = createRepo(memoryDomain())
-  await repo.bindings.put('w1', binding)
-  const { issue, pr } = seedTickets(repo)
-  pr.headSha = 'head-1'
-  pr.baseRef = 'main'
-  await repo.tickets.put(issue.ticketId, issue)
-  await repo.tickets.put(pr.ticketId, pr)
-  const versions = ['0.5.0', '0.5.0', '0.6.0']
-  let reads = 0
-  const forge = {
-    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
-    async getFile(repoArg, path, ref) {
-      assert.equal(path, 'VERSION')
-      assert.equal(ref, 'head-1')
-      return versions[Math.min(reads++, versions.length - 1)]
-    },
-    async listTags() { return [{ name: 'v0.5.0', sha: 'old' }] },
-  }
-  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
-  const ingested = []
-  const watcher = createReadinessWatcher({
-    repo, forgeFor: () => forge, marker, log: () => {},
-    ingest: async (bindingArg, event) => ingested.push(event),
-  })
-  await watcher.poll()
-  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external', 'not ready until the version is bumped')
-  assert.equal(forge.calls.comments.length, 1)
-  assert.equal(forge.calls.comments[0].number, 9)
-  assert.equal(forge.calls.comments[0].opts.objectType, 'pr')
-  assert.match(forge.calls.comments[0].body, /0\.5\.0/)
-  assert.match(forge.calls.comments[0].body, /v0\.5\.0/)
-  assert.equal(ingested.length, 1, 'a version-fix Repair Run is requested')
-  assert.equal(ingested[0].kind, 'pr_version_missing')
-  assert.equal(ingested[0].headSha, 'head-1')
-  assert.match(ingested[0].body, /VERSION/)
-  assert.doesNotMatch(ingested[0].body, /package\.json/)
-  assert.match(forge.calls.comments[0].body, /VERSION/)
-  assert.doesNotMatch(forge.calls.comments[0].body, /package\.json/)
-  await watcher.poll()
-  assert.equal(forge.calls.comments.length, 1, 'the same head/version is reported only once')
-  await watcher.poll()
-  assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
-})
-
-test('readiness watcher: an invalid VERSION file is reported and the version check respects release: false', async () => {
-  const repo = createRepo(memoryDomain())
-  await repo.bindings.put('w1', binding)
-  const { issue, pr } = seedTickets(repo)
-  pr.headSha = 'head-1'
-  await repo.tickets.put(issue.ticketId, issue)
-  await repo.tickets.put(pr.ticketId, pr)
-  const forge = {
-    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
-    async getFile(repoArg, path) {
-      assert.equal(path, 'VERSION')
-      return '1.2'
-    },
-    async listTags() { return [] },
-  }
-  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
-  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, log: () => {} })
-  await watcher.poll()
-  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external')
-  assert.equal(forge.calls.comments.length, 1)
-  assert.match(forge.calls.comments[0].body, /valid version/)
-
-  // With release turned off the version check does not apply.
-  const repo2 = createRepo(memoryDomain())
-  await repo2.bindings.put('w1', { ...binding, policy: { ...policy, release: false } })
-  const seed2 = seedTickets(repo2)
-  seed2.pr.headSha = 'head-1'
-  await repo2.tickets.put(seed2.issue.ticketId, seed2.issue)
-  await repo2.tickets.put(seed2.pr.ticketId, seed2.pr)
-  const forge2 = {
-    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
-    async getFile() { throw new Error('should not read VERSION when release is off') },
-    async listTags() { return [] },
-  }
-  const marker2 = createProcessedMarker({ repo: repo2, forgeFor: () => forge2, sendReply: async () => ({ ok: true }) })
-  await createReadinessWatcher({ repo: repo2, forgeFor: () => forge2, marker: marker2, log: () => {} }).poll()
-  assert.equal(repo2.tickets.get(seed2.issue.ticketId).state, 'processed')
-})
-
-test('readiness watcher: a processed PR gets a new version-bump request when a later tag takes its version', async () => {
-  const repo = createRepo(memoryDomain())
-  await repo.bindings.put('w1', binding)
-  const { issue, pr } = seedTickets(repo)
-  pr.headSha = 'head-1'
-  issue.state = 'processed'
-  issue.processed = { at: 't', prNumber: 9, complete: true, completedAt: 't' }
-  await repo.tickets.put(issue.ticketId, issue)
-  await repo.tickets.put(pr.ticketId, pr)
-  const tags = [{ name: 'v0.4.0', sha: 'old' }]
-  const forge = {
-    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
-    async getFile() { return '0.5.0' },
-    async listTags() { return tags },
-  }
-  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
-  const ingested = []
-  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, ingest: async (b, e) => ingested.push(e) })
-  await watcher.poll()
-  assert.equal(forge.calls.comments.length, 0, '0.5.0 is still above v0.4.0')
-  assert.equal(ingested.length, 0)
-  // Another PR merges and v0.5.0 is tagged: the open PR is now at an already
-  // released version and is caught before its merge.
-  tags.push({ name: 'v0.5.0', sha: 'other' })
-  await watcher.poll()
-  assert.equal(forge.calls.comments.length, 1)
-  assert.match(forge.calls.comments[0].body, /v0\.5\.0/)
-  assert.equal(ingested.length, 1)
-  assert.equal(ingested[0].kind, 'pr_version_missing')
-})
-
-test('readiness watcher: a PR with no VERSION file is reported and a bump Run asks to add it', async () => {
-  const repo = createRepo(memoryDomain())
-  await repo.bindings.put('w1', binding)
-  const { issue, pr } = seedTickets(repo)
-  pr.headSha = 'head-1'
-  await repo.tickets.put(issue.ticketId, issue)
-  await repo.tickets.put(pr.ticketId, pr)
-  const forge = {
-    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
-    async getFile(repoArg, path) {
-      assert.equal(path, 'VERSION')
-      return null
-    },
-    async listTags() { return [{ name: 'v0.5.0', sha: 'old' }] },
-  }
-  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
-  const ingested = []
-  const watcher = createReadinessWatcher({
-    repo, forgeFor: () => forge, marker, log: () => {},
-    ingest: async (b, e) => ingested.push(e),
-  })
-  await watcher.poll()
-  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external', 'no VERSION file is not ready')
-  assert.equal(forge.calls.comments.length, 1)
-  assert.match(forge.calls.comments[0].body, /VERSION/)
-  assert.match(forge.calls.comments[0].body, /no valid version/)
-  assert.equal(ingested.length, 1)
-  assert.match(ingested[0].body, /VERSION/)
-  assert.match(ingested[0].body, /Add or bump/)
-})
-
 test('readiness watcher: a PR behind the base branch starts one base-sync work Run bound to head and base', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
@@ -473,44 +326,6 @@ test('readiness watcher: after a base sync a conflict goes to the conflict-repai
   assert.equal(ingested.filter(e => e.kind === 'pr_base_sync').length, 1, 'no new sync once the PR is up to date')
 })
 
-test('readiness watcher: a PR VERSION equal to the base branch VERSION triggers the version-bump flow and a comment', async () => {
-  const repo = createRepo(memoryDomain())
-  await repo.bindings.put('w1', binding)
-  const { issue, pr } = seedTickets(repo)
-  pr.headSha = 'head-1'
-  pr.baseRef = 'main'
-  await repo.tickets.put(issue.ticketId, issue)
-  await repo.tickets.put(pr.ticketId, pr)
-  const files = { 'head-1': '0.17.1', main: '0.17.1' }
-  const forge = {
-    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
-    async getFile(repoArg, path, ref) {
-      assert.equal(path, 'VERSION')
-      return files[ref] ?? null
-    },
-    async listTags() { return [{ name: 'v0.17.0', sha: 'old' }] },
-  }
-  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
-  const ingested = []
-  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, ingest: async (b, e) => ingested.push(e) })
-  await watcher.poll()
-  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external', 'equal to the base version is not ready')
-  assert.equal(forge.calls.comments.length, 1)
-  assert.match(forge.calls.comments[0].body, /0\.17\.1/)
-  assert.match(forge.calls.comments[0].body, /base branch main/)
-  assert.equal(ingested.length, 1)
-  assert.equal(ingested[0].kind, 'pr_version_missing')
-  assert.match(ingested[0].body, /base branch main is at 0\.17\.1/)
-  await watcher.poll()
-  assert.equal(forge.calls.comments.length, 1, 'same head/base/version is commented once')
-  // The base branch moves to another version, or the head raises VERSION: the
-  // check runs again against the new baseline.
-  files['head-1'] = '0.18.0'
-  await watcher.poll()
-  const after = repo.tickets.get(issue.ticketId)
-  assert.equal(after.state, 'processed')
-})
-
 test('readiness watcher: a release version sync branch is exempt from the version-bump check', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
@@ -532,43 +347,6 @@ test('readiness watcher: a release version sync branch is exempt from the versio
   await watcher.poll()
   assert.equal(reads, 0, 'release PR is not version-checked')
   assert.equal(ingested.length, 0)
-})
-
-test('readiness watcher: after a base sync the version check re-runs against the moved base VERSION', async () => {
-  const repo = createRepo(memoryDomain())
-  await repo.bindings.put('w1', binding)
-  const { issue, pr } = seedTickets(repo)
-  pr.headSha = 'head-1'
-  await repo.tickets.put(issue.ticketId, issue)
-  await repo.tickets.put(pr.ticketId, pr)
-  const files = { 'head-1': '0.15.0', main: '0.14.0' }
-  let current = {
-    state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u',
-    headRefOid: 'head-1', headRefName: 'agent/issue-7', baseRefName: 'main', baseRefOid: 'base-1', behindBase: true,
-  }
-  const forge = {
-    ...fakeForge({ state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' }),
-    async viewPr() { return { number: 9, ...current } },
-    async getFile(repoArg, path, ref) { return files[ref] ?? null },
-    async listTags() { return [{ name: 'v0.14.0', sha: 'old' }] },
-  }
-  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
-  const ingested = []
-  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, ingest: async (b, e) => ingested.push(e) })
-  await watcher.poll()
-  assert.equal(ingested[0].kind, 'pr_base_sync')
-  // Another PR merged first and raised main's VERSION to 0.15.0; this PR
-  // (synced onto the new base) still declares 0.15.0, so it is no longer a
-  // bump and must be caught again by the version flow.
-  files.main = '0.15.0'
-  files['head-2'] = '0.15.0'
-  current = { ...current, headRefOid: 'head-2', behindBase: false }
-  await repo.tickets.put(pr.ticketId, { ...repo.tickets.get(pr.ticketId), headSha: 'head-2' })
-  await watcher.poll()
-  assert.equal(ingested.at(-1).kind, 'pr_version_missing')
-  assert.match(ingested.at(-1).body, /base branch main is at 0\.15\.0/)
-  assert.equal(forge.calls.comments.length, 1)
-  assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external')
 })
 
 test('readiness watcher: an up-to-date external PR gets no comment and a closed Issue is not marked', async () => {
@@ -783,32 +561,6 @@ test('router: a late pr_synchronized at the merged version does not reopen the m
   assert.equal(created, 0)
 })
 
-test('router: a pr_version_missing event on a merged PR is not scheduled', async () => {
-  const repo = createRepo(memoryDomain())
-  await repo.bindings.put('w1', binding)
-  const prTicket = {
-    ticketId: 'w1|o/r|pr|9', workspaceId: 'w1', objectType: 'pr', number: 9, repository: 'o/r',
-    state: 'closed', externalState: 'merged', source: { kind: 'run', runId: 'r1' },
-    branch: 'agent/issue-7', headSha: 'head-1', lastObservedVersion: '2026-01-01T00:00:00Z',
-    labels: [], createdAt: 't', updatedAt: 't',
-  }
-  await repo.tickets.put(prTicket.ticketId, prTicket)
-  let created = 0
-  const router = createRouter({ repo, createRun: async (args) => { created += 1; return { runId: 'run-1', ...args } } })
-  const event = versionFixEvent({
-    repository: 'o/r', prTicket,
-    facts: { headRefOid: 'head-1', headRefName: 'agent/issue-7', baseRefName: 'main' },
-    check: { ok: false, reason: 'version-not-bumped', version: '0.5.0', latestTag: 'v0.5.0' },
-  })
-  const res = await router.handleEvent(binding, event)
-  assert.equal(res.admit, false)
-  assert.equal(res.reason, 'pr-not-open')
-  assert.equal(created, 0)
-  const ticket = repo.ticketOf('w1', 'o/r', 'pr', 9)
-  assert.equal(ticket.externalState, 'merged')
-  assert.equal(ticket.state, 'closed')
-})
-
 test('readiness watcher: a merged PR repairs a stale ticket and never requests a version bump', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
@@ -1010,35 +762,6 @@ test('readiness watcher: a sync push that leaves CI pending is not marked proces
   current = { ...current, ciState: 'pass' }
   await watcher.poll()
   assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
-})
-
-test('router: pr_version_missing starts one work Run on the PR branch and keeps the ticket body', async () => {
-  const repo = createRepo(memoryDomain())
-  await repo.bindings.put('w1', binding)
-  const { issue, pr } = seedTickets(repo)
-  pr.state = 'waiting_external'
-  pr.branch = 'agent/issue-7'
-  pr.body = 'PR description'
-  pr.headSha = 'head-1'
-  await repo.tickets.put(issue.ticketId, issue)
-  await repo.tickets.put(pr.ticketId, pr)
-  const created = []
-  const router = createRouter({ repo, createRun: async (args) => { created.push(args); return { runId: `run-${created.length}`, ...args } } })
-  const event = versionFixEvent({
-    repository: 'o/r', prTicket: pr,
-    facts: { headRefOid: 'head-1', headRefName: 'agent/issue-7', baseRefName: 'main' },
-    check: { ok: false, reason: 'version-not-bumped', version: '0.5.0', latestTag: 'v0.5.0' },
-  })
-  const first = await router.handleEvent(binding, event)
-  assert.equal(first.admit, true)
-  assert.equal(created.length, 1)
-  assert.equal(created[0].ticket.ticketId, pr.ticketId)
-  assert.equal(created[0].branch, 'agent/issue-7')
-  assert.equal(created[0].purpose, 'work')
-  assert.equal(repo.tickets.get(pr.ticketId).body, 'PR description', 'the synthetic event body never overwrites the PR body')
-  const again = await router.handleEvent(binding, event)
-  assert.equal(again.duplicate, true)
-  assert.equal(created.length, 1)
 })
 
 test('readiness watcher: a merged PR repairs its ticket even when the linked Issue is already closed', async () => {

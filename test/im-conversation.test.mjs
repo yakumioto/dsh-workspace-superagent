@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { imConversationKey, imSessionTitle, isImReset } from '../lib/core/im-conversation.js'
+import { imConversationKey, imSessionTitle, isImReset, parseReleaseCommand } from '../lib/core/im-conversation.js'
 
 test('conversation key isolates by workspace, platform, bot, type and conversation', () => {
   const base = {
@@ -22,6 +22,19 @@ test('only an exact /new message resets the conversation', () => {
   assert.equal(isImReset('/new please'), false)
   assert.equal(isImReset('please /new'), false)
   assert.equal(isImReset('继续'), false)
+})
+
+test('only exact /release commands parse; anything else is an ordinary message', () => {
+  assert.equal(parseReleaseCommand('/release'), 'confirm')
+  assert.equal(parseReleaseCommand(' /release  '), 'confirm')
+  assert.equal(parseReleaseCommand('/release confirm'), 'confirm')
+  assert.equal(parseReleaseCommand('/RELEASE status'), 'status')
+  assert.equal(parseReleaseCommand('/release cancel'), 'cancel')
+  assert.equal(parseReleaseCommand('/release retry'), 'retry')
+  assert.equal(parseReleaseCommand('/release now please'), null)
+  assert.equal(parseReleaseCommand('please /release'), null)
+  assert.equal(parseReleaseCommand('/release-v2'), null)
+  assert.equal(parseReleaseCommand('发布'), null)
 })
 
 test('a conversation title follows the latest topic and keeps it for continuation messages', () => {

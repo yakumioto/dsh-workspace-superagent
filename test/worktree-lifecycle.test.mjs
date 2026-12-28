@@ -205,6 +205,38 @@ test('a dirty unpublished worktree is never reclaimed', async () => {
   }
 })
 
+test('commitsSince reads the commits after the tag up to the fetched base commit and fails closed on an unresolved tag', async () => {
+  const fixture = await makeFixture()
+  try {
+    const repo = createRepo(memoryDomain())
+    const binding = bindingFor(fixture.workspace)
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    await git(fixture.workspace, 'tag', 'v0.1.0')
+    const tagSha = await git(fixture.workspace, 'rev-parse', 'v0.1.0')
+    await fixture.advance('v2')
+    await fixture.advance('v3')
+    const read = await manager.commitsSince(binding, { sinceSha: tagSha, sinceTag: 'v0.1.0' })
+    assert.equal(read.ok, true)
+    assert.equal(read.commits.length, 2)
+    const messages = read.commits.map(commit => commit.message)
+    assert.ok(messages.some(message => /update v2/.test(message)))
+    assert.ok(messages.some(message => /update v3/.test(message)))
+    assert.ok(read.commits.every(commit => /^[0-9a-f]{40}$/.test(commit.sha)))
+    assert.equal(read.baseCommit, read.commits[0].sha, 'git log lists the newest commit first')
+
+    // A tag commit not present locally is resolved from its tag name instead.
+    const viaTag = await manager.commitsSince(binding, { sinceSha: 'f'.repeat(40), sinceTag: 'v0.1.0' })
+    assert.equal(viaTag.ok, true)
+    assert.equal(viaTag.commits.length, 2)
+    // Neither the SHA nor the tag resolves: a failure, never a whole-history guess.
+    const missing = await manager.commitsSince(binding, { sinceSha: 'f'.repeat(40), sinceTag: 'v9.9.9' })
+    assert.equal(missing.ok, false)
+    assert.match(missing.error, /cannot resolve the latest release tag/)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test('a closed release version PR reclaims the release worktree; an open one keeps it', async () => {
   const fixture = await makeFixture()
   try {
@@ -228,11 +260,12 @@ test('a closed release version PR reclaims the release worktree; an open one kee
     await repo.tickets.put(prTicketId, {
       ...repo.tickets.get(prTicketId), state: 'closed', externalState: 'closed',
     })
-    // A release record still in flight does not hold the tree once its PR is
+    // A release task still in flight does not hold the tree once its PR is
     // closed: the retry tick starts a fresh Run that recreates it.
-    await repo.releases.put('release:1', {
-      releaseId: 'release:1', workspaceId: binding.workspaceId, state: 'version_pr',
-      versionPrBranch: branch, items: [],
+    await repo.releaseTasks.put('release:1', {
+      taskId: 'release:1', workspaceId: binding.workspaceId, repository: 'o/r', baseBranch: 'main',
+      state: 'pr_open', currentVersion: '0.16.0', targetVersion: '0.17.0', targetTag: 'v0.17.0',
+      versionPrBranch: branch, createdAt: 't', updatedAt: 't',
     })
     outcome = await manager.evaluateReclaim(binding, repo.worktrees.get(tree.worktreeId))
     assert.equal(outcome.state, 'reclaimed')
@@ -262,8 +295,7 @@ test('an unmerged-closed issue worktree and a legacy no_release release worktree
     assert.equal(issueOutcome.state, 'reclaimed')
     assert.ok(!(await worktreesInMain(fixture)).includes(issueTree.path))
 
-    // Legacy shape: a release tree from a window that closed as no_release
-    // whose version PR was closed unmerged.
+    // A release tree whose version PR was closed unmerged (no task in flight).
     const releaseBranch = 'release/v0.16.1'
     const releaseTicket = {
       ticketId: `${binding.workspaceId}|release:pr:86`, objectType: 'pr', number: 0, repository: 'o/r',
@@ -274,9 +306,6 @@ test('an unmerged-closed issue worktree and a legacy no_release release worktree
     await repo.tickets.put(releasePrId, {
       ticketId: releasePrId, workspaceId: binding.workspaceId, objectType: 'pr', number: 87, repository: 'o/r',
       state: 'closed', externalState: 'closed', branch: releaseBranch, labels: [], links: [], updatedAt: 't',
-    })
-    await repo.releases.put('release:legacy', {
-      releaseId: 'release:legacy', workspaceId: binding.workspaceId, state: 'no_release', items: [],
     })
     const releaseOutcome = await manager.evaluateReclaim(binding, repo.worktrees.get(releaseTree.worktreeId))
     assert.equal(releaseOutcome.state, 'reclaimed')

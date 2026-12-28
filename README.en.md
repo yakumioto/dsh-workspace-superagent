@@ -26,7 +26,7 @@ Send that message to your project’s bot and get on with your day.
 
 1. **Track the request.** The bot opens an issue in your project and sends you a link. AI starts work once the issue meets the rules you’ve set.
 2. **Prepare the changes.** AI works in a separate copy of the project, runs tests, and opens a pull request (PR) so you can see what changed.
-3. **Get notified.** Once automated checks pass, there are no merge conflicts, and any release requirements are met, the bot lets you know in the original chat.
+3. **Get notified.** Once automated checks pass and there are no merge conflicts, the bot lets you know in the original chat.
 
 Spot a missing detail? Leave a review on the pull request.
 
@@ -46,7 +46,7 @@ Start with a test project only you can change. This example uses WeChat and GitH
 
 Open the project in DSH, check that you can commit and push with Git, and sign in to the GitHub CLI (`gh auth login`) on the same computer. Keep DSH running so it can receive your messages.
 
-1. **Choose a project.** In the DSH sidebar, open **Workspace superagent → Workspaces → Add workspace**. Select your project directory and enter the GitHub repository name, such as `your-name/project`. For a trial, turn off **Tag and release after merge**.
+1. **Choose a project.** In the DSH sidebar, open **Workspace superagent → Workspaces → Add workspace**. Select your project directory and enter the GitHub repository name, such as `your-name/project`. For a trial, turn off **Allow releases confirmed in IM**.
 2. **Connect WeChat.** Check **Bind an IM bot**, select WeChat, give the bot an ID such as `my-bot`, and click **Bind with WeChat QR**. Scan the code, confirm, and save. WeChat supports text in private chats only.
 3. **Authorize your chat.** Send the bot a private “Hello”. Within 10 minutes, enter the one-time code under **Authorization** for that workspace and click **Add authorization**.
 4. **Try a small change.** Once authorized, send “Add ‘Feedback is welcome in Issues’ to the end of the README. Change nothing else.” Look for the task under **Issues** on GitHub, then check **Pull requests** for the changes.

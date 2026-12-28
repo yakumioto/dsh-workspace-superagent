@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import semver from 'semver'
 import { PACKAGE_NAME } from '../lib/update.js'
-import { checkCommitVersion } from '../lib/core/release.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = (name) => readFileSync(join(root, name), 'utf8')
@@ -29,25 +28,23 @@ test('official @deepseek-ai packages are peers, never runtime dependencies', () 
 
 test('package is a versioned MIT package linked back to its repository', () => {
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/)
-  // The top-level VERSION file is the release version source; package.json
-  // mirrors it for npm tooling and must stay in sync.
-  assert.ok(existsSync(join(root, 'VERSION')))
-  assert.equal(read('VERSION').trim(), manifest.version)
+  // The latest Git tag is the released version source; the repository has no
+  // top-level VERSION file. package.json and the lockfile declare the package
+  // version for npm tooling and must agree with each other.
+  assert.equal(existsSync(join(root, 'VERSION')), false, 'the top-level VERSION file is removed')
   assert.equal(JSON.parse(read('package-lock.json')).version, manifest.version)
+  assert.equal(JSON.parse(read('package-lock.json')).packages[''].version, manifest.version)
   assert.equal(manifest.license, 'MIT')
   assert.ok(existsSync(join(root, 'LICENSE')))
   assert.equal(manifest.repository?.url, 'git+https://github.com/yakumioto/dsh-workspace-superagent.git')
 })
 
-test('the release commit mirrors VERSION in package.json and the lockfile, so npm publish accepts a version sync PR', () => {
-  const version = read('VERSION').trim()
-  assert.deepEqual(
-    checkCommitVersion({ versionText: read('VERSION'), packageJsonText: read('package.json'), expected: version }),
-    { ok: true, declared: version },
-  )
-  const lock = JSON.parse(read('package-lock.json'))
-  assert.equal(lock.version, version)
-  assert.equal(lock.packages[''].version, version)
+test('AGENTS.md carries the release rules: no version change in ordinary work, release PRs follow the frozen target', () => {
+  const text = read('AGENTS.md')
+  assert.match(text, /## Release/)
+  assert.match(text, /npm version <version> --no-git-tag-version/)
+  assert.match(text, /Do not change the project version during ordinary development/)
+  assert.match(text, /Never create Git tags or publish packages manually/)
 })
 
 test('package uses a public npm name shared by the update code, client module and lockfile', () => {

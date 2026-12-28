@@ -63,13 +63,15 @@ async function harness({
     }
     : null
   if (taskRecord) await repo.tasks.put(taskRecord.taskId, taskRecord)
+  const releaseRoot = 'release-task-1'
   const releaseRecord = release
     ? {
-      releaseId: 'release:w1:o/r:pr:1', workspaceId: 'w1', repository: 'o/r', state: 'version_pr',
-      version: '0.15.0', tag: 'v0.15.0', items: [], createdAt: 't', updatedAt: 't',
+      taskId: releaseRoot, workspaceId: 'w1', repository: 'o/r', baseBranch: 'main', state: 'preparing',
+      currentVersion: '0.14.0', targetVersion: '0.15.0', targetTag: 'v0.15.0',
+      versionPrBranch: 'release/v0.15.0', createdAt: 't', updatedAt: 't',
     }
     : null
-  if (releaseRecord) await repo.releases.put(releaseRecord.releaseId, releaseRecord)
+  if (releaseRecord) await repo.releaseTasks.put(releaseRecord.taskId, releaseRecord)
   const ticket = release || task
     ? null
     : review
@@ -87,11 +89,11 @@ async function harness({
   const taskRunId = 'run-1'
   const run = {
     runId: 'run-1', workspaceId: 'w1',
-    ticketId: task ? `task:${taskRunId}` : release ? `release:${releaseRecord.releaseId}` : ticket.ticketId,
+    ticketId: task ? `task:${taskRunId}` : release ? `release:${releaseRecord.taskId}` : ticket.ticketId,
     triggerEventIds: [],
     sessionId: '', status: 'queued', purpose, startedAt: 't',
     ...(task ? { taskId: taskRecord.taskId, branch: taskBranchFor(taskRecord.taskId) } : {}),
-    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/v0.15.0', releaseId: releaseRecord.releaseId } : triage ? {} : (!task ? { branch: 'agent/issue-1' } : {})),
+    ...(review ? { reviewedHead: reviewHead } : release ? { branch: 'release/v0.15.0', releaseTaskId: releaseRecord.taskId } : triage ? {} : (!task ? { branch: 'agent/issue-1' } : {})),
   }
   await repo.runs.put(run.runId, run)
 
@@ -258,17 +260,19 @@ async function harness({
   }
 }
 
-test('runner: a release version sync Run uses a synthetic release Ticket and the release prompt', async () => {
+test('runner: a release version PR Run uses a synthetic release Ticket and the release prompt', async () => {
   const h = await harness({ purpose: 'release' })
   const status = await h.runner.execute(h.run.runId)
   assert.equal(status, 'succeeded')
   const prompt = h.deliveredPrompts[0]
-  assert.match(prompt, /Release version sync/)
-  assert.match(prompt, /release window release:w1:o\/r:pr:1/)
-  assert.match(prompt, /target version 0\.15\.0 \(tag v0\.15\.0\)/)
-  assert.match(prompt, /package\.json/)
+  assert.match(prompt, /## Release task/)
+  assert.match(prompt, /Release current version: 0\.14\.0/)
+  assert.match(prompt, /Target version: 0\.15\.0/)
+  assert.match(prompt, /Target tag: v0\.15\.0/)
+  assert.match(prompt, /AGENTS\.md/)
   assert.match(prompt, /release\/v0\.15\.0/)
-  assert.equal(h.workerTitles[0].title, `版本 · v0.15.0 · 版本同步 · ${shortHash('run-1', 4)}`)
+  assert.match(prompt, /Do not create a tag or Release/)
+  assert.equal(h.workerTitles[0].title, `版本 · v0.15.0 · 发布版本 PR · ${shortHash('run-1', 4)}`)
 })
 
 test('runner: a task Run works in the conversation\'s workspace on its own branch and reports with the task prompt', async () => {
@@ -545,7 +549,7 @@ test('runner: internal PR repairs and Issue follow-ups reuse the original Sessio
   const h = await harness()
   const pr = await openDevelopmentPr(h)
   const original = h.repo.runOf(h.run.runId)
-  for (const kind of ['pr_conflict_detected', 'pr_check_failed', 'pr_review_submitted', 'issue_commented', 'pr_base_sync', 'pr_version_missing']) {
+  for (const kind of ['pr_conflict_detected', 'pr_check_failed', 'pr_review_submitted', 'issue_commented', 'pr_base_sync']) {
     const run = await followUp(h, kind === 'issue_commented' ? h.ticket : pr, kind)
     assert.equal(run.sessionId, original.sessionId, kind)
     assert.equal(run.worktreeId, original.worktreeId)

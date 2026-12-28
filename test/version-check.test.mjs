@@ -1,7 +1,8 @@
 // The CI version check (`.github/scripts/check-version.mjs`) is exercised on a
-// real temporary git repository: a PR must raise VERSION above both the base
-// branch's VERSION and the latest vX.Y.Z tag (ADR 0019), a release version
-// sync branch is exempt, and non-PR runs keep the consistency-only check.
+// real temporary git repository: every PR must keep package.json and
+// package-lock.json consistent, a `release/vX.Y.Z` PR must declare exactly the
+// branch's target version, and no PR is required to raise a version (the latest
+// Git tag is the release baseline).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm, cp, symlink } from 'node:fs/promises'
@@ -32,13 +33,17 @@ async function makeFixture() {
   await git(root, 'commit', '-qm', 'base')
   await git(root, 'tag', 'v0.10.0')
   await git(root, 'branch', '-M', 'main')
-  await git(root, 'update-ref', 'refs/remotes/origin/main', await git(root, 'rev-parse', 'HEAD'))
   return root
 }
 
-async function writeManifest(root, version) {
-  await writeFile(join(root, 'VERSION'), `${version}\n`)
+async function writeManifest(root, version, lockVersion = version) {
   await writeFile(join(root, 'package.json'), `${JSON.stringify({ name: 'x', type: 'module', version }, null, 2)}\n`)
+  await writeFile(join(root, 'package-lock.json'), `${JSON.stringify({
+    name: 'x',
+    version: lockVersion,
+    lockfileVersion: 3,
+    packages: { '': { name: 'x', version: lockVersion } },
+  }, null, 2)}\n`)
 }
 
 async function runCheck(root, env = {}) {
@@ -53,144 +58,83 @@ async function runCheck(root, env = {}) {
   }
 }
 
-test('ci version check: a PR raising VERSION above the base branch and latest tag passes', async () => {
+test('ci version check: a normal PR needs no version bump, only consistent version files', async () => {
   const root = await makeFixture()
   try {
-    await writeManifest(root, '0.11.0')
-    const result = await runCheck(root)
+    // The PR does not change the version at all: still valid on a normal PR.
+    await writeFile(join(root, 'README.md'), 'docs change\n')
+    await git(root, 'add', '.')
+    await git(root, 'commit', '-qm', 'docs: change readme')
+    const result = await runCheck(root, { GITHUB_HEAD_REF: 'docs/readme' })
     assert.equal(result.code, 0, result.stderr)
-    assert.match(result.stdout, /0\.11\.0/)
-    assert.match(result.stdout, /0\.10\.0/)
+    assert.match(result.stdout, /agree on 0\.10\.0/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
 
-test('ci version check: a PR equal to the base branch VERSION fails with the current, base and tag versions', async () => {
+test('ci version check: a mismatched lockfile fails on any PR', async () => {
   const root = await makeFixture()
   try {
-    // main is at 0.10.0 and tagged v0.10.0: declaring 0.10.0 again is not a bump.
+    await writeManifest(root, '0.11.0', '0.10.0')
     const result = await runCheck(root)
     assert.notEqual(result.code, 0)
-    assert.match(result.stderr, /not higher than the base branch.*0\.10\.0/)
-    assert.match(result.stderr, /not higher than the latest tag v0\.10\.0/)
-    assert.match(result.stderr, /Current VERSION: 0\.10\.0/)
-    assert.match(result.stderr, /Base branch \(main\) VERSION: 0\.10\.0/)
-    assert.match(result.stderr, /Latest tag: v0\.10\.0/)
-    assert.match(result.stderr, /Raise the top-level VERSION file/)
+    assert.match(result.stderr, /package\.json version is 0\.11\.0 but package-lock\.json version is 0\.10\.0/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
 
-test('ci version check: a PR at the latest tag but above the base VERSION still fails on the tag', async () => {
+test('ci version check: a release/vX.Y.Z PR must declare exactly the branch target version', async () => {
   const root = await makeFixture()
   try {
-    // main moves on: it declares 0.9.0 while v0.10.0 is already tagged, and
-    // the PR declares 0.10.0 — above the base, but equal to the latest tag.
-    await writeManifest(root, '0.9.0')
-    await git(root, 'commit', '-qam', 'base at 0.9.0')
-    await git(root, 'update-ref', 'refs/remotes/origin/main', await git(root, 'rev-parse', 'HEAD'))
-    await writeManifest(root, '0.10.0')
-    await git(root, 'commit', '-qam', 'pr declares 0.10.0')
-    const result = await runCheck(root)
-    assert.notEqual(result.code, 0)
-    assert.match(result.stderr, /not higher than the latest tag v0\.10\.0/)
-    assert.doesNotMatch(result.stderr, /not higher than the base branch/)
+    // Correct release PR: 0.11.0 on a release/v0.11.0 branch.
+    await writeManifest(root, '0.11.0')
+    const ok = await runCheck(root, { GITHUB_HEAD_REF: 'release/v0.11.0' })
+    assert.equal(ok.code, 0, ok.stderr)
+    assert.match(ok.stdout, /release branch release\/v0\.11\.0.*0\.11\.0/)
+
+    // Wrong version: the branch says 0.11.0 but the files say 0.12.0.
+    await writeManifest(root, '0.12.0')
+    const wrong = await runCheck(root, { GITHUB_HEAD_REF: 'release/v0.11.0' })
+    assert.notEqual(wrong.code, 0)
+    assert.match(wrong.stderr, /release branch release\/v0\.11\.0 expects version 0\.11\.0.*is 0\.12\.0/)
+
+    // The branch version taken from a fork PR name is still validated (it is a
+    // plain string check, so a wrong version still fails).
+    const fork = await runCheck(root, { GITHUB_HEAD_REF: 'release/v0.11.0', PR_HEAD_REPO: 'someone/fork' })
+    assert.notEqual(fork.code, 0)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
 
-test('ci version check: a release version sync branch is exempt; non-PR runs only compare VERSION and package.json', async () => {
+test('ci version check: non-PR runs (publish) only compare package.json and the lockfile', async () => {
   const root = await makeFixture()
   try {
-    // A release sync PR may sit at the latest tag: it is the PR that writes
-    // the release version before tagging.
-    await writeManifest(root, '0.10.0')
-    const exempt = await runCheck(root, { GITHUB_HEAD_REF: 'release/v0.10.0' })
-    assert.equal(exempt.code, 0, exempt.stderr)
-    assert.match(exempt.stdout, /release version sync branch/)
-    // publish (push to main) does not run the bump check at all.
-    const publish = await runCheck(root, { GITHUB_EVENT_NAME: 'push', GITHUB_HEAD_REF: '' })
+    const publish = await runCheck(root, { GITHUB_EVENT_NAME: 'push', GITHUB_HEAD_REF: 'release/v0.99.0' })
     assert.equal(publish.code, 0, publish.stderr)
     assert.match(publish.stdout, /agree on 0\.10\.0/)
-    // An inconsistency between VERSION and package.json still fails everywhere.
-    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'x', type: 'module', version: '0.9.0' }))
+
+    await writeManifest(root, '0.10.0', '0.9.0')
     const mismatch = await runCheck(root, { GITHUB_EVENT_NAME: 'push' })
     assert.notEqual(mismatch.code, 0)
-    assert.match(mismatch.stderr, /package\.json version is 0\.9\.0/)
+    assert.match(mismatch.stderr, /package\.json version is 0\.10\.0 but package-lock\.json version is 0\.9\.0/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
 
-test('ci version check: with no vX.Y.Z tag the v0.0.0 baseline applies', async () => {
-  const root = await makeFixture()
-  try {
-    await git(root, 'tag', '-d', 'v0.10.0')
-    await writeManifest(root, '0.10.1')
-    const bumped = await runCheck(root)
-    assert.equal(bumped.code, 0, bumped.stderr)
-    assert.match(bumped.stdout, /v0\.0\.0/)
-    // VERSION 0.0.0 is not a bump over the v0.0.0 baseline (base also 0.0.0).
-    await writeManifest(root, '0.0.0')
-    await git(root, 'commit', '-qam', 'zero')
-    await git(root, 'update-ref', 'refs/remotes/origin/main', await git(root, 'rev-parse', 'HEAD'))
-    await writeManifest(root, '0.10.1')
-    await git(root, 'commit', '-qam', 'bump head')
-    await writeFile(join(root, 'VERSION'), '0.0.0\n')
-    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'x', type: 'module', version: '0.0.0' }))
-    const zero = await runCheck(root)
-    assert.notEqual(zero.code, 0)
-    assert.match(zero.stderr, /not higher than the latest tag v0\.0\.0 \(no vX\.Y\.Z tag\)/)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('ci workflow: pull_request checks out the PR head with full history and fetches the base branch for the version check', async () => {
+test('ci workflow: the version check needs no repository history, base branch or tags', async () => {
   const ci = await readFile(join(repoRoot, '.github/workflows/ci.yml'), 'utf8')
   const testJob = ci.slice(ci.indexOf('  test:'), ci.indexOf('  dsh-compat:'))
-  assert.match(testJob, /fetch-depth: 0/)
-  assert.match(testJob, /ref: \$\{\{ github\.event\.pull_request\.head\.sha/)
-  assert.match(testJob, /git fetch --no-tags origin "\+refs\/heads\/\$\{GITHUB_BASE_REF\}:refs\/remotes\/origin\/\$\{GITHUB_BASE_REF\}"/)
+  assert.doesNotMatch(testJob, /fetch-depth: 0/)
+  assert.doesNotMatch(testJob, /GITHUB_BASE_REF/)
+  assert.doesNotMatch(testJob, /PR_HEAD_REPO/)
   assert.match(testJob, /npm run version:check/)
-  assert.match(testJob, /PR_HEAD_REPO: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name \}\}/)
 })
 
-test('ci version check: a fork PR cannot opt out by naming its branch release/vX.Y.Z', async () => {
-  const root = await makeFixture()
-  try {
-    const forkExempt = await runCheck(root, {
-      GITHUB_HEAD_REF: 'release/v0.10.0',
-      PR_HEAD_REPO: 'someone/fork',
-      PR_BASE_REPO: 'yakumioto/dsh-workspace-superagent',
-    })
-    assert.notEqual(forkExempt.code, 0, 'a fork PR named release/vX.Y.Z is still version-gated')
-    assert.match(forkExempt.stderr, /not higher than the base branch/)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('ci version check: a missing base branch VERSION fails with an actionable message', async () => {
-  const root = await makeFixture()
-  try {
-    await writeFile(join(root, 'VERSION'), '0.11.0\n')
-    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'x', type: 'module', version: '0.11.0' }))
-    await git(root, 'commit', '-qam', 'bump')
-    // Remove VERSION on the base branch only.
-    await git(root, 'checkout', '-q', 'HEAD~1')
-    await rm(join(root, 'VERSION'))
-    await git(root, 'commit', '-qam', 'drop VERSION on base')
-    await git(root, 'update-ref', 'refs/remotes/origin/main', await git(root, 'rev-parse', 'HEAD'))
-    await git(root, 'checkout', '-q', 'main')
-    const result = await runCheck(root)
-    assert.notEqual(result.code, 0)
-    assert.match(result.stderr, /base branch VERSION is missing or invalid/)
-    assert.match(result.stderr, /Base branch \(main\) VERSION: \(missing\)/)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+test('ci version check: the workflow no longer refers to a top-level VERSION file', async () => {
+  const ci = await readFile(join(repoRoot, '.github/workflows/ci.yml'), 'utf8')
+  assert.doesNotMatch(ci, /top-level VERSION|VERSION matches|contents\/VERSION/)
 })

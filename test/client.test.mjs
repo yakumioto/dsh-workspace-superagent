@@ -819,7 +819,7 @@ test('configuration page shows built-in default prompts, saves overrides and res
   const react = makeReact()
   const mod = makeModule(react)
   const calls = []
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', task: 'DEFAULT TA', im: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', task: 'DEFAULT TA', im: 'DEFAULT M', release: 'DEFAULT REL' }
   const state = {
     config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'W0' } },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -874,7 +874,7 @@ test('saving prompts that still equal the defaults stores no custom override', a
   const react = makeReact()
   const mod = makeModule(react)
   const calls = []
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', task: 'DEFAULT TA', im: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', task: 'DEFAULT TA', im: 'DEFAULT M', release: 'DEFAULT REL' }
   const state = {
     config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }], prompts: { worker: 'DEFAULT W' } },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -1317,7 +1317,7 @@ test('collapse labels exist in both locales', () => {
 test('prompt editors are collapsible, collapsed by default, with accessible controls', async () => {
   const react = makeReact()
   const mod = makeModule(react)
-  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', task: 'DEFAULT TA', im: 'DEFAULT M' }
+  const defaultPrompts = { worker: 'DEFAULT W', review: 'DEFAULT R', triage: 'DEFAULT T', task: 'DEFAULT TA', im: 'DEFAULT M', release: 'DEFAULT REL' }
   const state = {
     config: { workspaces: [], prompts: { worker: 'W0' } },
     revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
@@ -1333,7 +1333,7 @@ test('prompt editors are collapsible, collapsed by default, with accessible cont
 
   // Every prompt starts collapsed, with the role title visible and its editor hidden.
   let toggles = togglesOf(tree)
-  assert.equal(toggles.length, 5, 'one collapse toggle per prompt role')
+  assert.equal(toggles.length, 6, 'one collapse toggle per prompt role')
   assert.equal(promptOf(tree, 'triage').props.value, 'DEFAULT T', 'triage shows its default when unset')
   for (const toggle of toggles) {
     assert.equal(toggle.props['aria-expanded'], 'false')
@@ -1448,7 +1448,7 @@ test('release locale strings exist in both languages', () => {
   mod.apply(ctx)
   const { zh, en } = ctx.locale.dicts[0].dict
   for (const dict of [zh, en]) {
-    for (const key of ['field.release', 'field.releaseHint', 'field.releaseWindowMs']) {
+    for (const key of ['field.release', 'field.releaseHint']) {
       assert.equal(typeof dict[key], 'string', key)
       assert.notEqual(dict[key], '', key)
     }
@@ -2329,7 +2329,7 @@ test('prompts list the placeholder variables per role and keep the im-only ones'
   const state = {
     config: { workspaces: [], prompts: {} },
     revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
-    defaultPrompts: { worker: 'W', review: 'R', triage: 'T', task: 'TA', im: 'M' },
+    defaultPrompts: { worker: 'W', review: 'R', triage: 'T', task: 'TA', im: 'M', release: 'REL' },
   }
   const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe' ? { ok: true, value: state } : { ok: true, value: {} }))
   mod.apply(ctx)
@@ -2337,12 +2337,12 @@ test('prompts list the placeholder variables per role and keep the im-only ones'
   let tree = loaded
 
   const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
-  assert.equal(toggles.length, 5)
+  assert.equal(toggles.length, 6)
   for (const toggle of toggles) toggle.props.onClick()
   tree = await react.render(element)
   const section = findAll(tree, node => node.props?.className === 'wsa-section' && stringsOf(node).join('').includes('prompts.title'))[0]
-  const panels = findAll(section, node => typeof node.props?.id === 'string' && /-prompt-(worker|review|triage|task|im)-panel$/.test(node.props.id))
-  assert.equal(panels.length, 5, 'one panel per prompt role')
+  const panels = findAll(section, node => typeof node.props?.id === 'string' && /-prompt-(worker|review|triage|task|im|release)-panel$/.test(node.props.id))
+  assert.equal(panels.length, 6, 'one panel per prompt role')
   for (const panel of panels) {
     const text = stringsOf(panel).join('')
     assert.ok(text.includes('prompts.variables'))
@@ -2352,6 +2352,10 @@ test('prompts list the placeholder variables per role and keep the im-only ones'
     const im = panel.props.id.endsWith('-prompt-im-panel')
     for (const variable of ['{platform}', '{conversationType}', '{conversationId}', '{sender}', '{replyTargetRef}', '{text}']) {
       assert.equal(text.includes(variable), im, `${panel.props.id} ${im ? 'includes' : 'omits'} IM variable ${variable}`)
+    }
+    const release = panel.props.id.endsWith('-prompt-release-panel')
+    for (const variable of ['{targetVersion}', '{targetTag}', '{currentVersion}', '{currentTag}']) {
+      assert.equal(text.includes(variable), release, `${panel.props.id} ${release ? 'includes' : 'omits'} release variable ${variable}`)
     }
     assert.ok(text.includes('prompts.reset'))
   }
@@ -2534,7 +2538,7 @@ test('duration fields show human-readable values and save readable input as mill
   const state = {
     config: {
       pollIntervalMs: 60000,
-      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: 86400000, releaseWindowMs: 300000 }],
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: 86400000 }],
     },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
   }
@@ -2554,17 +2558,13 @@ test('duration fields show human-readable values and save readable input as mill
   assert.equal(pollInput().props['aria-invalid'], undefined, 'a combined duration is valid')
   tree = await switchTab(react, element, tree, 'workspaces')
   assert.equal(field(tree, 0, 'sessionTimeoutMs').props.value, '24h', '24 hours is shown as 24h')
-  assert.equal(field(tree, 0, 'releaseWindowMs').props.value, '5m', '5 minutes is shown as 5m')
   field(tree, 0, 'sessionTimeoutMs').props.onChange({ currentTarget: { value: '60m' } })
-  tree = await react.render(element)
-  field(tree, 0, 'releaseWindowMs').props.onChange({ currentTarget: { value: '60s' } })
   tree = await react.render(element)
   await button(tree, 'save.save').props.onClick()
   await settle()
   assert.equal(saves.length, 1)
   assert.equal(saves[0].config.pollIntervalMs, 90 * 60 * 1000)
   assert.equal(saves[0].config.workspaces[0].sessionTimeoutMs, 3600000)
-  assert.equal(saves[0].config.workspaces[0].releaseWindowMs, 60000)
 })
 
 test('duration fields accept 0 and plain milliseconds and keep their special meanings', async () => {
@@ -2573,7 +2573,7 @@ test('duration fields accept 0 and plain milliseconds and keep their special mea
   const state = {
     config: {
       pollIntervalMs: 0,
-      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', releaseWindowMs: 0 }],
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
     },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
   }
@@ -2592,14 +2592,10 @@ test('duration fields accept 0 and plain milliseconds and keep their special mea
   tree = await react.render(element)
   assert.equal(pollInput().props['aria-invalid'], undefined)
   tree = await switchTab(react, element, tree, 'workspaces')
-  assert.equal(field(tree, 0, 'releaseWindowMs').props.value, '0', '0 (release immediately) is shown as 0')
-  field(tree, 0, 'releaseWindowMs').props.onChange({ currentTarget: { value: '120000' } })
-  tree = await react.render(element)
   await button(tree, 'save.save').props.onClick()
   await settle()
   assert.equal(saves.length, 1)
   assert.equal(saves[0].config.pollIntervalMs, 0)
-  assert.equal(saves[0].config.workspaces[0].releaseWindowMs, 120000)
 })
 
 test('duration fields show a field-level error for invalid input and never save a wrong value', async () => {
@@ -2607,7 +2603,7 @@ test('duration fields show a field-level error for invalid input and never save 
   const mod = makeModule(react)
   const state = {
     config: {
-      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: 3600000, releaseWindowMs: 300000 }],
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: 3600000 }],
     },
     revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
   }
@@ -2631,7 +2627,6 @@ test('duration fields show a field-level error for invalid input and never save 
     tree = await react.render(element)
     assert.equal(field(tree, 0, 'sessionTimeoutMs').props['aria-invalid'], 'true', `invalid ${JSON.stringify(bad)}`)
     assert.ok(fieldError('sessionTimeoutMs'), `field error shown for ${JSON.stringify(bad)}`)
-    assert.equal(fieldError('releaseWindowMs'), undefined, 'the error stays on its own field')
   }
   // sessionTimeoutMs keeps its minimum of 1 ms.
   field(tree, 0, 'sessionTimeoutMs').props.onChange({ currentTarget: { value: '0s' } })
@@ -2685,7 +2680,7 @@ test('duration locale strings mention readable examples and remove the milliseco
   mod.apply(ctx)
   const { zh, en } = ctx.locale.dicts[0].dict
   for (const dict of [zh, en]) {
-    for (const key of ['poll.interval', 'poll.hint', 'field.sessionTimeoutMs', 'field.sessionTimeoutMsHint', 'field.releaseWindowMs', 'field.releaseWindowMsHint', 'duration.invalid', 'duration.tooSmall']) {
+    for (const key of ['poll.interval', 'poll.hint', 'field.sessionTimeoutMs', 'field.sessionTimeoutMsHint', 'duration.invalid', 'duration.tooSmall']) {
       assert.equal(typeof dict[key], 'string', key)
       assert.notEqual(dict[key], '', key)
     }

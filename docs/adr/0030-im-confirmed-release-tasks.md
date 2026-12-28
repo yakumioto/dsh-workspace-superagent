@@ -1,0 +1,98 @@
+# ADR 0030 — Releases are IM-confirmed tasks: Git tag is the baseline, a Worker follows AGENTS.md, CI validates the version PR
+
+Date: 2026-12-28 · Status: accepted · Stage: release flow redesign (issue #177)
+Supersedes: ADR 0010 (post-merge release), ADR 0011 (pre-merge version check), ADR 0013 (`VERSION` as version source), ADR 0015 (release window), the version-gate part of ADR 0019
+Supersedes the unmerged PR #173 design (Conventional Commits release windows with a continuously updated release PR)
+
+## Context
+
+The previous release flow made a top-level `VERSION` file the only version source and required
+every Worker PR to raise it. Every change, including a docs-only fix, had to edit `VERSION`;
+CI required a bump on every PR, and readiness commented on and started version-bump Runs for PRs
+that did not. After merges, a fixed release window (`releaseWindowMs`, 5 minutes) collected the
+declared versions, sometimes opened a Worker version sync PR on `release/vX.Y.Z`, and tagged the
+merge commit of the highest declaration above the latest tag. The plugin had to understand
+Node `package.json`/lockfile semantics to verify the version files, and the flow triggered
+releases automatically from a clock rather than from a human decision.
+
+Issue #177 replaces this with three layers of responsibility:
+
+- the latest `vX.Y.Z` Git tag is the released version;
+- the plugin computes and freezes one target version per release task and creates the tag and
+  platform Release;
+- the project's `AGENTS.md` tells the Worker how to change its version declarations, and the
+  project's CI validates the version PR against the branch's target version.
+
+## Decision
+
+1. **No top-level `VERSION` file and no release window.** The repository has no `VERSION`
+   file; the plugin core reads no version file. `VERSION_FILE`, `parseVersionFile`,
+   `checkCommitVersion`, `checkPreMergeVersion`, `checkVersionBump`, `checkPreCommitVersion`,
+   `reportInvalidVersion`, `releaseWindowMs`, the window state machine (`open`/`pending`/
+   `version_pr`/`tagged`/`released`/`no_release`/`blocked`), the pre-merge version check
+   (`pr_version_missing`, `versionFixEvent`) and the `releaseWindowMs` configuration/UI/docs are
+   removed. The `release` workspace toggle stays; it disables starting release tasks.
+2. **A release is a durable task started by an IM confirmation.** The user sends `/release` (or
+   `/release status|cancel|retry`) in an IM conversation, or the IM Session calls
+   `superagent_release(action="confirm"|"status"|"cancel"|"retry")`. Only a confirm computes a
+   target; the command is handled by the plugin itself and answered directly, not by the
+   Session. One release task per project at a time: an open task (`preparing`, `pr_open`,
+   `verifying`, `tagged` or `paused`) refuses a new confirm.
+3. **The target version is computed once and frozen from the latest Git tag to the latest base
+   commit.** The commit range is the commits after the latest `vX.Y.Z` tag up to the latest
+   `origin/<baseBranch>` commit. The bump level is the highest Conventional Commit category in
+   the messages: breaking (`!` after the type or scope, or a `BREAKING CHANGE:` footer) is
+   `major`, `feat` is `minor`, `fix`/`perf` are `patch`, everything else (or a non-conventional
+   message) is `none`. No commits, `none` or a derived target tag that is already taken start
+   no task and reply with the reason. Applied to the latest tag (0.0.0 when no tag exists), the
+   target must be strictly higher than the latest release. The task persists the current
+   version/tag, target version/tag, bump, release notes, base commit and base branch; a restart
+   resumes the same target and never recomputes it.
+4. **A Worker follows the project `AGENTS.md` to prepare the version PR.** The release Worker
+   Run (`purpose: 'release'`, branch `release/vX.Y.Z`, its own `prompts.release`) is given the
+   current version, the target version and the target tag, reads the project `AGENTS.md`
+   release instructions, updates the version declarations the project requires, runs the
+   release validation the project names, and opens the PR to the task's base branch. The
+   plugin has no per-language adapter (Node, Go, Rust, Python, Java, Docker, Monorepo are all
+   the project's concern). The prompt forbids the Worker to calculate or change the target
+   version, create tags or Releases, or publish packages.
+5. **The project CI validates the version files.** This repository's
+   `.github/scripts/check-version.mjs` checks `package.json`/`package-lock.json` consistency on
+   every PR, and on a `release/vX.Y.Z` PR requires both to equal the version encoded in the
+   branch name. Ordinary PRs are no longer required to raise a version. The plugin core never
+   reads `package.json`.
+6. **Before tagging, the plugin verifies four things.** After a human merges the version PR the
+   plugin checks (a) the version PR belongs to this task (the recorded PR number and branch —
+   never only a branch-name match on an arbitrary PR), (b) it was merged into the task's base
+   branch, (c) the merge SHA is known and the CI state of that commit is `pass` (or the project
+   runs no CI), and (d) the target tag is not already taken by another commit and the target
+   is above the latest tag. Any failure pauses the task with its reason: the target is never
+   auto-incremented and an existing tag is never moved. A paused task resumes the same frozen
+   target through `/release retry`; cancelling is allowed until the verified tag exists (a
+   paused verification may be cancelled so a stuck release never blocks later ones).
+   Only a verified commit is tagged `vX.Y.Z` and given a platform Release titled
+   `Release vX.Y.Z`; the notes list the conventional subjects of the commits since the
+   previous tag.
+7. **The ForgePort reports CI for a commit.** Each platform adapter gains
+   `commitCiState(repo, sha)` (GitHub check-runs + combined status, GitLab pipelines, Gitea
+   combined status, Gitee check-runs), so the pre-tag verification does not depend on a PR
+   check. A failed read is `unknown`, never "passed".
+8. **The plugin's own update check reads `package.json`, not `VERSION`.** The remote version
+   comes from `package.json` (falling back to the tag); lockfile and registry version reads
+   stay.
+
+## Consequences
+
+- A docs or refactor PR no longer touches a version file and no longer waits for a version
+  gate; a PR's merge alone never triggers a release. A release starts only when a user confirms
+  it in IM, and one release can cover several merged PRs.
+- The plugin has no language knowledge: it computes the target and tags the verified merge
+  commit; the project owns its version files, release checks and publication.
+- `releaseWindowMs` and the window state machine are gone from config, the panel, code and
+  docs. The durable `release_tasks` table replaces the `releases` table; old release records
+  and old tags/Releases stay untouched.
+- A merge commit whose CI fails or is still pending, a taken tag or a version PR merged from
+  another branch all pause the task with a reason instead of guessing a new version.
+- The release path needs one more merge (the version PR) for any bump; a project with no
+  version file (Go tags) gets a version PR that only follows its `AGENTS.md` release check
+  (or none) before the plugin tags the merge commit.
