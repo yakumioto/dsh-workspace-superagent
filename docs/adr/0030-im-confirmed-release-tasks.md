@@ -69,10 +69,10 @@ Issue #177 replaces this with three layers of responsibility:
    is known and the CI state of that commit is explicitly `pass` — `fail` pauses, `pending`
    waits, a failed, partial or unparseable read is `unknown` and waits for a re-check, and
    `none` (no CI result at all) also pauses: a timeout never infers a pass, and a project that
-   runs no CI is out of scope for now, (d) the merged commit range adds no business commit
-   (`feat`/`fix`/breaking) after the frozen base commit recorded at confirm time; new business
-   commits pause the task and require a new confirmation instead of being published under the
-   frozen target, (e) the target tag is not already taken by another commit and the target is
+   runs no CI is out of scope for now, (d) the base branch added no commit after the frozen base commit recorded at confirm time
+   (the merge commit's first-parent, non-merge commits in `base..merge^1`); any new commit
+   pauses the task and requires a new confirmation instead of being published under the frozen
+   target, (e) the target tag is not already taken by another commit and the target is
    above the latest tag, and (f) before every Release write the remote tag is read again — a
    missing, unreadable or moved tag pauses and is never recreated or moved. Any failure pauses
    the task with its reason: the target is never auto-incremented. A paused task resumes the

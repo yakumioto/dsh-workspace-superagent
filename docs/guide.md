@@ -283,7 +283,7 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
    - 版本 PR 属于本次发布任务：必须能对上该任务版本 PR Run 的 `superagent_create_pr` 创建回执（含仓库、PR 编号、目标分支与提交），仅有同名分支或分支归属的 PR 一律不算，暂停待人工核对；
    - 版本 PR 已合并到任务指定的 base 分支（head/base 与任务记录不符即暂停）；
    - 合并 SHA 确定（取 PR 的合并提交，缺失时暂停），且该合并提交的 CI **明确**为 `pass`（失败暂停、pending 等待；读取失败、响应不完整或无法解析按 `unknown` 等待重查，绝不放行；`none`（无 CI 结果）也暂停，不再靠超时推断为通过——要求发布校验明确通过）；
-   - 合并提交相对确认时的冻结 base commit 没有新增业务提交（新增 `feat`/`fix`/breaking 等 Conventional Commit 变更时暂停并要求重新确认，避免以冻结目标静默发布范围外变更）；
+   - 合并提交的第一父链（base 分支）在确认时的冻结 base commit 之后没有新增提交（任何非合并提交，包括非规范消息、`refactor`、`revert` 等，都视为确认范围外的变更，暂停并要求重新确认，避免以冻结目标静默发布范围外变更）；
    - 目标 tag 未被其他提交占用、目标版本仍高于最新 tag。
    首次发布与恢复（`/release retry`）都会重新核对上述 CI、提交范围与远端 tag；创建 Release 前还会再次读取远端 tag，tag 缺失或指向变化即暂停，**不会自动移动或重建 tag**。暂停的任务用 `/release retry` 在同一冻结目标上恢复（重试版本 PR 阶段会重新消耗 Worker Run 的重试次数）。
 6. **打 tag 与创建 Release。** 只有校验通过的合并提交才会被打上 `vX.Y.Z` tag 并创建平台 Release（GitHub / GitLab / Gitea / Gitee），标题 `Release vX.Y.Z`，说明列出上一个 tag 以来各提交的 Conventional Commit 标题。项目 CI 负责构建和发布产物（本仓库的 npm 由 `vX.Y.Z` tag 触发，合并到 `main` 只跑检查）。

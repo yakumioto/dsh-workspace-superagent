@@ -537,7 +537,7 @@ test('a task worktree is kept while its task PR is open and reclaimed once it is
   }
 })
 
-test('commitsBetween reads the merged range and fails closed when the base is not an ancestor or the range is unresolvable', async () => {
+test('mergedBaseCommits reads only the base-branch commits that landed after the confirmed base, and fails closed', async () => {
   const fixture = await makeFixture()
   try {
     const repo = createRepo(memoryDomain())
@@ -554,18 +554,38 @@ test('commitsBetween reads the merged range and fails closed when the base is no
     await git(fixture.workspace, 'merge', '--no-ff', '-q', '-m', "Merge branch 'release/v0.18.0'", branch)
     const mergeSha = await git(fixture.workspace, 'rev-parse', 'HEAD')
 
-    const read = await manager.commitsBetween(binding, { from: base, to: mergeSha })
+    // The version PR's own commit is not a base-branch advance.
+    const read = await manager.mergedBaseCommits(binding, { base, merge: mergeSha })
     assert.equal(read.ok, true, read.error)
-    assert.ok(read.commits.some(commit => /0\.18\.0/.test(commit.message)))
-    assert.ok(read.commits.every(commit => /^[0-9a-f]{40}$/.test(commit.sha)))
+    assert.deepEqual(read.commits, [], 'the version PR commits are not base-branch advances')
+
+    // Main advanced after the confirm, then a fresh release branch off the
+    // confirmed base is merged: the base-branch commit is reported while the
+    // version branch's own commit is not.
+    await writeFile(join(fixture.workspace, 'api.txt'), 'breaking\n')
+    await git(fixture.workspace, 'add', 'api.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'feat!: breaking change on main')
+    const moved = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    await git(fixture.workspace, 'checkout', '-q', '-b', 'release/v0.19.0', base)
+    await writeFile(join(fixture.workspace, 'version19.txt'), '0.19.0\n')
+    await git(fixture.workspace, 'add', 'version19.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'chore(release): 0.19.0')
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await git(fixture.workspace, 'merge', '--no-ff', '-q', '-m', "Merge branch 'release/v0.19.0'", 'release/v0.19.0')
+    const merge2 = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    const read2 = await manager.mergedBaseCommits(binding, { base, merge: merge2 })
+    assert.equal(read2.ok, true, read2.error)
+    assert.ok(read2.commits.some(commit => commit.sha === moved), 'a base-branch commit after the confirm is reported')
+    assert.ok(read2.commits.every(commit => commit.sha !== mergeSha), 'the earlier version commit and merges are not reported')
+    assert.ok(read2.commits.every(commit => /^[0-9a-f]{40}$/.test(commit.sha)))
 
     // A base commit that is not an ancestor (history rewritten) fails closed.
     const other = await git(fixture.workspace, 'commit-tree', '-m', 'unrelated', `${base}^{tree}`)
-    const unrelated = await manager.commitsBetween(binding, { from: other, to: mergeSha })
+    const unrelated = await manager.mergedBaseCommits(binding, { base: other, merge: mergeSha })
     assert.equal(unrelated.ok, false)
     assert.match(unrelated.error, /not an ancestor/)
 
-    const missing = await manager.commitsBetween(binding, { from: base, to: 'f'.repeat(40) })
+    const missing = await manager.mergedBaseCommits(binding, { base, merge: 'f'.repeat(40) })
     assert.equal(missing.ok, false)
     assert.match(missing.error, /cannot resolve the commit range/)
   } finally {

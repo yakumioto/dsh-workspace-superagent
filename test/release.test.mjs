@@ -548,7 +548,7 @@ test('task flow: a version PR closed without merging pauses the task and a retry
   assert.equal(task.targetVersion, '0.38.0', 'the frozen target is unchanged')
 })
 
-test('task cancellation: before the merge a task may be cancelled; a paused verification may be ended, a task that tagged cannot', async () => {
+test('task cancellation: an untagged task may be cancelled at any stage; a task that created its tag cannot', async () => {
   const h = setup()
   const { repo, manager } = h
   const started = await manager.request(binding)
@@ -558,25 +558,20 @@ test('task cancellation: before the merge a task may be cancelled; a paused veri
   // A cancelled task no longer blocks a new release.
   assert.equal((await manager.request(binding)).ok, true)
 
-  // Merged version PR (even before a tick observed it): cancel is refused.
-  const merged = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'fail' } })
+  // A merged version PR whose verification is stuck (CI pending/failing) may
+  // be ended by a human: no tag exists and the project lock is released.
+  const merged = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pending' } })
   const started2 = await merged.manager.request(binding)
   await workerOpensVersionPr(merged, started2.task.taskId)
   await merged.manager.tick(binding)
   await mergeVersionPr(merged.forge)
-  const refused = await merged.manager.cancel(binding)
-  assert.equal(refused.ok, false)
-  assert.equal(refused.reason, 'too-late', 'a merged-but-unobserved version PR cannot be cancelled')
   await merged.manager.tick(binding)
-  assert.equal(merged.repo.releaseTaskOf(started2.task.taskId).state, 'paused')
+  assert.equal(merged.repo.releaseTaskOf(started2.task.taskId).state, 'verifying')
   const ended = await merged.manager.cancel(binding)
-  assert.equal(ended.ok, true, 'a paused verification that has not created a tag may be ended safely')
-  const task = merged.repo.releaseTaskOf(started2.task.taskId)
-  assert.equal(task.state, 'cancelled')
-  assert.match(task.error, /CI failed/, 'the error record is kept')
+  assert.equal(ended.ok, true, 'a verifying task without a tag may be ended safely')
+  assert.equal(merged.repo.releaseTaskOf(started2.task.taskId).state, 'cancelled')
   assert.equal(merged.forge.calls.tags.length, 0)
-  // The project lock is released so a new release can start.
-  assert.equal((await merged.manager.request(binding)).ok, true)
+  assert.equal((await merged.manager.request(binding)).ok, true, 'the project lock is released')
 
   // A task that created its tag cannot be cancelled.
   const released = setup({ options: { mergeShas: { 41: 'merge-41' }, ciState: 'pass' } })
@@ -813,7 +808,7 @@ test('regression 9: business commits merged after the confirmed base pause the r
   await manager.tick(binding)
   await mergeVersionPr(forge)
   // Only the version bump commit is in the merged range: release proceeds.
-  mergeCommits = [commit('chore(release): 0.38.0', 'm1'), commit('docs: release notes', 'd1')]
+  mergeCommits = []
   await manager.tick(binding)
   assert.equal(repo.releaseTaskOf(taskId).state, 'released')
 
@@ -833,7 +828,7 @@ test('regression 9: business commits merged after the confirmed base pause the r
   await h2.manager.tick(binding)
   const task = h2.repo.releaseTaskOf(started2.task.taskId)
   assert.equal(task.state, 'paused')
-  assert.match(task.error, /adds business changes after the confirmed base/)
+  assert.match(task.error, /base branch advanced after the confirmed base/)
   assert.equal(h2.forge.calls.tags.length, 0, 'the frozen target is not silently published')
 })
 

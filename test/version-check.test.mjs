@@ -109,7 +109,7 @@ test('ci version check: a release/vX.Y.Z PR must declare exactly the branch targ
   }
 })
 
-test('ci version check: non-PR runs (publish) only compare package.json and the lockfile', async () => {
+test('ci version check: a main push (checks only) compares package.json and the lockfile', async () => {
   const root = await makeFixture()
   try {
     const publish = await runCheck(root, { GITHUB_EVENT_NAME: 'push', GITHUB_HEAD_REF: 'release/v0.99.0' })
