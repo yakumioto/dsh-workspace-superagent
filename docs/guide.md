@@ -234,7 +234,7 @@ Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_com
 
 ### 提示词即配置
 
-插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task`、`prompts.release` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务、准备发布版本 PR），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。
+插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task`、`prompts.release` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务、准备发布版本 PR），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。默认的 worker / release / task 提示词都要求每次提交符合 Conventional Commits（给出 type 列表与 `!` / `BREAKING CHANGE:` 用法），并说明 `superagent_create_pr` 的 PR 标题同样要遵循该规范；插件在 `superagent_create_pr` 路径上会拒绝不合规的标题并返回明确错误。
 
 ### 外部 PR 评审
 
@@ -339,6 +339,7 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定开关）�
 ### 提 Pull Request
 
 - 先阅读 [AGENTS.md](../AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](../GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
+- 每次提交信息与 Pull Request 标题都必须遵循 Conventional Commits：`type(scope): summary`（`scope` 可选），type 取 `feat` / `fix` / `docs` / `chore` / `refactor` / `perf` / `test` / `build` / `ci` / `style` / `revert`；破坏性变更在 type/scope 后加 `!` 或在正文写 `BREAKING CHANGE:` footer。CI 会校验 PR 标题与该 PR 内每个非合并提交，PR 标题被编辑后重新运行校验。
 - 在提交前运行 `npm run check`（语法检查 + 单元测试 + lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm test` 与 `npm run lint`。
 - 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
 - 普通开发不要修改项目版本；发布是独立的发布任务（见「发布」）：用户在 IM 发送 `/release` 后，插件按最新 tag 到最新 base 提交的差异计算并锁定目标版本，由 Worker 按 `AGENTS.md` 的 Release 规则修改 `package.json`/`package-lock.json` 并开 `release/vX.Y.Z` PR，人工合并并通过发布前校验后插件打 tag 并创建 Release，CI 的 `publish` 任务把同一版本发布到 npm。
@@ -372,7 +373,7 @@ npm run lint    # 使用 oxlint 的静态检查
 npm run check   # 语法检查、单元测试与 lint
 ```
 
-CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）校验 `package.json` 与 `package-lock.json` 的版本一致；在 `release/vX.Y.Z` 的 Pull Request 上还要求两者都等于分支名中的目标版本（例如 `release/v0.38.0` → `0.38.0`），不满足时失败并输出期望版本与实际版本；普通 PR 不要求提升版本。该检查不需要仓库历史、base 分支或 tag。
+CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）；Pull Request 还会运行 `npm run commits:check`（`.github/scripts/check-commits.mjs`），校验 PR 标题与提交范围内的每个非合并提交符合 Conventional Commits，不合规时失败并指出不合规的文本；PR 标题被编辑（`edited`）后该任务会重新运行。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）校验 `package.json` 与 `package-lock.json` 的版本一致；在 `release/vX.Y.Z` 的 Pull Request 上还要求两者都等于分支名中的目标版本（例如 `release/v0.38.0` → `0.38.0`），不满足时失败并输出期望版本与实际版本；普通 PR 不要求提升版本。该检查不需要仓库历史、base 分支或 tag。
 
 同一个工作流还有一个 `dsh-compat` 矩阵任务，在 `ubuntu-latest` 上用 `actions/setup-node` 安装 Node 24，验证插件对 DSH `0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-rc.1` 共 3 个版本的兼容性：0.3.0 线的两端版本与当前开发与运行宿主 `0.4.0-rc.1`。每个矩阵任务先用 `npm install -g @deepseek-ai/dsh@<version> pnpm` 从 npm 安装该精确版本的 DSH 及 `dsh plugin add` 所需的 pnpm，再通过 `DSH_COMPAT_SOURCE`、`DSH_COMPAT_LOGS` 指定检出目录与日志目录后运行 `.github/scripts/dsh-compat.sh`。该脚本校验 `dsh --version` 与矩阵版本一致，在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
 
