@@ -66,6 +66,12 @@ test('default worker prompt leaves version changes to release tasks', () => {
   assert.match(prompt, /release task/) // prompts are configuration, not gated on policy
 })
 
+test('default worker prompt makes a PR on the Run branch mandatory before reporting success', () => {
+  assert.match(DEFAULT_PROMPTS.worker, /every work Run MUST end with a pull request\/MR on its branch/i)
+  assert.match(DEFAULT_PROMPTS.worker, /unverified/)
+  assert.match(DEFAULT_PROMPTS.worker, /needs_human/)
+})
+
 test('release prompt carries the frozen target, the AGENTS.md instruction and the no-tag rule', () => {
   const release = { taskId: 'release-1', currentVersion: '0.37.0', targetVersion: '0.38.0', targetTag: 'v0.38.0', currentTag: 'v0.37.0' }
   const prompt = workerPrompt({ release })

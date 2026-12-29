@@ -75,6 +75,8 @@ test('registerTools includes the registry with ctx.tools instead of registering 
   const agent = {}
   registry.grant(agent)
   const report = registry.get('superagent_report', agent)
+  assert.match(report.description, /succeeded only after its branch has an open or merged pull request/i)
+  assert.match(registry.get('superagent_create_pr', agent).description, /must end with a PR\/MR on its branch/i)
   assert.deepEqual(await report.execute({ status: 'succeeded', summary: 'done' }, { agent }), { ok: 'report' })
 
   off()
