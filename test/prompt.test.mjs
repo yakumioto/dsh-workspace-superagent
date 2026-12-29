@@ -143,6 +143,24 @@ test('default im prompt forbids editing code and requires creating an Issue inst
   assert.match(p, /superagent_create_issue/)
 })
 
+test('default im prompt restates a development request and waits for confirmation before creating or updating an Issue', () => {
+  const p = buildImPrompt({
+    platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
+    sender: { platformUserId: 'u1' }, text: 'add a dark mode', ref: 'r1',
+  })
+  assert.match(DEFAULT_PROMPTS.im, /in your own words/i)
+  assert.match(DEFAULT_PROMPTS.im, /what you believe (the )?user('s)? goal is/i)
+  assert.match(DEFAULT_PROMPTS.im, /what problem (the user is|they are) trying to solve/i)
+  assert.match(DEFAULT_PROMPTS.im, /wait for the user to confirm/i)
+  assert.match(DEFAULT_PROMPTS.im, /restate/i)
+  assert.match(DEFAULT_PROMPTS.im, /user confirms/i)
+  assert.match(DEFAULT_PROMPTS.im, /superagent_update_issue/)
+  assert.match(DEFAULT_PROMPTS.im, /accurately and completely/i)
+  assert.match(DEFAULT_PROMPTS.im, /do not restate plain questions/i)
+  assert.match(DEFAULT_PROMPTS.im, /already confirmed/i)
+  assert.match(p, /in your own words/i)
+})
+
 test('im prompt has no configured task repository list: a task is not limited by repository', () => {
   const message = {
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
