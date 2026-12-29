@@ -239,6 +239,11 @@ async function harness({
   const comments = []
   let commentFails = false
   const forge = {
+    // Most work Runs end with a PR on their branch; PR-specific tests
+    // override this per case.
+    async findPrForBranch(_repository, branch) {
+      return [{ number: 12, url: 'u12', state: 'open', headRefName: branch }]
+    },
     async comment(repository, number, body, options) {
       if (commentFails) throw new Error('platform refused the comment')
       const posted = { id: 100 + comments.length, url: `https://forge.example/o/r/pull/${number}#c${100 + comments.length}` }
@@ -1053,4 +1058,86 @@ test('runner: a repair Run with no open version PR refuses to create one', async
   )
   h.ctx.emit('session/event', { id: h.delivered[0] }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
   await started
+})
+
+// ---- issue #189: a work Run must land on a PR/MR ----
+
+test('runner: a work Run that reports success without a PR is unverified and parks the ticket in needs_human', async () => {
+  const logs = []
+  const h = await harness({ purpose: 'work', forgeExtra: { async findPrForBranch() { return [] } } })
+  h.setLog(message => logs.push(message))
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'unverified')
+  const saved = h.repo.runOf('run-1')
+  assert.equal(saved.status, 'unverified')
+  assert.match(saved.error, /no PR was created for branch agent\/issue-1/)
+  const ticket = h.repo.tickets.get(h.ticket.ticketId)
+  assert.equal(ticket.state, 'needs_human')
+  assert.match(ticket.waitReason, /no PR was created for branch agent\/issue-1/)
+  assert.ok(logs.some(line => /no PR was created for branch agent\/issue-1/.test(line)))
+  assert.ok(h.events.includes('finish:unverified'))
+  assert.ok(h.events.indexOf('finish:unverified') >= 0)
+})
+
+test('runner: a work Run whose branch already has an open PR (created via CLI) stays succeeded', async () => {
+  const h = await harness({ purpose: 'work', forgeExtra: {
+    async findPrForBranch(repo, branch) {
+      return [{ number: 31, url: 'u31', state: 'OPEN', headRefName: branch, headRefOid: 'head-1' }]
+    },
+  } })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.equal(h.repo.runOf('run-1').error, undefined)
+})
+
+test('runner: a merged PR counts, a closed-unmerged PR does not', async () => {
+  const merged = await harness({ purpose: 'work', forgeExtra: {
+    async findPrForBranch(repo, branch) {
+      return [{ number: 32, url: 'u32', state: 'closed', merged: true, headRefName: branch }]
+    },
+  } })
+  assert.equal(await merged.runner.execute(merged.run.runId), 'succeeded')
+  const closed = await harness({ purpose: 'work', forgeExtra: {
+    async findPrForBranch(repo, branch) {
+      return [{ number: 33, url: 'u33', state: 'closed', merged: false, headRefName: branch }]
+    },
+  } })
+  assert.equal(await closed.runner.execute(closed.run.runId), 'unverified')
+  assert.equal(closed.repo.tickets.get(closed.ticket.ticketId).state, 'needs_human')
+  // A PR on another branch is never this branch's delivery.
+  const otherBranch = await harness({ purpose: 'work', forgeExtra: {
+    async findPrForBranch(repo, branch) {
+      return [{ number: 34, url: 'u34', state: 'open', headRefName: 'someone/else' }]
+    },
+  } })
+  assert.equal(await otherBranch.runner.execute(otherBranch.run.runId), 'unverified')
+})
+
+test('runner: a failed PR lookup is not treated as delivered', async () => {
+  const h = await harness({ purpose: 'work', forgeExtra: {
+    async findPrForBranch() { throw new Error('forge unreachable') },
+  } })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'unverified')
+  assert.match(h.repo.runOf('run-1').error, /could not verify.*agent\/issue-1.*forge unreachable/)
+  const ticket = h.repo.tickets.get(h.ticket.ticketId)
+  assert.equal(ticket.state, 'needs_human')
+  assert.match(ticket.waitReason, /could not verify/)
+})
+
+test('runner: a work Run on a closed PR ticket is not asked for a PR, and non-succeeded reports skip the PR check', async () => {
+  const closed = await harness({ purpose: 'work', forgeExtra: { async findPrForBranch() { return [] } } })
+  const prTicket = {
+    ticketId: 'w1|o/r|pr|8', workspaceId: 'w1', objectType: 'pr', number: 8, repository: 'o/r',
+    state: 'closed', externalState: 'merged', title: 'PR', labels: [], links: [], createdAt: 't', updatedAt: 't',
+    source: { kind: 'run' }, branch: 'agent/issue-1',
+  }
+  await closed.repo.tickets.put(prTicket.ticketId, prTicket)
+  const run = { ...closed.run, ticketId: prTicket.ticketId }
+  await closed.repo.runs.put(run.runId, run)
+  assert.equal(await closed.runner.execute(run.runId), 'succeeded')
+
+  const waiting = await harness({ purpose: 'work', report: { status: 'waiting', summary: 'need info' }, forgeExtra: { async findPrForBranch() { return [] } } })
+  assert.equal(await waiting.runner.execute(waiting.run.runId), 'unverified')
+  assert.equal(waiting.repo.runOf('run-1').error, undefined, 'a waiting report is not a PR failure')
 })

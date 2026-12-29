@@ -275,7 +275,7 @@ RunRunner：
 5. 发初始消息：当前事件、Ticket 与关联票据摘要、上次确认的提交、历史结论、待办、允许操作范围（需求 §7.1）。不复用上一 Worker 的对话。
 6. 监听该 `sessionId` 的 `session/event`，记录 `tool/call`/`tool/result`/`turn/end`。
 7. Worker 结束前调用 `superagent_report({ status, summary, changes, links, checks, unverified, next })`。
-8. 收到报告且 `turn/end` 进入终态 → Run 置 `succeeded`/`failed`；无报告或冲突 → `unverified`。
+8. 收到报告且 `turn/end` 进入终态 → Run 置 `succeeded`/`failed`；无报告或冲突 → `unverified`。work Run 报告 `succeeded` 时插件按 Run 分支查询 ForgePort `findPrForBranch`：该分支没有 open 或已合并的 PR/MR（PR 可由 `superagent_create_pr` 或平台 CLI 创建，按分支归属；查询失败不算已交付）则 Run 置 `unverified` 并记录 `no PR was created for branch …` / `could not verify PR for branch …`，Ticket 置 `needs_human` 并带同一原因，日志记录该错误；已关闭未合并或其他分支的 PR 不算交付。
 9. `handle.dispose()` 释放会话；释放后再判断 worktree 回收条件（§5.5）。
 
 ### 5.3 PR 跟进与来源判定

@@ -230,7 +230,7 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 ### Worker 插件工具
 
-Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_comment`（抑制回显的评论）和 `superagent_report`，但不强制使用：Worker 同样可以用 `git push`、`gh pr create`（或 `glab mr create` / `tea pulls create`）以及其余 shell。head 分支是某个 work Run 的分支的 PR 即使没有 CallIntent 也视为内部 PR（`source.kind = 'run'`，关联到该 Issue）。每个 Worker 和 IM 触发的临时 Session 都以 `danger-full-access` 和完整工具集运行，并在本轮被授予 `superagent_*` 插件工具（按 Agent 授权，GUI 会话没有）；`approval` 策略为 `never`，因此无人值守的 Run 不会阻塞。
+Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_comment`（抑制回显的评论）和 `superagent_report`，命令的使用本身不强制：Worker 同样可以用 `git push`、`gh pr create`（或 `glab mr create` / `tea pulls create`）以及其余 shell。工作是必须落到 PR 上：work Run 报告 `succeeded` 时插件会按该 Run 的分支查询 PR/MR，分支上没有 open 或已合并的 PR/MR（已关闭未合并、其他分支或查询失败都不算）时，Run 记为 `unverified`（error 为 `no PR was created for branch …` 或 `could not verify PR for branch …`），Ticket 进入 `needs_human` 并带同一原因，日志同样记录；该检查按分支匹配，不要求必须经由 `superagent_create_pr`。head 分支是某个 work Run 的分支的 PR 即使没有 CallIntent 也视为内部 PR（`source.kind = 'run'`，关联到该 Issue）。每个 Worker 和 IM 触发的临时 Session 都以 `danger-full-access` 和完整工具集运行，并在本轮被授予 `superagent_*` 插件工具（按 Agent 授权，GUI 会话没有）；`approval` 策略为 `never`，因此无人值守的 Run 不会阻塞。
 
 ### 提示词即配置
 
