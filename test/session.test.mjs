@@ -230,6 +230,104 @@ test('an IM message runs in a fresh temporary Session and is disposed after its 
   assert.equal(service.status().activeSessions, 0)
 })
 
+test('an authorized IM message gets an immediate acknowledgement without marking it done', async () => {
+  const { service, created, send, sent, turnEnd } = await makeService()
+  await send('m1', '你好')
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].text, /已收到/)
+  assert.equal(sent[0].target.kind, 'dingtalk')
+  // The acknowledgement is not the reply: the message stays dispatched and
+  // the Session still answers it.
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'dispatched')
+  assert.equal(created.length, 1)
+  const session = created[0]
+  await service.tool.reply('dingtalk|b1|m1', '正式回答', { agent: { id: session.id } })
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'done')
+  assert.equal(sent.length, 2)
+  assert.match(sent[1].text, /正式回答/)
+  turnEnd(session)
+})
+
+test('re-delivering a pending message never repeats its acknowledgement', async () => {
+  const first = await makeService()
+  await first.send('m1', '你好')
+  const acks = () => first.sent.filter(item => /已收到/.test(item.text))
+  assert.equal(acks().length, 1)
+  const record = first.service.repo.inbound.get('dingtalk|b1|m1')
+  assert.equal(first.service.repo.outbox.get(`ack:${record.key}`)?.kind, 'im-ack')
+
+  // The retry path re-delivers the same pending message: no second ack.
+  await first.service.repo.inbound.put(record.key, { ...record, state: 'pending' })
+  await first.service.handleInbound({
+    key: 'm1', platform: 'dingtalk', botId: 'b1', conversation: { id: 'dm-c1', type: 'dm' },
+    sender: { platformUserId: 'u1', displayName: 'Alice' }, text: '你好',
+    replyTarget: { kind: 'dingtalk' }, receivedAt: record.receivedAt,
+  })
+  assert.equal(acks().length, 1)
+
+  // A restart replaying the same pending message sends no ack either.
+  const second = await makeService({ tables: () => first.domain, persistedSessions: [first.created[0].id] })
+  try {
+    await second.service.start()
+    assert.ok(await waitFor(() => second.resumed.length === 1), 'the restart re-delivers the pending message first')
+    assert.equal(second.sent.filter(item => /已收到/.test(item.text)).length, 0)
+  } finally {
+    await second.service.stop()
+  }
+})
+
+test('a pending message left without a receipt gets it once on replay, and a stale failed receipt is dropped', async () => {
+  const { service, sent } = await makeService()
+  // A message stored before its receipt was sent (for example a crash between
+  // the two writes) is acknowledged when the retry tick replays it.
+  const record = {
+    key: 'dingtalk|b1|crashed', platform: 'dingtalk', botId: 'b1', workspaceId: 'w1',
+    conversationId: 'dm-c1', conversationType: 'dm', senderId: 'u1', text: 'hello',
+    replyTarget: { kind: 'dingtalk' }, receivedAt: new Date().toISOString(), state: 'pending',
+  }
+  await service.repo.inbound.put(record.key, record)
+  await service.replayPendingInbound()
+  assert.equal(sent.filter(item => /已收到/.test(item.text)).length, 1)
+  await service.replayPendingInbound()
+  assert.equal(sent.filter(item => /已收到/.test(item.text)).length, 1, 'the receipt is sent once')
+
+  // A receipt that failed to send is never retried after the message was
+  // answered or superseded.
+  await service.repo.inbound.put(record.key, { ...record, state: 'done' })
+  await service.repo.outbox.put(`ack:${record.key}`, {
+    outboxId: `ack:${record.key}`, kind: 'im-ack', idempotencyKey: `ack:${record.key}`,
+    payload: { inboundKey: record.key, text: '已收到，正在交由会话处理中。' }, status: 'pending', attempts: 1, createdAt: new Date().toISOString(),
+  })
+  await service.retryOutbox()
+  assert.equal(sent.filter(item => /已收到/.test(item.text)).length, 1)
+  assert.equal(service.repo.outbox.get(`ack:${record.key}`).status, 'dead')
+})
+
+test('an unauthorized message gets only the pairing code, never an acknowledgement', async () => {
+  const { service, sent } = await makeService()
+  await service.handleInbound({
+    key: 'stranger-1', platform: 'dingtalk', botId: 'b1', conversation: { id: 'dm-c1', type: 'dm' },
+    sender: { platformUserId: 'u9' }, text: 'hi', replyTarget: { kind: 'dingtalk' },
+    receivedAt: new Date().toISOString(),
+  })
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].text, /授权码/)
+  assert.doesNotMatch(sent[0].text, /已收到/)
+})
+
+test('a message that interrupts the running turn gets its own acknowledgement', async () => {
+  const { service, created, send, sent, turnStart } = await makeService({ holdCancel: true })
+  await send('m1', 'first')
+  const first = created[0]
+  turnStart(first)
+  await send('m2', 'second')
+  // m2 is acknowledged immediately even while the cancelled turn still runs.
+  assert.equal(sent.filter(item => /已收到/.test(item.text)).length, 2)
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'interrupted')
+  assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'pending')
+  assert.equal(sent.filter(item => /已收到/.test(item.text)).length, 2)
+})
+
 test('an answered IM Session is not archived and stays in the workspace list', async () => {
   const { service, workspace, created, send, turnStart, turnEnd, archiveCalls } = await makeService()
   await send('m1', '你好')
@@ -592,8 +690,9 @@ test('/new unbinds the conversation and replies; the next message starts a fresh
   assert.ok(await waitFor(() => first.disposed))
 
   await send('m2', '/new')
-  assert.ok(await waitFor(() => sent.length === 2))
+  assert.ok(await waitFor(() => sent.length === 3))
   assert.match(sent.at(-1).text, /新对话/)
+  assert.equal(sent.filter(item => /已收到/.test(item.text)).length, 1, 'the /new command is replied to directly, without an ack')
   assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'done')
   assert.equal(service.repo.imConversations.get('w1|dingtalk|b1|dm|dm-c1'), undefined)
 
@@ -616,6 +715,7 @@ test('/release is handled by the plugin itself and answered directly, without a 
   try {
     await send('m1', '/release')
     assert.ok(await waitFor(() => sent.length === 1))
+    assert.equal(sent.filter(item => /已收到/.test(item.text)).length, 0, '/release is answered directly, without an ack')
     assert.equal(requests.length, 1)
     assert.equal(created.length, 0, 'no conversation Session is started for a release command')
     assert.match(sent[0].text, /v0\.38\.0/)
@@ -630,6 +730,7 @@ test('/release is handled by the plugin itself and answered directly, without a 
     assert.match(sent[1].text, /#41/)
     assert.equal(requests.length, 1)
     assert.equal(created.length, 0)
+    assert.equal(sent.filter(item => /已收到/.test(item.text)).length, 0)
   } finally {
     service.releases.request = original
   }
@@ -1112,13 +1213,14 @@ test('an IM Session starts a one-off task: the task Run is created in the origin
   assert.match(resumed[0].prompt, /task you started has finished/)
   assert.match(resumed[0].prompt, /Removed the note and opened a PR/)
   assert.match(resumed[0].prompt, /https:\/\/example\.test\/pr\/7/)
-  assert.equal(sent.length, 1, 'only the earlier acknowledgement was sent, not a plugin reply')
+  assert.equal(sent.length, 2, 'the receipt and the earlier reply, not a plugin reply')
+  assert.equal(sent.filter(item => /已收到/.test(item.text)).length, 1)
   // The IM Session writes the user-facing reply itself.
   const resultKey = service.repo.inbound.get('task-result|' + started.taskId)?.key
   assert.ok(resultKey)
   await service.tool.reply(resultKey, '已完成，PR 链接：https://example.test/pr/7', { agent: { id: imSession.id } })
-  assert.equal(sent.length, 2)
-  assert.match(sent[1].text, /https:\/\/example\.test\/pr\/7/)
+  assert.equal(sent.length, 3)
+  assert.match(sent[2].text, /https:\/\/example\.test\/pr\/7/)
   turnEnd(resumed[0])
 })
 

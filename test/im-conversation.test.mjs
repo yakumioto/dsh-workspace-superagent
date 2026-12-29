@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { imConversationKey, imSessionTitle, isImReset, parseReleaseCommand } from '../lib/core/im-conversation.js'
+import { imConversationKey, imSessionTitle, isImCommand, isImReset, parseReleaseCommand } from '../lib/core/im-conversation.js'
 
 test('conversation key isolates by workspace, platform, bot, type and conversation', () => {
   const base = {
@@ -57,4 +57,14 @@ test('a conversation title has no project name or short hash and stays within th
   assert.ok(!title.includes('o/r'))
   assert.ok(!/[0-9a-f]{4}$/.test(title.slice(-6)))
   assert.ok(!title.includes('\uFFFD'))
+})
+
+test('plugin-handled commands are recognised as one class (never receiving a message receipt)', () => {
+  assert.equal(isImCommand('/new'), true)
+  assert.equal(isImCommand('  /new  '), true)
+  assert.equal(isImCommand('/release'), true)
+  assert.equal(isImCommand('/release status'), true)
+  assert.equal(isImCommand('/release now please'), false)
+  assert.equal(isImCommand('继续'), false)
+  assert.equal(isImCommand('/release-v2'), false)
 })

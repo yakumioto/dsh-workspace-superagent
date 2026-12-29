@@ -163,7 +163,7 @@ export interface ImAdapter {
 ### 2.5 IM 入站消息的去向
 
 1. 适配器 ACK → 校验 `botId` 存在且 `enabled`，再按工作区 Grant 校验（单聊按发送者、群聊按群 ID）；未授权则生成/复用授权码并回复，不进入临时 Session。
-2. 以 `key` 幂等入队（同 key 已处理则忽略）。
+2. 以 `key` 幂等入队（同 key 已处理则忽略）；已授权的普通消息先经 Outbox（`kind: 'im-ack'`，按 inbound key 幂等）立刻回一条简短回执，回执不把入站消息标为 `done`，未授权消息、合成消息与 `/new`、`/release` 命令不发回执。
 3. Supervisor 通过共享 Session 启动器恢复该对话的 Session（首次或无法恢复时创建）：`ctx.agents.create` / `ctx.agents.resume`（`cwd` = 工作区路径）、`agent.followup(message)`，prompt 附带 `[IM <platform> <conversation> from <user>]` 元信息、当前消息的 `inboundKey` 与最新基础分支快照；历史在 Session 本身的日志中。该 Session 通过插件工具 `superagent_reply`（带 replyTarget 引用）发回，避免 Session 直接持有 IM 凭据。
 4. 同一会话（工作区 + bot + conversationId）的新消息打断正在进行的 turn：用 DSH 合法的 `user` 取消原因中止旧 Agent，被中断的消息标 `interrupted`（终态，不重试，拒绝 `superagent_reply`）；新消息排到队首，等被取消的 turn 结束并 dispose 旧 Agent 后在同一个 Session 中下一个处理，此前已排队的消息保留原位、之后仍会被答复。较早 `pending` 消息的重试或重放不会打断正在进行的 turn；不同会话可并行。Shutdown 时未处理的消息保持持久化，重启后回到 `pending` 并补投；超时/turn 错误最多重试 3 次，孤儿 `dispatched` 消息在启动时清理。
 
@@ -212,7 +212,7 @@ export interface ImAdapter {
 | `Run` | `runId`（递增） | `ticketId`, `triggerEventIds`, `sessionId`, `worktreeId?`, `branch`, `baseCommit`, `baseSync?`, `purpose?`（work / review / release / triage / task）, `releaseTaskId?`, `status`, `startedAt`, `endedAt`, `resultSummary`, `evidence`, `error`, `attemptOf?` |
 | `Session` | `sessionId` | `runId?`, `status` |
 | `Worktree` | `worktreeId` / `path` | `repository`, `path`, `branch`, `baseCommit`, `baseSync?`, `baseSnapshot?`, `ownerTicketIds`, `state`（active / retained / reclaimable / reclaimed / unknown） |
-| `OutboxItem` | `outboxId` | `kind`（im-reply / forge-comment / forge-pr / push）, `idempotencyKey`, `payload`, `status`, `attempts` |
+| `OutboxItem` | `outboxId` | `kind`（im-reply / im-ack / forge-comment / forge-pr / push）, `idempotencyKey`, `payload`, `status`, `attempts` |
 | `CallIntent` | `callId` | `runId`, `toolName`, `argumentsDigest`, `expectedExternal`, `createdAt`, `status`, `receipt` |
 | `ReleaseTask` | `taskId`（`release-<uuid>`） | `workspaceId`, `forge?`, `host?`, `repository`, `baseBranch`, `state`（§4.2）, `resumeState?`, `currentVersion`, `currentTag?`, `targetVersion`, `targetTag`, `bump?`, `notes?`, `baseCommit?`, `versionPrBranch`, `versionPrRunId?`, `versionPrAttempts?`, `versionPrNumber?`, `versionPrHead?`, `versionPrBase?`, `versionPrHeadSha?`, `versionPrAuthorizedHead?`, `recoveredFromTaskId?`, `lastRepairEventId?`, `tagCreatePending?`, `mergeSha?`, `tagSha?`, `ciState?`, `releaseUrl?`, `error?`, `createdAt`, `updatedAt` |
 | `Cursor` | `(workspaceId, source)` | 轮询游标、最后已处理事件时间 |
@@ -244,7 +244,7 @@ export interface ImAdapter {
 
 ### 5.1 IM 答疑与建单（IM 对话 Session）
 
-1. IM 消息 → 校验 → 经共享 Session 启动器恢复该对话的 Session（首次或无法恢复时创建）并投递当前消息（附会话上下文、用户身份与 `inboundKey`；历史由 Session 自身保留）。
+1. IM 消息 → 校验 → 普通消息先回一条处理中回执 → 经共享 Session 启动器恢复该对话的 Session（首次或无法恢复时创建）并投递当前消息（附会话上下文、用户身份与 `inboundKey`；历史由 Session 自身保留）。
 2. 该 Session 用**插件工具**完成外部动作，不直接持有 Git/IM 凭据：
    - `superagent_search_issues(project, query)` / `superagent_get_ticket(...)`：只读查询（经 ForgePort）。
    - `superagent_update_issue(number, title?, body?, labels?)`：更新本工作区仓库的既有 Issue（经 ForgePort `updateIssue`），记录 CallIntent 并走统一事件路径；Issue 有活跃 Run 时插队投递到该 Session。
