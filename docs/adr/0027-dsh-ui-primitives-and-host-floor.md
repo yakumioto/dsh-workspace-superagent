@@ -2,6 +2,8 @@
 
 Date: 2026-12-26 · Status: accepted
 
+> **Update (2026-12-29, issue #193):** the `dsh-compat` matrix now tracks the current `0.4.0` host as `0.4.0-rc.1` instead of `0.4.0-alpha.1`; the host floor in `engines.dsh` is unchanged. The decision below is preserved as recorded.
+
 Amends the research conclusion in `docs/research/dsh-config-page.md` (do not
 require the client primitives) and the host floor in `engines.dsh` (was
 `>=0.2.2-rc.1`). Related: `docs/research/dsh-config-page.md`.

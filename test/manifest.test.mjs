@@ -80,7 +80,7 @@ test('engines.dsh declares the host range and covers every CI compatibility matr
   assert.ok(matrixVersions.length > 0, 'ci.yml declares the dsh-compat matrix versions')
   assert.deepEqual(
     [...matrixVersions].sort(),
-    ['0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1'],
+    ['0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-rc.1'],
     'dsh-compat covers the lowest and highest DSH version of each release line plus the current host',
   )
   // DSH evaluates engines.dsh with includePrerelease: true
@@ -91,7 +91,7 @@ test('engines.dsh declares the host range and covers every CI compatibility matr
       `compat matrix DSH ${version} must satisfy engines.dsh ${range}`,
     )
   }
-  for (const version of ['0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1']) {
+  for (const version of ['0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-rc.1']) {
     assert.ok(
       semver.satisfies(version, range, { includePrerelease: true }),
       `verified DSH ${version} must satisfy engines.dsh ${range}`,
