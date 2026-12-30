@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRunner } from '../lib/core/runner.js'
-import { createSessionRegistry } from '../lib/core/session-registry.js'
-import { createSessionLauncher } from '../lib/core/session-lifecycle.js'
-import { createRepo } from '../lib/store/repo.js'
-import { shortHash } from '../lib/util/ids.js'
-import { taskBranchFor } from '../lib/core/task.js'
+import { createRunner } from '../src/host/core/runner.js'
+import { createSessionRegistry } from '../src/host/core/session-registry.js'
+import { createSessionLauncher } from '../src/host/core/session-lifecycle.js'
+import { createRepo } from '../src/host/store/repo.js'
+import { shortHash } from '../src/host/util/ids.js'
+import { taskBranchFor } from '../src/host/core/task.js'
 
 function memoryDomain() {
   const tables = new Map()

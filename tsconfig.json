@@ -1,0 +1,35 @@
+{
+  // Full typecheck configuration (ADR 0031): parses every source under `src/`,
+  // host and client, and emits nothing. `lib/` is build output and is not
+  // committed, so a fresh checkout has no `lib/` to include here.
+  "compilerOptions": {
+    "target": "ESNext",
+    // The client half runs in the browser and needs DOM and React types; the
+    // host half is Node, whose globals come from `@types/node`. Issue #210
+    // introduces TSX, so the JSX settings are part of the contract already.
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    // Sources import `./x.js` today and `./x.ts` once they are renamed; the
+    // emit rewrites either specifier to the `.js` the emitted file needs.
+    "rewriteRelativeImportExtensions": true,
+    // Only erasable syntax: Node 24 strips the types and runs the sources
+    // directly, which keeps `node --test` on the sources with no bundler. This
+    // rejects exactly the syntax stripping cannot erase (`enum`, parameter
+    // properties), turning "works under tsc, fails under node" into a compile
+    // error.
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "strict": true,
+    // Transitional: the sources are still JavaScript and are not typechecked
+    // yet (`checkJs` stays off), so this stage adds the checker without
+    // demanding annotations. The last stage of epic #205 drops `allowJs`.
+    "allowJs": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src"]
+}

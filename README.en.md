@@ -16,6 +16,8 @@ For the DSH `web` profile, run
 dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
 ```
 
+> Installing from a source checkout (`file:` or a local directory)? Run `npm ci && npm run build` in that checkout first: `lib/` is generated and not committed, so an unbuilt checkout has no `lib/` and the plugin cannot load.
+
 [Connect WeChat and GitHub](#try-it-out)
 
 ## Say you spot a bug on your phone

@@ -2,11 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createServer as createTcpServer, connect as netConnect } from 'node:net'
-import { createGiteaForge } from '../lib/forge/gitea.js'
-import { createGitlabForge } from '../lib/forge/gitlab.js'
-import { createGithubForge } from '../lib/forge/github.js'
-import { createForgeRegistry } from '../lib/forge/index.js'
-import { withProxyRun } from '../lib/util/proxy.js'
+import { createGiteaForge } from '../src/host/forge/gitea.js'
+import { createGitlabForge } from '../src/host/forge/gitlab.js'
+import { createGithubForge } from '../src/host/forge/github.js'
+import { createForgeRegistry } from '../src/host/forge/index.js'
+import { withProxyRun } from '../src/host/util/proxy.js'
 
 function recorder() {
   const calls = []
@@ -130,7 +130,7 @@ function memoryDomain() {
 }
 
 test('workspace proxy: a config row lands on the binding and poll subprocesses use it', async () => {
-  const { createService } = await import('../lib/core/service.js')
+  const { createService } = await import('../src/host/core/service.js')
   const calls = []
   const ctx = {
     get(name) {

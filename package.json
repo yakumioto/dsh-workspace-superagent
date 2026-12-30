@@ -35,13 +35,12 @@
   "main": "./lib/index.js",
   "exports": {
     ".": "./lib/index.js",
-    "./client": "./client.js",
+    "./client": "./lib/client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "lib",
-    "client.js",
     "cordis.patch.yml",
     "locale",
     "docs",
@@ -50,9 +49,12 @@
     "GLOSSARY.md"
   ],
   "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepare": "npm run build",
+    "typecheck": "tsc -p tsconfig.json",
     "test": "node --test test/*.test.mjs",
-    "check": "node --check lib/index.js && node --check lib/admin.js && node --check lib/update.js && node --check lib/core/release.js && node --check lib/im/ilink.js && node --check lib/im/ilink-qr.js && node --check client.js && npm run version:check && npm test && npm run lint",
-    "lint": "oxlint lib client.js test",
+    "check": "npm run typecheck && npm run version:check && npm test && npm run lint",
+    "lint": "oxlint src scripts test",
     "version:check": "node .github/scripts/check-version.mjs",
     "commits:check": "node .github/scripts/check-commits.mjs"
   },
@@ -78,9 +80,22 @@
     "@deepseek-ai/schemastery": ">=3.20.0-0 <4.0.0"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-api-remotes": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-connection": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-sidebar": "^0.3.0-rc.1",
     "@deepseek-ai/schemastery": ">=3.20.0-0 <4.0.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
     "oxlint": "^1.98.0",
-    "semver": "^7.8.6"
+    "semver": "^7.8.6",
+    "typescript": "7.1.2"
   },
   "dependencies": {
     "dingtalk-stream": "2.1.6-beta.1",

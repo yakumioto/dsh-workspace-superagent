@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRepo } from '../lib/store/repo.js'
-import { createRouter } from '../lib/core/router.js'
+import { createRepo } from '../src/host/store/repo.js'
+import { createRouter } from '../src/host/core/router.js'
 
 function memoryDomain() {
   const tables = new Map()
