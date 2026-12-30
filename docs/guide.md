@@ -221,6 +221,8 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 自动归档跳过打开的内部 PR 正在使用的开发会话。若会话已被手动归档，或在投递前无法恢复且没有其他实例占用，插件会新建会话，后续开发沿用该轮正常结束后的替代会话。PR 关闭或合并后不再按该 PR 恢复。外部 PR 评审和发布任务仍各自新建会话；IM 对话按对话复用同一个 Session（ADR 0023）。
 
+Run 是无人值守的：没有用户在另一端，Worker 不等用户回复，也不把实现取舍交回用户（Run 中不需要也不应使用 `ask_user_question` 追问用户）。缺信息时它按项目自身的规则自行决定——AGENTS.md、GLOSSARY.md、`docs/adr/` 与既有代码约定，必要时查一手来源——选择最小、最贴合现有模型、最易回退的改动，并把理由写进提交信息、PR 描述或 ADR。只有确实只能由用户提供或决定的事（业务需求、外部凭据或账号、不可逆操作、授权）才停住 Run，用 `superagent_report` 以 `needs_human`（若答案一到就能继续推进则用 `waiting`）报告，并给出选项、建议与后果。这些规则是固定的：即使操作者替换了 `prompts.worker`（或其它 Run 提示词），插件仍会在每份 Run 提示词末尾追加不可配置的无人值守规则；插件还注册了 `user-questions/request` 应答器，无人值守的 Run 发出的 `ask_user_question` 由它立即以同一套固定回复作答并记录日志，回复不选择任何选项、也不批准任何事，因此业务或不可逆的决定仍不会替用户做出（ADR 0038）。IM 对话有人在场，不受影响：其复述确认照旧等待用户。
+
 ### Base 分支同步
 
 插件从不 `pull`、`checkout` 或 `reset` 用户自己的工作区检出（它可能有未提交改动或位于其他分支）；只在需要时经工作区 `proxy` 执行 `git fetch origin <baseBranch>` 更新 `origin/<baseBranch>` 引用：
@@ -230,7 +232,7 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 ### Worker 插件工具
 
-Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_comment`（抑制回显的评论）和 `superagent_report`，命令的使用本身不强制：Worker 同样可以用 `git push`、`gh pr create`（或 `glab mr create` / `tea pulls create`）以及其余 shell。工作是必须落到 PR 上：work Run 报告 `succeeded` 时插件会按该 Run 的分支查询 PR/MR，分支上没有 open 或已合并的 PR/MR（已关闭未合并、其他分支或查询失败都不算）时，Run 记为 `unverified`（error 为 `no PR was created for branch …` 或 `could not verify PR for branch …`），Ticket 进入 `needs_human` 并带同一原因，日志同样记录；该检查按分支匹配，不要求必须经由 `superagent_create_pr`。head 分支是某个 work Run 的分支的 PR 即使没有 CallIntent 也视为内部 PR（`source.kind = 'run'`，关联到该 Issue）。每个 Worker 和 IM 触发的临时 Session 都以 `danger-full-access` 和完整工具集运行，并在本轮被授予 `superagent_*` 插件工具（按 Agent 授权，GUI 会话没有）；`approval` 策略为 `never`，因此无人值守的 Run 不会阻塞。
+Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_comment`（抑制回显的评论）和 `superagent_report`，命令的使用本身不强制：Worker 同样可以用 `git push`、`gh pr create`（或 `glab mr create` / `tea pulls create`）以及其余 shell。工作是必须落到 PR 上：work Run 报告 `succeeded` 时插件会按该 Run 的分支查询 PR/MR，分支上没有 open 或已合并的 PR/MR（已关闭未合并、其他分支或查询失败都不算）时，Run 记为 `unverified`（error 为 `no PR was created for branch …` 或 `could not verify PR for branch …`），Ticket 进入 `needs_human` 并带同一原因，日志同样记录；该检查按分支匹配，不要求必须经由 `superagent_create_pr`。head 分支是某个 work Run 的分支的 PR 即使没有 CallIntent 也视为内部 PR（`source.kind = 'run'`，关联到该 Issue）。每个 Worker 和 IM 触发的临时 Session 都以 `danger-full-access` 和完整工具集运行，并在本轮被授予 `superagent_*` 插件工具（按 Agent 授权，GUI 会话没有）；`approval` 策略为 `never`，且无人值守的 Run 也不会停在 `ask_user_question` 上等用户（见上），因此不会阻塞。
 
 ### Epic 编排
 
@@ -257,7 +259,7 @@ Epic 复用同一个长期 Session（创建 Epic 时建立），每次推进是�
 
 ### 提示词即配置
 
-插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task`、`prompts.release`、`prompts.epic` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务、准备发布版本 PR、推进一轮 Epic），不是会话类型或超时配置。过去由工具限制强制执行的行为（合入主干分支留给人、PR 约定）现在只存在于这些提示词文本中，唯一的例外是 Epic 子 PR 合入集成分支由插件执行（见「Epic 编排」）。默认的 worker / release / task 提示词都要求每次提交符合 Conventional Commits（给出 type 列表与 `!` / `BREAKING CHANGE:` 用法），并说明 `superagent_create_pr` 的 PR 标题同样要遵循该规范；插件在 `superagent_create_pr` 路径上会拒绝不合规的标题并返回明确错误。
+插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task`、`prompts.release`、`prompts.epic` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务、准备发布版本 PR、推进一轮 Epic），不是会话类型或超时配置。过去由工具限制强制执行的行为（合入主干分支留给人、PR 约定）现在只存在于这些提示词文本中，有两处例外：Epic 子 PR 合入集成分支由插件执行（见「Epic 编排」）；每份 Run 提示词末尾还带有插件追加的固定无人值守规则，替换提示词也删不掉（见「Run / Worker」）。默认的 worker / release / task 提示词都要求每次提交符合 Conventional Commits（给出 type 列表与 `!` / `BREAKING CHANGE:` 用法），并说明 `superagent_create_pr` 的 PR 标题同样要遵循该规范；插件在 `superagent_create_pr` 路径上会拒绝不合规的标题并返回明确错误。
 
 ### 外部 PR 评审
 
