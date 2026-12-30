@@ -2,6 +2,10 @@
 
 Date: 2026-12-25 · Status: accepted · Stage: Plugin update without interrupting active work (issue #150)
 
+Amended in part by ADR 0039: a configuration save that changes only volatile fields takes
+effect in place and does not reload; the planned-stop path below applies to binding-field
+changes.
+
 ## Context
 
 Updating the plugin from the configuration page installs the new version and
@@ -10,7 +14,7 @@ plugin entry, whose disposer calls `service.stop()`: every active Session turn
 is cancelled and every in-flight Run is marked `interruptedBy: shutdown`. The
 next start resumes a planned-stop Run as a new Run after verifying its side
 effects, but the current turn is still cancelled and a Run without a PR starts
-a fresh Session. A configuration save follows the same HMR path.
+a fresh Session. A configuration save that changes a binding field follows the same HMR path (a volatile-only save takes effect in place, see ADR 0039).
 
 The issue asked not to cancel active Sessions and Runs on update. It offered
 deferred reload (install now, reload when idle) and an explicit confirmation
@@ -31,7 +35,7 @@ them.
    (it has not started and waits for the reload). The service resolves
    `waitForIdle()` waiters when a Run finishes or a Session is disposed / its
    conversation queue drains.
-3. **A configuration save keeps the planned-stop path.** Its HMR reload is not
+3. **A configuration save that reloads keeps the planned-stop path.** Its HMR reload is not
    gated by the idle window; the existing planned-stop resume behaviour is
    unchanged. The guide states this difference.
 4. **A pending reload is not persisted.** It lives in the updater instance;

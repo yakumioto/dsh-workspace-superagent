@@ -258,17 +258,18 @@ window.__ModuleLoader__.load({
       'credential.configured': '已配置',
       'credential.missing': '未配置',
       'credential.source': '来源：{source}',
-      'save.dirty': '有未保存的修改，保存后将重启插件。',
+      'save.dirty': '有未保存的修改。运行参数保存后立即生效；改动工作区或其绑定信息会重启插件。',
       'save.clean': '配置已保存。',
       'save.save': '保存',
-      'save.saving': '正在保存并重启插件…',
+      'save.saving': '正在保存…',
       'save.discard': '放弃修改',
       'save.saved': '已保存。插件正在按新配置重启，页面会在几秒内刷新。',
+      'save.savedLive': '已保存，配置已立即生效，插件未重启。',
       'save.failed': '保存失败：{message}',
       'save.invalid': '配置未通过校验：',
       'save.reload': '重新载入',
       'path.invalid': '路径必须以 / 开头。',
-      'general.pathHint': '保存配置会重启插件，正在运行的任务将按恢复流程处理。',
+      'general.pathHint': '轮询、归档、提示词与工作区的并发、重试、超时、预设、模型等运行参数保存后立即生效；改动工作区路径、仓库、凭据等绑定信息会重启插件，正在运行的任务将按恢复流程处理。',
     }
 
     const en = {
@@ -504,17 +505,18 @@ window.__ModuleLoader__.load({
       'credential.configured': 'Configured',
       'credential.missing': 'Not configured',
       'credential.source': 'Source: {source}',
-      'save.dirty': 'Saving these changes restarts the plugin.',
+      'save.dirty': 'You have unsaved changes. Runtime settings take effect immediately; changing a workspace or its binding fields restarts the plugin.',
       'save.clean': 'Configuration saved.',
       'save.save': 'Save',
-      'save.saving': 'Saving and restarting the plugin…',
+      'save.saving': 'Saving…',
       'save.discard': 'Discard changes',
       'save.saved': 'Saved. The plugin is restarting with the new configuration; this page refreshes in a few seconds.',
+      'save.savedLive': 'Saved. The change took effect immediately; the plugin did not restart.',
       'save.failed': 'Could not save: {message}',
       'save.invalid': 'The configuration did not pass validation:',
       'save.reload': 'Reload',
       'path.invalid': 'A path must start with /.',
-      'general.pathHint': 'Saving restarts the plugin. Active runs follow the normal recovery process.',
+      'general.pathHint': 'Runtime settings — poll intervals, archiving, prompt overrides, and each workspace’s concurrency, retries, timeout, preset and model — take effect immediately. Changing a workspace path, repository or credential restarts the plugin, and active runs follow the normal recovery process.',
     }
 
     const css = `
@@ -1243,7 +1245,9 @@ window.__ModuleLoader__.load({
         const [initial, setInitial] = useState(null)
         const [saving, setSaving] = useState(false)
         const [saveError, setSaveError] = useState(null)
-        const [saved, setSaved] = useState(false)
+        // 'runtime' when the save took effect in place, 'reload' when the
+        // plugin restarted, null while there is nothing to report.
+        const [saved, setSaved] = useState(null)
         const [requeueError, setRequeueError] = useState(null)
         const [requeueing, setRequeueing] = useState(null)
         const [approvalError, setApprovalError] = useState(null)
@@ -1415,7 +1419,7 @@ window.__ModuleLoader__.load({
           setExpandedAuth(new Set())
           setExpandedPrompts(new Set())
           setSaveError(null)
-          setSaved(false)
+          setSaved(null)
         }
 
         // Ticket actions must not reset edits made on another tab or advance
@@ -1535,10 +1539,14 @@ window.__ModuleLoader__.load({
           if (saving || !dirty) return
           setSaving(true)
           setSaveError(null)
-          setSaved(false)
+          setSaved(null)
           const sent = state.revision
+          // How the save landed: the server reports whether the change took
+          // effect in place or reloads the plugin to apply it.
+          let applied = 'reload'
           try {
-            await call('save', { revision: sent, config: toConfig(form, state.defaultPrompts) })
+            const value = await call('save', { revision: sent, config: toConfig(form, state.defaultPrompts) })
+            if (value?.applied === 'runtime') applied = 'runtime'
           } catch (error) {
             // A business refusal (validation, conflict, read-only) is final.
             // Without a code the transport failed: saving restarts the plugin,
@@ -1568,10 +1576,11 @@ window.__ModuleLoader__.load({
             }
           }
           if (!alive.current) return
-          setSaved(true)
+          setSaved(applied)
           setSaving(false)
-          // The plugin restarts after a config edit; re-read its state with retries.
-          await load(8)
+          // A reloading save restarts the plugin, so re-read its state with
+          // retries; an in-place save needs only a fresh revision and status.
+          await load(applied === 'reload' ? 8 : 1)
         }
 
         if (phase === 'loading') {
@@ -2204,7 +2213,7 @@ window.__ModuleLoader__.load({
           ),
           refreshFailed ? h('p', { className: 'wsa-error', role: 'alert' }, t('panel.refreshError')) : null,
           !writable ? h('p', { className: 'wsa-notice', role: 'status' }, t('readOnly')) : null,
-          saved ? h('p', { className: 'wsa-notice', role: 'status' }, t('save.saved')) : null,
+          saved ? h('p', { className: 'wsa-notice', role: 'status' }, saved === 'runtime' ? t('save.savedLive') : t('save.saved')) : null,
           saveError ? h('div', { className: 'wsa-notice wsa-notice-error', role: 'alert' },
             h('p', { style: { margin: 0 } }, saveError.code === 'superagent/invalid-config' ? t('save.invalid') : t('save.failed', { message: messageOf(saveError) })),
             issueMessages.length > 0 ? h('ul', { className: 'wsa-issues' }, issueMessages.map((message, i) => h('li', { key: i }, message))) : null,
