@@ -119,13 +119,16 @@ verdict about the profile, not something a plugin may reach for by failing hard.
   that failure is logged by `runInBackground`, and the work it left undone stays
   where the store had it (a pending receipt, an open release task, an unadvanced
   cursor), so the next process repeats it rather than losing it.
+  A reply that was already delivered but whose receipt could not be recorded is
+  therefore sent again on the next start; a duplicate is preferred to a message
+  the user never gets an answer to.
 - A round that fails while stopping no longer records backoff, by design: a
   reload is not the platform's fault, and writing a 15-minute `skipUntil` because
   the domain closed mid-flight would stall the workspace after every save.
 - The reclaim and auto-archive ticks are not drained. A tick already running
-  when the domain closes still fails against it, but its own `.catch` logs the
-  failure instead of letting it reach the host; what it left unfinished is
-  retried on the next tick.
+  when the domain closes still fails against it, but its own `.catch` (or
+  `sessionArchive`'s own tick catch) logs the failure instead of letting it
+  reach the host; what it left unfinished is retried on the next tick.
 - `runInBackground` swallows errors that previously (accidentally) killed the
   process. A real defect in a timer callback is now a log line instead of a
   crash, which is quieter — so the label matters, and `lib/index.js` still logs
