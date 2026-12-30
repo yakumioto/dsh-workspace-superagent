@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createAdmin, createAdminRpc, normalizeDraft, registerAdminChannel, revisionOf } from '../lib/admin.js'
-import { Config } from '../lib/config.js'
-import { DEFAULT_PROMPTS } from '../lib/core/worker-prompt.js'
-import { DEFAULT_SESSION_TIMEOUT_MS } from '../lib/core/session-lifecycle.js'
+import { createAdmin, createAdminRpc, normalizeDraft, registerAdminChannel, revisionOf } from '../src/host/admin.js'
+import { Config } from '../src/config.js'
+import { DEFAULT_PROMPTS } from '../src/host/core/worker-prompt.js'
+import { DEFAULT_SESSION_TIMEOUT_MS } from '../src/host/core/session-lifecycle.js'
 
 const baseConfig = {
   pollIntervalMs: 60000,

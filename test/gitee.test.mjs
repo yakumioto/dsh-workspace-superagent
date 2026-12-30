@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createGiteeForge } from '../lib/forge/gitee.js'
-import { giteeCiState } from '../lib/forge/readiness.js'
-import { defaultApiUrl } from '../lib/config.js'
-import { reviewHeadRefs } from '../lib/forge/index.js'
-import { canonicalNumber, isIssueNumber, numberKey, sameNumber } from '../lib/util/number-id.js'
-import { buildPollEvents, normalizeSnapshot, snapshotId } from '../lib/forge/poll-events.js'
-import { createRepo } from '../lib/store/repo.js'
-import { createRouter } from '../lib/core/router.js'
-import { issueIntentNumber, intentMatchesIssue, issueRefsInPr, closesIssueIn } from '../lib/core/provenance.js'
+import { createGiteeForge } from '../src/host/forge/gitee.js'
+import { giteeCiState } from '../src/host/forge/readiness.js'
+import { defaultApiUrl } from '../src/config.js'
+import { reviewHeadRefs } from '../src/host/forge/index.js'
+import { canonicalNumber, isIssueNumber, numberKey, sameNumber } from '../src/host/util/number-id.js'
+import { buildPollEvents, normalizeSnapshot, snapshotId } from '../src/host/forge/poll-events.js'
+import { createRepo } from '../src/host/store/repo.js'
+import { createRouter } from '../src/host/core/router.js'
+import { issueIntentNumber, intentMatchesIssue, issueRefsInPr, closesIssueIn } from '../src/host/core/provenance.js'
 
 // A recording fetch that keeps the Gitee request body as text (form or JSON).
 function recorder(respond) {
@@ -388,7 +388,7 @@ test('string issue numbers: provenance and closing references accept Gitee ids',
 })
 
 test('gitee forge registry: resolves tokenRef, uses the default apiUrl and routes through fetch', async () => {
-  const { createForgeRegistry } = await import('../lib/forge/index.js')
+  const { createForgeRegistry } = await import('../src/host/forge/index.js')
   const calls = []
   const originalFetch = globalThis.fetch
   globalThis.fetch = async (url, init = {}) => {
@@ -407,7 +407,7 @@ test('gitee forge registry: resolves tokenRef, uses the default apiUrl and route
 })
 
 test('superagent_update_issue accepts a Gitee string Issue id through the service', async () => {
-  const { createService } = await import('../lib/core/service.js')
+  const { createService } = await import('../src/host/core/service.js')
   const calls = []
   const originalFetch = globalThis.fetch
   globalThis.fetch = async (url, init = {}) => {
@@ -495,8 +495,8 @@ test('superagent_update_issue accepts a Gitee string Issue id through the servic
 })
 
 test('poller: a self-created Gitee Issue with a string id opens through the baseline', async () => {
-  const { createEventPoller } = await import('../lib/core/poller.js')
-  const { createRepo } = await import('../lib/store/repo.js')
+  const { createEventPoller } = await import('../src/host/core/poller.js')
+  const { createRepo } = await import('../src/host/store/repo.js')
   const tables = new Map()
   const domain = { name: 'test', table: (name) => {
     if (!tables.has(name)) tables.set(name, new Map())

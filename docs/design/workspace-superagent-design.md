@@ -80,7 +80,7 @@ export function apply(ctx, config) { ... }
 ```
 
 - `webServer` 注册 Git Webhook 路由（`exact` POST）与（可选）IM HTTP 回调兜底路由；钉钉首版走 Stream 长连接，**不需要公网回调地址**（钉钉调研 §0-2、§1.1）。
-- 所有插件创建的 Session 都由 `agents` 的 `create` + `dispose` 管理，并共用 `lib/core/session-lifecycle.js` 的创建、投递、等待与销毁流程。
+- 所有插件创建的 Session 都由 `agents` 的 `create` + `dispose` 管理，并共用 `src/host/core/session-lifecycle.js` 的创建、投递、等待与销毁流程。
 - `storageDomain` 存全部业务状态（宿主调研 §4.3 建议：Ticket/Run/Event/去重游标不塞 Session 日志）。
 - `tools` 通过 `ctx.tools.include()` 纳入插件工具 registry（按 Agent 授权，见 §7）；`fs`/`subprocess` 用于 git 操作。
 - 资源统一用 `ctx.effect` / `ctx.on` 注册并返回清理。
@@ -156,7 +156,7 @@ export interface ImAdapter {
 |---|---|---|
 | 飞书 | 新增 `FeishuAdapter`（长连接，3 秒内 ACK；`event_id` 幂等；`message_id` 回复） | 3 秒最严：必须「ACK 即返回」；同应用多连接随机投递，只能单连接实例 |
 | 企业微信 | 新增 `WecomAdapter`（智能机器人长连接或回调；5 秒断连重发 3 次） | 幂等键字段待实验确认，适配器内兜底用 `(MsgId+时间)` 或用消息内容哈希去重 |
-| 微信（iLink） | 新增 `IlinkAdapter`（`lib/im/ilink.js`，`platform: 'ilink'`）：`getupdates` 长轮询，`sendmessage` 携带 `context_token` 回复；配置页提供扫码绑定（`lib/im/ilink-qr.js`：`get_bot_qrcode` / `get_qrcode_status`，含手机 PIN 确认） | 只有单聊、仅文本；`message_id` 为 uint64 需按字符串解析；24 小时回复窗口（调研见 `docs/research/ilink-im-capabilities.md`） |
+| 微信（iLink） | 新增 `IlinkAdapter`（`src/host/im/ilink.js`，`platform: 'ilink'`）：`getupdates` 长轮询，`sendmessage` 携带 `context_token` 回复；配置页提供扫码绑定（`src/host/im/ilink-qr.js`：`get_bot_qrcode` / `get_qrcode_status`，含手机 PIN 确认） | 只有单聊、仅文本；`message_id` 为 uint64 需按字符串解析；24 小时回复窗口（调研见 `docs/research/ilink-im-capabilities.md`） |
 
 上层（Supervisor、Scheduler、临时 Session 派发、Outbox 重试）不做任何平台分支；唯一的平台差异字段是 `platform` 与 `botId`。**新增平台 = 新增一个 `ImAdapter` 实现 + 一条 Bot 配置**，不改动核心。
 
@@ -342,7 +342,7 @@ RunRunner：
 
 - **身份与权限分离校验**：IM 用户/群（按工作区 Grant，平台稳定 ID：`senderStaffId` 或 `conversationId`）与 Git 事件来源各自校验；项目配置决定是否允许创建 Issue、执行开发、推送指定开发分支、创建 PR、发表审查意见（需求 §7.3）。
 - **不再做技术限制（2026-12-20）**：所有 Session 都以 `danger-full-access` 运行并使用完整工具集；`tools.restrict`、`tools/pre-execute` guard、`REVIEW_DENY`、`MAIN_DENY`、`agent-instructions` 替换、`superagent_push`/`superagent_create_pr` 的 base 分支拒绝全部删除。合并由人在流程上决定，不由代码阻止。
-- **插件工具按 Agent 注入（issue #185）**：`superagent_*` 不再经 `ctx.tools.register` 进入全局工具列表。`lib/tools/register.js` 的 `createAgentToolRegistry()` 保管 12 个工具定义，`registerTools(ctx, deps, registry)` 用 `ctx.tools.include(registry)` 把它纳入宿主 tools 服务；registry 的 `getAll(scope)`/`get(name, scope)` 只对「被授予的 Agent 对象」返回工具（无 scope 的视图返回全部，供 `include` 冲突检查）。Session 启动器 `createSessionLauncher({ agentTools })` 在 Agent `setup`（创建/恢复路径，Agent 发布前）以及取得 handle 后 `grant(agent)`；在本轮结束、`releaseAndDispose`/`disposeSession` 时 `revoke(agent)`，借用的宿主 idle Agent 归还时也会清掉授权；授权按 Agent 对象存在 WeakSet 里，Agent dispose 即随之消失。插件卸载时 `registerTools` 返回的 disposer 撤销 `include` 并清空工具定义，重载不会冲突。工具内部的调用方校验（`workspaceOfSession`、活跃 `sessions` 条目、`inboundKey` 匹配、Run 归属）保持不变。
+- **插件工具按 Agent 注入（issue #185）**：`superagent_*` 不再经 `ctx.tools.register` 进入全局工具列表。`src/host/tools/register.js` 的 `createAgentToolRegistry()` 保管 12 个工具定义，`registerTools(ctx, deps, registry)` 用 `ctx.tools.include(registry)` 把它纳入宿主 tools 服务；registry 的 `getAll(scope)`/`get(name, scope)` 只对「被授予的 Agent 对象」返回工具（无 scope 的视图返回全部，供 `include` 冲突检查）。Session 启动器 `createSessionLauncher({ agentTools })` 在 Agent `setup`（创建/恢复路径，Agent 发布前）以及取得 handle 后 `grant(agent)`；在本轮结束、`releaseAndDispose`/`disposeSession` 时 `revoke(agent)`，借用的宿主 idle Agent 归还时也会清掉授权；授权按 Agent 对象存在 WeakSet 里，Agent dispose 即随之消失。插件卸载时 `registerTools` 返回的 disposer 撤销 `include` 并清空工具定义，重载不会冲突。工具内部的调用方校验（`workspaceOfSession`、活跃 `sessions` 条目、`inboundKey` 匹配、Run 归属）保持不变。
 - **提示词是配置**：`Config.prompts = { worker, review, im }` 按任务用途（完成 Run 的工作、评审 PR、回答 IM 消息）覆盖内置说明文本，配置页可编辑，留空回退默认；`{repository}`、`{worktreePath}`、`{runId}`、`{replyTargetRef}` 等占位符由运行上下文的动态内容渲染。详见 ADR 0006、ADR 0016。
 - **沙箱**：处理 Run 的 Session（work / review / release 三种 purpose）在 `setup` 中显式写入 `sandbox/mode = danger-full-access` 并（可用时）`permissionPresets.set(session, 'danger-full-access')`，不依赖宿主 `defaultPreset` 自动生效；`approval/policy = never` 保持不变，避免无人值守时阻塞。
 - **凭据**：Bot ClientSecret 直接存 bot 配置（页面密码框），Git token 存 `tokenRef`（凭据引用名或直接令牌值，直接值在页面与 describe 响应中仅返回脱敏预览），都不进模型上下文、票据摘要、普通日志（需求 §7.3）；向平台发布内容前过滤私聊敏感细节。
@@ -353,44 +353,37 @@ RunRunner：
 ## 8. 模块划分与代码布局
 
 ```
-~/.local/share/dsh-bundles/dsh-workspace-superagent/
+dsh-workspace-superagent/   # 仓库检出（bundle 源码）
 ├── package.json            # dsh.bundle.patch → ./cordis.patch.yml；name @yakumioto/dsh-workspace-superagent
 ├── cordis.patch.yml        # 插入 Host 行 { id, name, config }
 ├── locale/en.json          # meta.title/description/detail
 ├── icon.svg
+├── scripts/
+│   └── build.mjs           # 构建：tsc 把 Host 编译到 lib/，esbuild 把浏览器部分打包成 lib/client.js
+├── tsconfig.json           # 全量类型检查（noEmit）
+├── tsconfig.build.json     # Host 构建配置：outDir lib/，include 白名单只选 Host
 ├── src/
-│   ├── index.ts            # apply(ctx, config)：装配、注入、清理
-│   ├── config.ts           # Config schema（§9 未定参数）
-│   ├── store/
-│   │   ├── spec.ts         # defineDomain + domainTable
-│   │   └── repo.ts         # 实体读写、锁表
-│   ├── im/
-│   │   ├── types.ts        # ImAdapter / InboundMessage / ImReplyTarget
-│   │   ├── registry.ts     # 适配器注册、BotBinding 校验
-│   │   ├── dingtalk.ts     # 钉钉 Stream 适配器（首版）
-│   │   ├── ilink.ts        # 微信 iLink Bot 适配器
-│   │   └── outbox.ts       # IM 发送重试
-│   ├── forge/
-│   │   ├── port.ts         # ForgePort 接口（Issue/PR/Review/CI/merge 状态）
-│   │   ├── github.ts / gitlab.ts / gitea.ts
-│   │   └── events.ts       # webhook 验签与归一化、轮询补查
-│   ├── core/
-│   │   ├── supervisor.ts   # WorkspaceSupervisor（按 workspaceId 分片）
-│   │   ├── session-lifecycle.js # 插件 Session 创建/恢复/投递/等待/销毁（共用启动器）
-│   │   ├── im-conversation.js  # IM 对话键、标题与 /new 重置规则
-│   │   ├── tickets.ts      # 唯一性、关联、状态机
-│   │   ├── scheduler.ts    # 准入、并发、锁、Run 创建
-│   │   ├── runner.ts       # Worker 创建/目录/信号/结果/dispose
-│   │   ├── worktrees.ts    # git worktree 登记与回收
-│   │   └── recovery.ts     # 启动恢复
-│   ├── tools/
-│   │   └── register.ts     # superagent_* 插件工具
-│   └── http/
-│       └── webhooks.ts     # ctx.webServer.register 路由
-└── tests/
+│   ├── index.js            # apply(ctx, config)：装配、注入、清理，并再导出 Config
+│   ├── config.js           # Config schema（§9 未定参数）
+│   ├── host/
+│   │   ├── admin.js        # 操作者 RPC（config、grants、requeue、review）
+│   │   ├── update.js       # 插件自更新（Git 远程 HEAD / npm registry 版本与 lockfile 比较）
+│   │   ├── store/          # 存储域（zod）+ 仓库访问
+│   │   ├── im/             # IM 契约 + DingTalk Stream 与微信 iLink 适配器（含扫码登录）
+│   │   ├── forge/          # ForgePort 接口 + GitHub/GitLab/Gitea/Gitee 实现 + 轮询事件合成
+│   │   ├── core/           # service、router/准入、runner、worktrees、session host/lifecycle、
+│   │   │                   # prompts、release、provenance（CallIntent 匹配）
+│   │   ├── tools/          # superagent_* 插件工具（按 Agent 授权）
+│   │   └── util/           # 通用工具（代理、时长解析、命令、脱敏等）
+│   └── client/
+│       └── index.js        # 浏览器部分（本阶段仍为单文件）
+├── lib/                    # 构建产物（gitignore，不纳入版本库；由 prepare 生成后随包发布）
+└── test/                   # 单元测试（node --test），直接从 src/ 导入
 ```
 
-模块边界：`im/` 与 `forge/` 只依赖 `core/` 暴露的领域类型和 `store/`；`core/` 不 import 任何平台实现，只依赖 `ImAdapter`/`ForgePort` 接口。这样新增平台不触及核心（§2.4）。
+模块边界：`src/host/im/` 与 `src/host/forge/` 只依赖 `src/host/core/` 暴露的领域类型和 `src/host/store/`；`src/host/core/` 不 import 任何平台实现，只依赖 `ImAdapter`/`ForgePort` 接口。这样新增平台不触及核心（§2.4）。
+
+本阶段（stage 1）只把源码搬到 `src/` 并接上构建链，仍是 JavaScript（`allowJs`）；后续 epic 阶段会把这些文件改名为 `.ts`/`.tsx`，并拆分过大的 `service`、`release`、`admin`、`update` 与浏览器部分。
 
 ---
 
@@ -427,7 +420,7 @@ RunRunner：
 
 钉钉 Bot → IM 触发的临时 Session 建 Issue → 准入 → Run → Worker 开 PR（GitHub）→ Review 触发新 Run 在原分支修复 → 人手动合并。对应需求阶段 2，AT-01/02/03/05/09 覆盖。
 
-> **状态（2026-12-19）**：**已实现并跑通**。bundle 源码在本仓库（`package.json` + `cordis.patch.yml` + `lib/`），隔离 DSH_HOME 集成验证（mock LLM + 假 `gh` + 本地 webhook，`experiments/stage1/`）通过：IM 建 Issue、标签准入建 Run、Worker 在 `.worktrees/issue-1` 提交并 `superagent_push`/`superagent_create_pr` 开 PR（CallIntent 记来源）、Review 期间事件挂起并在 Run 结束后重评、新 Worker 同一分支修复、人工合并更新 PR Ticket；所有临时 Session 均使用完整工具集（2026-12-20 起不再限制任何命令/工具，见 §7 与 ADR 0006）；后续 #71/#77 改为每条 IM 消息新建临时 Session、重启后由新的临时 Session 重放 `pending` 入站消息（ADR 0014、ADR 0016）；#122 起每个 IM 对话长期复用一个 Session、按消息恢复（ADR 0023）。未覆盖：真实钉钉网关（阶段 0 已验）、真实 GitHub API、外部 PR 审查、目录回收与崩溃恢复（阶段 2）。
+> **状态（2026-12-19）**：**已实现并跑通**。bundle 源码在本仓库（`package.json` + `cordis.patch.yml` + 源码目录；2026-12-30 起源码在 `src/`、`lib/` 是构建产物，见 ADR 0031），隔离 DSH_HOME 集成验证（mock LLM + 假 `gh` + 本地 webhook，`experiments/stage1/`）通过：IM 建 Issue、标签准入建 Run、Worker 在 `.worktrees/issue-1` 提交并 `superagent_push`/`superagent_create_pr` 开 PR（CallIntent 记来源）、Review 期间事件挂起并在 Run 结束后重评、新 Worker 同一分支修复、人工合并更新 PR Ticket；所有临时 Session 均使用完整工具集（2026-12-20 起不再限制任何命令/工具，见 §7 与 ADR 0006）；后续 #71/#77 改为每条 IM 消息新建临时 Session、重启后由新的临时 Session 重放 `pending` 入站消息（ADR 0014、ADR 0016）；#122 起每个 IM 对话长期复用一个 Session、按消息恢复（ADR 0023）。未覆盖：真实钉钉网关（阶段 0 已验）、真实 GitHub API、外部 PR 审查、目录回收与崩溃恢复（阶段 2）。
 
 ### 阶段 2 · 独立审查与异常
 

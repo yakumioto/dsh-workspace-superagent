@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildWorkerPrompt, buildImPrompt, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../lib/core/worker-prompt.js'
+import { buildWorkerPrompt, buildImPrompt, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../src/host/core/worker-prompt.js'
 
 const binding = { project: { repository: 'o/r' }, policy: { baseBranch: 'main' } }
 

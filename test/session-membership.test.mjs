@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSessionHost, formatSessionTitle, truncateSessionTitle } from '../lib/core/session-host.js'
+import { createSessionHost, formatSessionTitle, truncateSessionTitle } from '../src/host/core/session-host.js'
 
 function makeHost() {
   const workspace = {

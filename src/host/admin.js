@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
-import { Config } from './config.js'
+import { Config } from '../config.js'
 import { DEFAULT_PROMPTS, PROMPT_KEYS } from './core/worker-prompt.js'
 import { DEFAULT_SESSION_TIMEOUT_MS } from './core/session-lifecycle.js'
 import { normalizeProxy } from './util/proxy.js'
@@ -79,7 +79,7 @@ function credentialRefs(config) {
 
 /**
  * The operator may type a duration (`30s`, `5m`, `1h`, `24h`, `1h30m`) or a
- * plain number of milliseconds; the same rules live in lib/util/duration.js.
+ * plain number of milliseconds; the same rules live in src/host/util/duration.js.
  */
 function durationMessage(name) {
   const note = name === 'pollIntervalMs' ? ' (0 disables polling)' : ''

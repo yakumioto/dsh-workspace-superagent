@@ -4,8 +4,8 @@
 // `pollIntervalMs` as readable durations such as `30s`, `5m`, `1h`, `24h`,
 // `7d` or a combination (`1h30m`). A plain number is milliseconds, which stays
 // compatible with existing configs. The browser half keeps an identical copy
-// of these rules (client.js cannot require this module); test/duration.test.mjs
-// and the panel tests keep the two in step.
+// of these rules (the browser bundle cannot require this module);
+// test/duration.test.mjs and the panel tests keep the two in step.
 
 const UNIT_MS = {
   ms: 1,

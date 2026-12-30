@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import semver from 'semver'
-import { PACKAGE_NAME } from '../lib/update.js'
+import { PACKAGE_NAME } from '../src/host/update.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = (name) => readFileSync(join(root, name), 'utf8')
@@ -51,7 +51,7 @@ test('package uses a public npm name shared by the update code, client module an
   assert.equal(manifest.name, '@yakumioto/dsh-workspace-superagent')
   assert.notEqual(manifest.private, true)
   assert.equal(PACKAGE_NAME, manifest.name)
-  assert.match(read('client.js'), new RegExp(`id: '${escapeRegExp(manifest.name)}'`))
+  assert.match(read('src/client/index.js'), new RegExp(`id: '${escapeRegExp(manifest.name)}'`))
   const lock = JSON.parse(read('package-lock.json'))
   assert.equal(lock.name, manifest.name)
   assert.equal(lock.packages[''].name, manifest.name)
@@ -61,7 +61,7 @@ test('the client requires the DSH ui primitives and declares them as an injected
   // The page renders Button/Switch/Tag/StateDot/icons from the DSH client
   // primitives (ADR 0027); the module must be listed in dsh.client.inject so
   // its immediately: true row loads before this bundle.
-  assert.match(read('client.js'), /require\('@deepseek-ai\/dsh-client-ui-primitives'\)/)
+  assert.match(read('src/client/index.js'), /require\('@deepseek-ai\/dsh-client-ui-primitives'\)/)
   assert.ok(
     Array.isArray(manifest.dsh?.client?.inject) && manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-primitives'),
     'dsh.client.inject lists @deepseek-ai/dsh-client-ui-primitives',

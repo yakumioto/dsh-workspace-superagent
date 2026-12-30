@@ -1,0 +1,17 @@
+{
+  // Host emit only (ADR 0031): the multi-file host goes to `lib/`, so a runtime
+  // error keeps a real file and line in its stack trace. The client is bundled
+  // separately by `scripts/build.mjs`.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  // Host sources by whitelist, not by excluding `src/client`: an exclude list
+  // silently admits whatever directory is added next. The cost, recorded in
+  // ADR 0031, is that a host module nothing reaches never enters the program
+  // and so has no output — `scripts/build.mjs` compares the emitted file set
+  // against the source tree for exactly that reason.
+  "include": ["src/index.js", "src/host/**/*"]
+}

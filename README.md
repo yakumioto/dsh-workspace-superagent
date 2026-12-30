@@ -16,6 +16,8 @@ Workspace SuperAgent 是 [DeepSeek Harness（DSH）](https://github.com/deepseek
 dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
 ```
 
+> 从源码检出安装（`file:` 或本地目录）时，先在该检出目录运行 `npm ci && npm run build`：`lib/` 是构建产物、不纳入版本库，未构建的检出里没有 `lib/`，插件无法加载。
+
 [接入微信和 GitHub，试跑第一个任务](#第一次试用)
 
 ## 从一句话到一份 PR

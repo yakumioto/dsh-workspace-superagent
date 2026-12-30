@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createGiteaForge } from '../lib/forge/gitea.js'
-import { createGitlabForge } from '../lib/forge/gitlab.js'
-import { createGithubForge } from '../lib/forge/github.js'
-import { createGiteeForge } from '../lib/forge/gitee.js'
-import { resolveTokenValue } from '../lib/util/token-ref.js'
+import { createGiteaForge } from '../src/host/forge/gitea.js'
+import { createGitlabForge } from '../src/host/forge/gitlab.js'
+import { createGithubForge } from '../src/host/forge/github.js'
+import { createGiteeForge } from '../src/host/forge/gitee.js'
+import { resolveTokenValue } from '../src/host/util/token-ref.js'
 
 // ---- ForgePorts: assert the exact REST calls against a recording fetch ----
 
@@ -415,7 +415,7 @@ test('forge updateIssue: GitHub clears labels with DELETE and reads the issue ba
 })
 
 test('review conclusion comment: all three forges post one PR comment with the conclusion text', async () => {
-  const { reviewCommentText } = await import('../lib/core/review-comment.js')
+  const { reviewCommentText } = await import('../src/host/core/review-comment.js')
   const body = reviewCommentText({ reviewedHead: 'abc123', report: { status: 'succeeded', summary: 'No issues found.' } })
   assert.match(body, /Review passed for commit `abc123`/)
 
@@ -571,8 +571,8 @@ test('gitlab, gitea and gitee forges: commitCiState returns unknown on a failed 
 // ---- issue #177 review (round 2): release CI requires an explicit success ----
 
 test('release CI classification: all-skipped is none, an unrecognized result is unknown, and skipped/neutral may accompany a success', async () => {
-  const { githubReleaseCommitCiState, giteeReleaseCiState, giteaReleaseCiState } = await import('../lib/forge/readiness.js')
-  const { gitlabCiState } = await import('../lib/forge/readiness.js')
+  const { githubReleaseCommitCiState, giteeReleaseCiState, giteaReleaseCiState } = await import('../src/host/forge/readiness.js')
+  const { gitlabCiState } = await import('../src/host/forge/readiness.js')
   const runs = (...items) => ({ total_count: items.length, check_runs: items })
   const check = (status, conclusion) => ({ status, conclusion })
 

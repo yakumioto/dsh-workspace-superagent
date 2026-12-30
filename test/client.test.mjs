@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-const file = fileURLToPath(new URL('../client.js', import.meta.url))
+const file = fileURLToPath(new URL('../src/client/index.js', import.meta.url))
 let loaded
 globalThis.window = {
   confirm: () => true,
