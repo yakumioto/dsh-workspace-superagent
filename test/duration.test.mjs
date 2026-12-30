@@ -1,7 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { formatDuration, parseDuration } from '../src/host/util/duration.ts'
+
+const clientSourceTree = () => {
+  const dir = fileURLToPath(new URL('../src/client/', import.meta.url))
+  return readdirSync(dir, { recursive: true })
+    .filter((name) => /\.tsx?$/.test(name))
+    .map((name) => readFileSync(join(dir, name), 'utf8'))
+    .join('\n')
+}
 
 test('parseDuration accepts each supported unit and a plain millisecond number', () => {
   assert.equal(parseDuration('500ms'), 500)
@@ -62,20 +72,19 @@ test('formatDuration does not mangle values that are not non-negative safe integ
   assert.equal(formatDuration(Number.NaN), 'NaN')
 })
 
-test('the browser copy in client.js parses and formats exactly like src/shared/duration.ts', () => {
-  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-  const block = source.slice(source.indexOf('// BEGIN duration helpers'), source.indexOf('// END duration helpers'))
-  assert.ok(block.length > 0, 'client.js holds the marked duration helper block')
-  const exported = new Function(`${block}\nreturn { parseDuration, formatDuration }`)()
-  const values = [
-    '0', '0ms', '500ms', '1s', '60s', '1m', '60m', '1h', '24h', '7d', '1h30m', '1d12h',
-    '1m30s500ms', '1H', ' 5m ', '60000', 60000, 0, '', '   ', 'abc', '10x', '1.5s', '-1s',
-    '1h 30m', 'h', null, undefined, 1.5, -1,
-  ]
-  for (const value of values) {
-    assert.equal(exported.parseDuration(value), parseDuration(value), `parseDuration(${JSON.stringify(value)})`)
-  }
-  for (const ms of [0, 1, 500, 1000, 61000, 60000, 300000, 3600000, 86400000, 7 * 86400000, 90061001, -1, 1.5]) {
-    assert.equal(exported.formatDuration(ms), formatDuration(ms), `formatDuration(${ms})`)
-  }
+test('the duration helpers have one implementation, shared by both halves', () => {
+  const shared = readFileSync(new URL('../src/shared/duration.ts', import.meta.url), 'utf8')
+  assert.match(shared, /export function parseDuration\(/, 'the shared module owns parseDuration')
+  assert.match(shared, /export function formatDuration\(/, 'the shared module owns formatDuration')
+
+  // The browser half only imports the shared module: it no longer carries the
+  // inline copy the bundle used to hold, so the two halves cannot drift apart.
+  const client = clientSourceTree()
+  assert.doesNotMatch(client, /(?:const|let|var|function)\s+parseDuration\b/, 'src/client must not define parseDuration')
+  assert.doesNotMatch(client, /(?:const|let|var|function)\s+formatDuration\b/, 'src/client must not define formatDuration')
+  assert.match(client, /from '\.\.\/shared\/duration\.ts'/, 'src/client imports the shared duration module')
+
+  // The host keeps its established import path as a re-export of that module.
+  const host = readFileSync(new URL('../src/host/util/duration.ts', import.meta.url), 'utf8')
+  assert.match(host, /export \* from '\.\.\/\.\.\/shared\/duration\.ts'/, 'the host entry point re-exports the shared module')
 })

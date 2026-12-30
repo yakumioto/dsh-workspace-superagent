@@ -24,6 +24,8 @@ npm ci && npm run build
 
 The repository no longer commits `lib/`; without that step the plugin has no entry point to load.
 
+That command also produces the browser half: `scripts/build.mjs` bundles `src/client/` into `lib/client.js` with esbuild (`exports["./client"]`), and the repository does not commit `client.js`. `npm test` rebuilds that artifact first through `pretest` (`node scripts/build.mjs --client`), so the tests run against the real artifact; use the same command to rebuild only the browser half.
+
 [Connect WeChat and GitHub](#try-it-out)
 
 ## Say you spot a bug on your phone

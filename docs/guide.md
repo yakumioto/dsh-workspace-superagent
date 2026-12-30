@@ -42,7 +42,7 @@ npm ci
 npm run build
 ```
 
-`npm run build` 由 `scripts/build.mjs` 驱动：宿主部分用 `tsc -p tsconfig.build.json` 把 `src/` 逐文件编译到 `lib/`；浏览器部分的 esbuild 打包在 `src/client/` 落地之前只打印提示并跳过，因此这一轮仍是根目录已有的 `client.js`（ADR 0041）。
+`npm run build` 由 `scripts/build.mjs` 驱动：宿主部分用 `tsc -p tsconfig.build.json` 把 `src/` 逐文件编译到 `lib/`；浏览器部分用 esbuild 把 `src/client/index.tsx` 打包成 `lib/client.js`，并套上 DSH 客户端模块加载器要求的 `window.__ModuleLoader__.load({ id, factory(require) {...} })` 外壳（ADR 0041）。只重建浏览器部分时用 `node scripts/build.mjs --client`。
 
 也可以从 GitHub 源码安装（始终取默认分支最新提交；版本来自由该提交的 `package.json` 或 tag，但更新列表显示 commit hash 而不是版本号）：
 
@@ -355,7 +355,7 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 
 ### 配置页
 
-bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它把 **工作区 SuperAgent** 页面注册为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15，均使用 id `workspace-superagent`），这是唯一入口；DSH 设置页中不再有重复区块。页面有吸顶页头：左侧是 **总览 / 工作区 / 设置** 三个标签页，右侧是刷新按钮与「添加工作区」按钮（设置页不显示）；各标签共用同一份草稿，底部保存/放弃栏只在有未保存修改或保存中时出现；点击侧边栏入口打开时不会绑定 Session。**总览**顶部摘要行显示就绪状态与运行中、排队中、待跟进、已绑定工作区四个计数，下面是合并的「待办事项」列表（带类型筛选：全部 / 待审批 / 需人工核对 / 等待反馈）与「工作区状态」表（每行一个已启用工作区，带工作区标题与仓库、按工作区分组的 IM 机器人与状态点、运行中/排队中计数；点击该行会跳到工作区标签并展开该卡片）。**工作区**的卡片把字段收进「网络与凭据」「触发与审批」「模型与执行」「清理与发布」四组可折叠区块；**设置**页顺序为轮询、自动归档、提示词、插件更新，提示词按角色折叠并列出可用占位符。
+bundle 还包含浏览器部分（源码在 `src/client/`，构建产物 `lib/client.js`，声明为 `dsh.client`）。它把 **工作区 SuperAgent** 页面注册为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15，均使用 id `workspace-superagent`），这是唯一入口；DSH 设置页中不再有重复区块。页面有吸顶页头：左侧是 **总览 / 工作区 / 设置** 三个标签页，右侧是刷新按钮与「添加工作区」按钮（设置页不显示）；各标签共用同一份草稿，底部保存/放弃栏只在有未保存修改或保存中时出现；点击侧边栏入口打开时不会绑定 Session。**总览**顶部摘要行显示就绪状态与运行中、排队中、待跟进、已绑定工作区四个计数，下面是合并的「待办事项」列表（带类型筛选：全部 / 待审批 / 需人工核对 / 等待反馈）与「工作区状态」表（每行一个已启用工作区，带工作区标题与仓库、按工作区分组的 IM 机器人与状态点、运行中/排队中计数；点击该行会跳到工作区标签并展开该卡片）。**工作区**的卡片把字段收进「网络与凭据」「触发与审批」「模型与执行」「清理与发布」四组可折叠区块；**设置**页顺序为轮询、自动归档、提示词、插件更新，提示词按角色折叠并列出可用占位符。
 
 页面功能：
 
@@ -416,7 +416,9 @@ src/host/core/        service、router/准入、runner、worktrees、session hos
 src/host/tools/       插件工具（按 Agent 授权的 superagent_* 工具注册）
 src/host/util/        共享辅助函数（duration、host 经 re-export 均取自 src/shared/）
 src/shared/           host 与浏览器 bundle 共用的纯函数（不得 import Node 内置模块）
-client.js             浏览器 bundle（迁到 src/client/ 之前仍在仓库根目录）
+src/client/           浏览器 bundle 源码（index.tsx 模块入口、page.tsx、components/、
+                      i18n/、styles.ts）
+lib/client.js         浏览器 bundle 构建产物（exports["./client"]，不纳入版本控制）
 scripts/build.mjs     构建脚本（tsc 编译宿主 + esbuild 打包浏览器部分）
 test/                 单元测试（node --test）
 experiments/stage1/   stage-1 隔离 DSH_HOME harness + 假 gh
@@ -439,7 +441,7 @@ npm run lint       # 使用 oxlint 的静态检查
 npm run check      # typecheck、构建、版本检查、单元测试与 lint
 ```
 
-CI 在推送到 `main` 和每个 Pull Request 上依次运行 `npm run typecheck`、`npm run build`、`npm run version:check`、`npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）；Pull Request 还会运行 `npm run commits:check`（`.github/scripts/check-commits.mjs`），校验 PR 标题与提交范围内的每个非合并提交符合 Conventional Commits，不合规时失败并指出不合规的文本；PR 标题被编辑（`edited`）后该任务会重新运行。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `src/`、`scripts/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）校验 `package.json` 与 `package-lock.json` 的版本一致；在 `release/vX.Y.Z` 的 Pull Request 上还要求两者都等于分支名中的目标版本（例如 `release/v0.38.0` → `0.38.0`），不满足时失败并输出期望版本与实际版本；普通 PR 不要求提升版本。该检查不需要仓库历史、base 分支或 tag。
+CI 在推送到 `main` 和每个 Pull Request 上依次运行 `npm run typecheck`、`npm run build`、`npm run version:check`、`npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）；Pull Request 还会运行 `npm run commits:check`（`.github/scripts/check-commits.mjs`），校验 PR 标题与提交范围内的每个非合并提交符合 Conventional Commits，不合规时失败并指出不合规的文本；PR 标题被编辑（`edited`）后该任务会重新运行。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `src/`、`scripts/` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）校验 `package.json` 与 `package-lock.json` 的版本一致；在 `release/vX.Y.Z` 的 Pull Request 上还要求两者都等于分支名中的目标版本（例如 `release/v0.38.0` → `0.38.0`），不满足时失败并输出期望版本与实际版本；普通 PR 不要求提升版本。该检查不需要仓库历史、base 分支或 tag。
 
 同一个工作流还有一个 `dsh-compat` 矩阵任务，在 `ubuntu-latest` 上用 `actions/setup-node` 安装 Node 24，验证插件对 DSH `0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-rc.1` 共 3 个版本的兼容性：0.3.0 线的两端版本与当前开发与运行宿主 `0.4.0-rc.1`。每个矩阵任务先用 `npm install -g @deepseek-ai/dsh@<version> pnpm` 从 npm 安装该精确版本的 DSH 及 `dsh plugin add` 所需的 pnpm，再通过 `DSH_COMPAT_SOURCE`、`DSH_COMPAT_LOGS` 指定检出目录与日志目录后运行 `.github/scripts/dsh-compat.sh`。该脚本校验 `dsh --version` 与矩阵版本一致，先在该检出里执行 `npm ci`（`$src/node_modules` 已存在时跳过）与 `npm run build`，确认 `lib/index.js` 已生成——仓库不再提交 `lib/`，而 `file:` 安装可能只是一个符号链接，宿主直接读检出里的构建产物——再在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
 

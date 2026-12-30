@@ -1,9 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defaultApiUrl } from '../src/config.ts'
 import { normalizeHost } from '../src/host/util/host.ts'
 import { createForgeRegistry } from '../src/host/forge/index.ts'
+
+const clientSourceTree = () => {
+  const dir = fileURLToPath(new URL('../src/client/', import.meta.url))
+  return readdirSync(dir, { recursive: true })
+    .filter((name) => /\.tsx?$/.test(name))
+    .map((name) => readFileSync(join(dir, name), 'utf8'))
+    .join('\n')
+}
 
 test('normalizeHost accepts bare hosts, schemes, ports, trailing slashes and subpaths', () => {
   assert.equal(normalizeHost('git.example.com'), 'git.example.com')
@@ -103,16 +113,17 @@ test('service normalizes a host with a scheme when it creates the project bindin
   assert.equal(project.apiUrl, undefined)
 })
 
-test('the browser copy in client.js normalizes hosts exactly like src/shared/host.ts', () => {
-  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-  const block = source.slice(source.indexOf('// BEGIN host helpers'), source.indexOf('// END host helpers'))
-  assert.ok(block.length > 0, 'client.js holds the marked host helper block')
-  const exported = new Function(`${block}\nreturn { normalizeHost }`)()
-  for (const value of [
-    'git.example.com', 'http://10.190.128.13/', 'https://x/', 'git.example.com:8080',
-    'http://git.example.com:8080/gitlab/', 'http://x/sub', '', '  ', 'ftp://x', 'http://',
-    'git example.com', 'x:abc', 'http://x?y=1', 'http://user@x', 'http:/x', 'ftp:/x', '//x/y', 'http://x/a b', null,
-  ]) {
-    assert.equal(exported.normalizeHost(value), normalizeHost(value), JSON.stringify(value))
-  }
+test('the host-value helpers have one implementation, shared by both halves', () => {
+  const shared = readFileSync(new URL('../src/shared/host.ts', import.meta.url), 'utf8')
+  assert.match(shared, /export function normalizeHost\(/, 'the shared module owns normalizeHost')
+
+  // The browser half only imports the shared module: it no longer carries the
+  // inline copy the bundle used to hold, so the two halves cannot drift apart.
+  const client = clientSourceTree()
+  assert.doesNotMatch(client, /(?:const|let|var|function)\s+normalizeHost\b/, 'src/client must not define normalizeHost')
+  assert.match(client, /from '\.\.\/shared\/host\.ts'/, 'src/client imports the shared host module')
+
+  // The host keeps its established import path as a re-export of that module.
+  const host = readFileSync(new URL('../src/host/util/host.ts', import.meta.url), 'utf8')
+  assert.match(host, /export \* from '\.\.\/\.\.\/shared\/host\.ts'/, 'the host entry point re-exports the shared module')
 })

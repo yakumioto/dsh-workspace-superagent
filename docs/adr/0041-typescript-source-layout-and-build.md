@@ -92,7 +92,8 @@ left.
    deliberately outside `include`. Package scripts become `build` (`node
    scripts/build.mjs`), `typecheck` (`tsc -p tsconfig.json --noEmit`), `prepare`
    (`npm run build`), `check` (`typecheck && build && version:check && test &&
-   lint`) and `lint` (`oxlint src test scripts client.js`); `test`,
+   lint`) and `lint` (`oxlint src test scripts client.js`; step 05 narrows
+   that to `oxlint src test scripts`, see item 9); `test`,
    `version:check`, `commits:check`, `main`, `exports` and `files` are
    unchanged.
 
@@ -103,9 +104,47 @@ left.
    only then does `dsh plugin add file:$checkout` — a `file:` install may be a
    symlink, so the host reads the checkout's own `lib/`.
 
+9. **The browser half now lands in `src/client/` (step 05, Issue #232).** The
+   legacy root `client.js` is split by responsibility into `src/client/index.tsx`
+   (module entry exporting `apply`, `inject` and `name`, and registering both
+   the `main` and `sidebar.panellist` slots), `page.tsx` (the panel),
+   `components/{field,credential-badge,authorization-section,ilink-qr-login,nav-icon}.tsx`,
+   `i18n/{zh,en}.ts`, `styles.ts`, and three modules carved out of the former
+   single closure (`constants.ts`, `util.ts`, `form.ts`). Two details worth
+   pinning:
+   - The `window.__ModuleLoader__.load({ id, factory(require) {...} })` shell
+     cannot be written in an ES module that also has static imports — the host
+     `require` only exists inside the factory — so `scripts/build.mjs` emits the
+     shell around the esbuild CJS bundle (`bundle: true, write: false,
+     format: 'cjs', jsx: 'automatic'`), with `react`, `react/jsx-runtime` and
+     every id in `dsh.client.inject` marked external. That list is deliberately
+     explicit instead of step 01's `react-dom` / `@deepseek-ai/*` wildcards: an
+     import that is not listed now fails the build instead of emitting a
+     `require` the host page cannot resolve, and `react-dom` has no baseline
+     entry of its own to resolve against. A `--client` flag rebuilds only this
+     half and backs the `pretest` script, so `npm test` always evaluates the
+     artifact the host would load.
+   - The render trees keep `React.createElement` (`import { createElement as h,
+     … } from 'react'`) in this step. The ticket's contract is byte-identical
+     behavior and visuals, and rewriting ~640 lines of render tree built with
+     `h(...)` (202 calls) — much of it inside a 1,000-line hook factory — would trade that contract for a
+     diff nobody can review. `jsx: react-jsx` and the `react/jsx-runtime`
+     external stay configured for the typing step, and every `src/client/` file
+     carries `// @ts-nocheck` exactly like step 01's host files.
+
+   The browser half also stops carrying its own copies of the duration and host
+   helpers: it imports `parseDuration`/`formatDuration` from
+   `src/shared/duration.ts` and `normalizeHost` from `src/shared/host.ts`. The
+   `t`-dependent `durationError`/`hostError` stay in `src/client/util.ts`
+   because the shared modules deliberately hold pure validators only.
+   `exports["./client"]` now points at `./lib/client.js`, `files` drops
+   `client.js`, `.gitignore` gains `/client.js`, and `lint` becomes
+   `oxlint src test scripts`.
+
 ## Consequences
 
-- `@ts-nocheck` hides real type errors until steps 02–05 remove it, and it hides
+- `@ts-nocheck` hides real type errors until the typing steps remove it — steps
+  02–05 from the host files, step 06 from `src/client/` too (item 9) — and it hides
   more than types: with the directive in place the compiler proves syntax only,
   not the import graph. The typecheck is green in a sense that is honest only
   until step 06.
@@ -114,11 +153,13 @@ left.
   a `link:` / `file:` / git-source install, and every local development
   checkout, must run `npm ci && npm run build` first, and a `link:` install must
   rebuild after a source change or the host keeps running the previous `lib/`.
-- The browser bundle is still the legacy root `client.js` in this step: the
-  esbuild path exists but skips until step 05 rewrites it into `src/client/`.
-  Until then the client source sits outside `src/`, hence outside `include`,
-  so `tsconfig.json` is configured for the client (DOM libs, `react-jsx`)
-  without actually type-checking it yet.
+- Step 01 left the browser bundle at the legacy root `client.js`: the esbuild
+  path existed but skipped until step 05 rewrote it into `src/client/`, so the
+  client source sat outside `src/`, hence outside `include`, and
+  `tsconfig.json` was configured for the client (DOM libs, `react-jsx`) without
+  type-checking it. Step 05 closed that gap for the build but not for the
+  types: the sources are inside `src/` now while `// @ts-nocheck` keeps the
+  compiler at syntax level until the typing step.
 - The source tree moved, so every external reference to a `lib/...` path — an
   issue, a bookmark, a stale comment in an older document — is stale. Paths of
   build output (`lib/index.js` in `main`, `exports` and `files`) deliberately
