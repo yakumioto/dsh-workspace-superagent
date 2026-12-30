@@ -91,12 +91,17 @@ DSH 版本的类型面可能不同，`#210` 的类型不应依赖只有 0.4.0-rc
 ## 5. esbuild：保持 `__ModuleLoader__` 形状
 
 浏览器半场是「CJS 工厂 + loader」：`window.__ModuleLoader__.load({ id, factory(require) })`，`factory` 用
-传入的 `require` 拿 `react` 与 `@deepseek-ai/dsh-client-*`。esbuild 把所有 external 都留成 `require(...)`
-调用，所以**不能**直接打包源码——那些调用会落到文件顶层，而浏览器顶层没有 `require`。
+传入的 `require` 拿 `react` 与 `@deepseek-ai/dsh-client-*`。对会被拆成独立模块的 TSX 入口（#210 起），
+esbuild 会把 external 留成顶层 `require(...)` 调用，而浏览器顶层没有 `require`，所以**不能**直接打包
+这样的源码。
 
 可行写法是把 loader 调用当 banner/footer 包在 bundle body 外面（`scripts/build.mjs` 的 client 段）。注意
 入口在 #206 阶段仍是 `src/client/index.js`（那时还没拆成 `.tsx`），#210 才切成 `src/client/index.tsx`，
 所以入口应写成脚本里的一个具名常量，由 #210 改一处而不是重写脚本：
+
+> #206 的 `src/client/index.js` 仍自带 `window.__ModuleLoader__.load({ id, factory(require) { … } })`，
+> 因此直接 `bundle` 成 `format: 'cjs'` 即可，不能再套一层 banner/footer（会注册两次，外层 factory 导出
+> 空对象）。esbuild 会把该 factory 的参数 `require` 改名为 `require2`，`scripts/build.mjs` 会校验并还原。
 
 ```js
 await build({

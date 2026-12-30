@@ -58,16 +58,27 @@ project of its own:
      `tsc` output.
 
    The client entry is `src/client/index.tsx` only once issue #210 lands; #206
-   bundles the still-JavaScript `src/client/index.js` through the same loader
-   wrapper, so `scripts/build.mjs` keeps the entry in one named constant that
-   #210 flips instead of rewriting the script twice.
+   bundles the still-JavaScript `src/client/index.js`, which still carries its
+   own `window.__ModuleLoader__.load({ id, factory(require) { … } })` call. At
+   this stage `scripts/build.mjs` bundles that file directly — wrapping it in a
+   banner/footer loader call would register the module twice, and the outer
+   factory would export an empty object — and keeps the entry in one named
+   constant that #210 flips instead of rewriting the script twice.
 
    The bundle has to keep the loader shape
-   `window.__ModuleLoader__.load({ id, factory(require) })`. Verified recipe:
+   `window.__ModuleLoader__.load({ id, factory(require) })`. The build uses
    `format: 'cjs'`, `platform: 'browser'`, `jsx: 'automatic'`,
-   `jsxImportSource: 'react'`, externals `react`, `react/jsx-runtime`,
-   `react-dom`, `@deepseek-ai/dsh-client-*`, and the loader call supplied as
-   `banner`/`footer` around the bundle body:
+   `jsxImportSource: 'react'` and externals `react`, `react/jsx-runtime`,
+   `react-dom` plus every package named in the manifest's `dsh.client.inject`
+   (`@deepseek-ai/dsh-client-*`, `@deepseek-ai/dsh-api-remotes`). At #206 the
+   loader call is the one already in the source. esbuild renames the CJS
+   factory parameter from `require` to `require2`, so `scripts/build.mjs`
+   checks the parameter name and restores `require` in the emitted file; a
+   generated name other than `require<number>` fails the build instead of
+   silently shipping a different contract.
+
+   From #210 the client entry is loader-free TSX, and the loader call is
+   supplied as `banner`/`footer` around the bundle body:
 
    ```js
    window.__ModuleLoader__.load({
@@ -80,11 +91,12 @@ project of its own:
    })
    ```
 
-   The wrapper is load-bearing, not cosmetic: esbuild leaves an external import
-   as a `require('react')` call, and only inside the factory body does that call
-   resolve against the loader's `require` parameter instead of a top-level scope
-   where the browser has none. The `module`/`exports` shim in the banner keeps
-   the footer from depending on a generated identifier name.
+   The wrapper is load-bearing at that point, not cosmetic: esbuild leaves an
+   external import as a `require('react')` call, and only inside the factory
+   body does that call resolve against the loader's `require` parameter instead
+   of a top-level scope where the browser has none. The `module`/`exports` shim
+   in the banner keeps the footer from depending on a generated identifier
+   name.
 
 3. **Sources live in `src/`, output in `lib/`.** Target layout (the split of the
    giant modules is issue #209's subject; the boundaries are fixed here so the
@@ -136,7 +148,9 @@ project of its own:
    emitted host code is readable. `tsconfig.json` sets `strict`, `module`/
    `moduleResolution: nodenext`, `rewriteRelativeImportExtensions`,
    `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowJs` (transitional — it
-   goes away once every file is `.ts`). Concretely:
+   goes away once every file is `.ts`), and the React JSX settings
+   (`jsx: react-jsx`, `jsxImportSource: react`) so the client half typechecks
+   once #210 turns it into `.tsx`. Concretely:
    - `rewriteRelativeImportExtensions` lets sources import `./config.ts` (which
      is what `node` needs to resolve them) while the emitted `lib/*.js` imports
      `./config.js`.
@@ -152,13 +166,14 @@ project of its own:
      never enters the program and would simply have no output.
    - Dev dependencies: `typescript` (7.1.2 verified against every setting above
      and against host emit) and `esbuild` (0.28.2) are new; `oxlint` (1.98.0)
-     and `@deepseek-ai/schemastery` are already devDependencies (oxlint already
-     lints `.ts`/`.tsx`); `@types/node`, `@types/react` and
-     `@types/react-dom` are newly required. The
-     `@deepseek-ai/dsh-client-*` packages are added as dev-only copies so their
-     shipped declarations (`lib/types/client/index.d.ts`) resolve during
-     typecheck; the host still supplies them at runtime, so the "no new runtime
-     dependency" rule holds and no ambient shim is needed.
+   and `@deepseek-ai/schemastery` are already devDependencies (oxlint already
+   lints `.ts`/`.tsx`); `@types/node`, `@types/react` and
+   `@types/react-dom` are newly required. Every package named in
+   `dsh.client.inject` — the `@deepseek-ai/dsh-client-*` packages and
+   `@deepseek-ai/dsh-api-remotes` — is added as a dev-only copy so its shipped
+   declarations (`lib/types/client/index.d.ts`) resolve during typecheck; the
+   host still supplies them at runtime, so the "no new runtime dependency" rule
+   holds and no ambient shim is needed.
    - Choosing the 7.1.2 line for `typescript` has a cost that is recorded, not
      hidden: it is the native compiler, with no `dependencies` and 21
      `optionalDependencies` platform packages (`@typescript/typescript-*`; the
