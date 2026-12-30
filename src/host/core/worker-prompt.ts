@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Prompt content for a Run and an IM message. Dynamic context (the event,
 // ticket, linked tickets, prior reports, branch and paths) is always assembled
 // from durable state; the instructions shown to the model come from the
@@ -7,17 +6,112 @@
 // Placeholders of the form `{name}` are replaced from the context below.
 
 import { CONVENTIONAL_TYPES } from './conventional-commit.ts'
-import { epicPromptSection, subPromptSection } from './epic.ts'
+import { epicPromptSection, subPromptSection, type EpicRecord, type EpicSubRecord } from './epic.ts'
 import { DECIDE_TRADE_OFFS, STOP_FOR_USER_ONLY } from './unattended.ts'
+import type { Run, Ticket } from './records.ts'
 
-export const PROMPT_KEYS = ['worker', 'review', 'triage', 'im', 'task', 'release', 'epic']
+/** The prompts an operator can configure: one per prompt key. */
+export type PromptKey = 'worker' | 'review' | 'triage' | 'im' | 'task' | 'release' | 'epic'
+
+/** The operator's prompt overrides: any subset of the keys; blank means "use the default". */
+export type Prompts = Readonly<Partial<Record<PromptKey, string>>>
+
+/**
+ * The triggering event as a prompt shows it: the stored Event with its payload's
+ * own fields merged in, which is the shape `runner.ts` hands over.
+ */
+export interface PromptEvent {
+  kind?: string
+  actor?: string
+  version?: string
+  headSha?: string
+  body?: string
+}
+
+/** The binding fields the prompts print; a stored `Binding` satisfies it. */
+export interface PromptBinding {
+  project: { repository: string, host?: string }
+  policy: { baseBranch: string }
+}
+
+/** The base-branch fetch a worktree was cut from, as the prompt reports it. */
+export interface PromptBaseSync {
+  ok?: boolean
+  baseBranch?: string
+  commit?: string
+  fetchedAt?: string
+  error?: string
+}
+
+/** The workspace-base facts an IM prompt shows. */
+export interface PromptBaseContext {
+  ok?: boolean
+  baseBranch?: string
+  commit?: string
+  workspacePath?: string
+  localHead?: string
+  path?: string
+  error?: string
+  relation?: { ahead: number, behind: number }
+  sync?: PromptBaseSync
+}
+
+/** The release task a version PR Run works on; a stored `ReleaseTask` satisfies it. */
+export interface PromptRelease {
+  taskId: string
+  currentVersion: string
+  targetVersion: string
+  targetTag: string
+  currentTag?: string
+  baseBranch?: string
+  versionPrNumber?: number
+}
+
+/** One inbound IM message, as the IM prompt header shows it. */
+export interface ImMessage {
+  platform: string
+  conversation: { type: string, id: string }
+  sender: { platformUserId: string, displayName?: string }
+  text: string
+  ref: string
+}
+
+/** Everything one Run prompt is assembled from. */
+export interface WorkerPromptOptions {
+  ticket: Ticket
+  linkedTickets?: Ticket[]
+  event?: PromptEvent
+  run: Pick<Run, 'runId'>
+  priorRuns?: Run[]
+  binding: PromptBinding
+  worktreePath: string
+  branch: string
+  prompts?: Prompts
+  review?: boolean
+  triage?: boolean
+  approvedFromTriage?: boolean
+  baseSync?: PromptBaseSync | null
+  worktreeBase?: string | null
+  release?: PromptRelease | null
+  releaseRepair?: boolean
+  task?: boolean
+  taskInstruction?: string
+  taskRepository?: string
+  epic?: EpicRecord | null
+  epicSub?: { epic: EpicRecord, sub: EpicSubRecord | undefined } | null
+}
+
+export const PROMPT_KEYS: readonly PromptKey[] = ['worker', 'review', 'triage', 'im', 'task', 'release', 'epic']
 
 // Rules the plugin appends after the (operator-editable) prompt text of a key.
 // `prompts.<key>` replaces the instructions; these are the plugin's own
 // guarantees and no configuration removes them (ADR 0038, ADR 0040). This is
 // the one append layer: every Run prompt key gets the unattended-Run rules, and
 // a key may add rules of its own.
-export const APPENDED_RULES = {
+/** A prompt key's own appended rules; every other key relies on the unattended rules alone. */
+export type AppendedRules = Partial<Record<PromptKey, string[]>> & { worker: string[] }
+
+export const APPENDED_RULES: AppendedRules = {
   worker: [
     '- Self-review comes before publishing. Finish the round\'s work, then review what you changed — read your own diff, or delegate the review to a subagent — and act on what that review found before you commit, push, open the pull request and report. A delegated review counts only once it has finished: wait for the subagent, read its conclusion and handle its findings. A branch pushed or a pull request opened while that review is still running is not ready for a human, and a Run that reports success while a subagent it started is still working is recorded unverified.',
   ],
@@ -39,17 +133,15 @@ const UNATTENDED_RULES = [
  * Every Run key gets the unattended-Run rules; a key adds its own (the worker
  * key adds the self-review order). The IM prompt key gets none — an IM
  * conversation is attended.
- * @param {string} promptKey
- * @returns {string[]}
  */
-export function appendedRulesFor(promptKey) {
+export function appendedRulesFor(promptKey: PromptKey): string[] {
   if (promptKey === 'im') return []
   return [...UNATTENDED_RULES, ...(APPENDED_RULES[promptKey] ?? [])]
 }
 
 const COMMIT_CONVENTION = `- Every commit message MUST be a Conventional Commit: "type(scope): summary" (scope optional) with type one of ${CONVENTIONAL_TYPES.join(', ')}. Mark a breaking change with "!" after the type or scope (e.g. "feat!: ...") or a "BREAKING CHANGE:" footer. The same rule applies to pull request titles passed to \`superagent_create_pr\`.` 
 
-export const DEFAULT_PROMPTS = {
+export const DEFAULT_PROMPTS: Record<PromptKey, string> = {
   worker: [
     '- You decide what to do this round from the event, the code, the project AGENTS.md and the history above. The plugin does not prescribe roles.',
     '- This Run is unattended: no user is present, nobody answers `ask_user_question`, approves an action or picks between options, and you must not wait for one. Never hand an implementation trade-off to a user.',
@@ -121,7 +213,7 @@ export const DEFAULT_PROMPTS = {
   ].join('\n'),
 }
 
-export function renderTemplate(template, values = {}) {
+export function renderTemplate(template: string, values: Record<string, unknown> = {}): string {
   return String(template ?? '').replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (whole, name) =>
     Object.hasOwn(values, name) && values[name] !== undefined && values[name] !== null ? String(values[name]) : whole)
 }
@@ -130,7 +222,7 @@ export function renderTemplate(template, values = {}) {
  * The configured prompt for one prompt key, falling back to the default when
  * unset or blank.
  */
-export function promptFor(prompts, key) {
+export function promptFor(prompts: Prompts | undefined, key: PromptKey): string {
   const custom = prompts?.[key]
   if (typeof custom === 'string' && custom.trim() !== '') return custom
   return DEFAULT_PROMPTS[key]
@@ -141,8 +233,8 @@ export function buildWorkerPrompt({
   triage = false, approvedFromTriage = false, baseSync = null, worktreeBase = null, release = null,
   releaseRepair = false, task = false, taskInstruction = '', taskRepository = '',
   epic = null, epicSub = null,
-}) {
-  const lines = []
+}: WorkerPromptOptions): string {
+  const lines: string[] = []
   lines.push(`You are a Worker executing Run ${run.runId} for Ticket ${ticket.ticketId}.`)
   lines.push(`Project: ${binding.project.repository} (Git branch base: ${binding.policy.baseBranch}).`)
   lines.push(`Working directory: ${worktreePath}`)
@@ -289,7 +381,7 @@ export function buildWorkerPrompt({
 }
 
 /** The "Full Changelog" link for a release: previous tag...target tag, or the tag's commits when there is no previous tag. */
-function releaseCompareUrl(binding, release) {
+function releaseCompareUrl(binding: PromptBinding, release: PromptRelease | null): string {
   const host = binding?.project?.host || 'github.com'
   const repository = binding?.project?.repository ?? ''
   const target = release?.targetTag ?? ''
@@ -298,10 +390,10 @@ function releaseCompareUrl(binding, release) {
   return release?.currentTag ? `${base}/compare/${release.currentTag}...${target}` : `${base}/commits/${target}`
 }
 
-function formatBaseContext(base) {
+function formatBaseContext(base: PromptBaseContext | null | undefined): string {
   if (!base) return ''
   const baseBranch = base.baseBranch ?? 'main'
-  const lines = ['## Workspace base']
+  const lines: string[] = ['## Workspace base']
   if (base.workspacePath) lines.push(`- Workspace checkout (Session cwd): ${base.workspacePath}`)
   if (base.localHead) lines.push(`- Workspace local HEAD: ${base.localHead}`)
   if (base.ok) {
@@ -331,8 +423,12 @@ function formatBaseContext(base) {
  * platform). It tells the Worker this is an update to the Issue it already
  * owns, not a new request.
  */
-export function buildIssueUpdateMessage({ ticket, event, repository }) {
-  const lines = []
+export function buildIssueUpdateMessage({ ticket, event, repository }: {
+  ticket: Ticket
+  event?: PromptEvent
+  repository?: string
+}): string {
+  const lines: string[] = []
   lines.push('[SuperAgent] The Issue of this Run was updated while it is active.')
   lines.push(`This is an update to the current Issue (#${ticket.number}), not a new request: incorporate it into this Run's work.`)
   lines.push('')
@@ -350,7 +446,7 @@ export function buildIssueUpdateMessage({ ticket, event, repository }) {
   return lines.join('\n')
 }
 
-export function buildImPrompt(message, prompts, { base = null } = {}) {
+export function buildImPrompt(message: ImMessage, prompts: Prompts | undefined, { base = null }: { base?: PromptBaseContext | null } = {}): string {
   const header = `[IM ${message.platform} ${message.conversation.type} ${message.conversation.id} from ${message.sender.platformUserId}${message.sender.displayName ? ` (${message.sender.displayName})` : ''}]`
   const lines = [
     header,

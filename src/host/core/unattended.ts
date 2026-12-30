@@ -1,4 +1,3 @@
-// @ts-nocheck
 // The decision policy of an unattended Run, and the answerer that enforces it
 // (issue #221). A Run has no human at the other end: nobody is watching its
 // Session, so a question can never be answered by the user it asks. The policy
@@ -8,6 +7,7 @@
 // Worker. That reply never picks an option and never approves anything (issue
 // #221 keeps business decisions with the user); it only removes the possibility
 // of a Run blocked waiting.
+import type { SessionRegistryPort } from './ports.ts'
 
 /**
  * What an unattended Run settles itself, and how. Shared by the fixed prompt
@@ -36,15 +36,44 @@ export const STOP_FOR_USER_ONLY = 'Stop only for something only the user can sup
 export const UNATTENDED_QUESTION_REPLY = 'No user is present: this Run is unattended and the plugin answers its '
   + `questions itself. Do not wait for an answer and do not ask again. ${DECIDE_TRADE_OFFS} ${STOP_FOR_USER_ONLY}`
 
+/** One question of a request; only its id is echoed back. */
+export interface UnattendedQuestion {
+  id: string
+}
+
+/** One answer item, as the host takes it: no selection, and the fixed reply. */
+export interface UnattendedAnswerItem {
+  id: string
+  selected: string[]
+  custom?: string
+}
+
+/** The answer batch the host takes as one question request's result. */
+export interface UnattendedAnswerBatch {
+  answers: UnattendedAnswerItem[]
+}
+
+/** The `user-questions/request` fields this answerer reads. */
+export interface UnattendedQuestionRequest {
+  agent?: { id?: string } | null
+  questions?: UnattendedQuestion[] | null
+}
+
+/** The waterfall listener returned by {@link createUnattendedAnswerer}. */
+export type UnattendedAnswerer = (
+  request: UnattendedQuestionRequest | null | undefined,
+  next: () => Promise<UnattendedAnswerBatch>,
+) => UnattendedAnswerBatch | Promise<UnattendedAnswerBatch>
+
 /**
  * The answer batch for one unattended question request. No option is selected
  * and no approval is granted, so an approval-intent question reads as "not
  * approved" instead of granting a permission the user never gave.
- * @param {object[]} questions - the questions of one `user-questions/request`.
- * @returns {object} one answer item per question, each with no selection and
+ * @param questions - the questions of one `user-questions/request`.
+ * @returns one answer item per question, each with no selection and
  *   the fixed reply.
  */
-export function answerUnattendedQuestions(questions) {
+export function answerUnattendedQuestions(questions: readonly UnattendedQuestion[]): UnattendedAnswerBatch {
   return {
     answers: questions.map(question => ({
       id: question.id,
@@ -54,19 +83,27 @@ export function answerUnattendedQuestions(questions) {
   }
 }
 
+/** What {@link createUnattendedAnswerer} is built with. */
+export interface UnattendedAnswererInput {
+  sessions: SessionRegistryPort
+  log?: (line: string) => void
+}
+
 /**
  * Build the `user-questions/request` waterfall listener that answers the
  * questions of an unattended Run and leaves every other question alone.
- * @param {object} input
- * @param {object} input.sessions - the plugin's Session registry; a Run is
+ * @param input - the plugin's Session registry and log sink.
+ * @param input.sessions - the plugin's Session registry; a Run is
  *   registered with its `run`, while an IM conversation Session (attended,
  *   issue #196) carries only its inbound key.
- * @param {Function} [input.log] - operator-visible log sink, so an attempt to
+ * @param [input.log] - operator-visible log sink, so an attempt to
  *   ask is not silent.
- * @returns {Function} a listener to register with `prepend`, so it answers before
+ * @returns a listener to register with `prepend`, so it answers before
  *   any host answerer that would wait for a human.
  */
-export function createUnattendedAnswerer({ sessions, log = () => {} }) {
+export function createUnattendedAnswerer({
+  sessions, log = () => {},
+}: UnattendedAnswererInput): UnattendedAnswerer {
   return function unattendedAnswerer(request, next) {
     const agent = request?.agent
     if (!agent) return next()
@@ -75,7 +112,7 @@ export function createUnattendedAnswerer({ sessions, log = () => {} }) {
     // registered with `inboundKey` and no `run`: it is attended, and its
     // restate-and-confirm flow keeps waiting for the user.
     if (!entry?.run) return next()
-    const questions = Array.isArray(request.questions) ? request.questions : []
+    const questions = Array.isArray(request?.questions) ? request.questions : []
     if (questions.length === 0) return next()
     log(`unattended question answered by the plugin: session ${agent.id} run ${entry.run.runId}`)
     return answerUnattendedQuestions(questions)

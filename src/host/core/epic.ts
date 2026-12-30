@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Epic orchestration. One Epic Issue is developed on its own branch
 // `agent/issue-<epicNumber>`; its Worker Session splits the work into sub
 // Issues, each developed on its own `agent/issue-<subNumber>` branch cut from
@@ -9,24 +8,116 @@
 // Everything here is a pure decision over plain objects: no I/O, no clock (the
 // caller passes `now`), no mutation. The service layer reads state, asks this
 // module what the next turn is and how a record changes, then persists.
+//
+// The single import below is a type-only view of the stored records, so the
+// module keeps its promise: nothing here reaches the world, and a decision can
+// be replayed from the record alone (ADR 0036).
 
-export const EPIC_STATES = ['planning', 'running', 'pr_open', 'done', 'needs_human', 'cancelled']
-export const SUB_STATES = ['pending', 'running', 'awaiting_review', 'rework', 'merged', 'abandoned', 'blocked']
+import type { Epic, EpicSub } from './records.ts'
+
+/** An Epic's own lifecycle state. */
+export type EpicState = Epic['state']
+/** The state of one sub Issue of an Epic plan. */
+export type EpicSubState = EpicSub['state']
+/** What one Epic turn is for. */
+export type EpicTurn = 'plan' | 'review' | 'decide' | 'final'
+/** How a sub's dependencies let it run now. */
+export type DependencyState = 'ready' | 'waiting' | 'blocked'
+/** A review verdict on a sub pull request. */
+export type ReviewVerdict = NonNullable<EpicSub['review']>['verdict']
+
+/**
+ * A platform Issue or PR number as the adapters report it. Gitee numbers Issues
+ * with case-sensitive ids such as `IL67YF` (ADR 0029), so a number that only
+ * ever reaches a prompt or a branch name is not guaranteed to be an integer;
+ * the module reads them all through `String(...)` or `hasNumber`.
+ */
+export type PlatformNumber = string | number
+
+/**
+ * One sub Issue as this module reads and writes it: every stored field, but
+ * `subId` is optional because the service mints it when it persists a plan
+ * (`epic-service.ts`), and a freshly planned sub does not carry one yet. A
+ * stored `EpicSub` therefore satisfies this type.
+ *
+ * `number` and `prNumber` are the platform's own ids, passed through unchanged
+ * by the service, so this view keeps the wider `PlatformNumber` the storage
+ * schema narrows to an integer.
+ */
+export type EpicSubRecord = Omit<EpicSub, 'subId' | 'number' | 'prNumber'> & {
+  subId?: string
+  number?: PlatformNumber
+  prNumber?: PlatformNumber
+}
+
+/** An Epic record as this module reads and writes it: the stored record, with a planned sub's id still outstanding. */
+export type EpicRecord = Omit<Epic, 'subs' | 'prNumber'> & {
+  subs: EpicSubRecord[]
+  prNumber?: PlatformNumber
+}
+
+/** The sub fields the prompt sections and the graph helpers read. */
+export type EpicSubText = Partial<Pick<EpicSub, 'key' | 'title' | 'body' | 'dependsOn'>>
+
+/** One normalized entry of a plan the Epic Session submitted. */
+export interface EpicPlanEntry {
+  key: string
+  title: string
+  body: string
+  dependsOn: string[]
+}
+
+/** A plan after validation: the normalized entries, or why it was refused. */
+export type EpicPlanResult =
+  | { ok: true, subs: EpicPlanEntry[] }
+  | { ok: false, error: string }
+
+/** A transition that replaces one record, or why it was refused. */
+export type EpicChange =
+  | { ok: true, epic: EpicRecord }
+  | { ok: false, error: string }
+
+/** The merge gate's answer: the sub that may merge, or why it may not. */
+export type EpicMergeGate =
+  | { ok: true, sub: EpicSubRecord }
+  | { ok: false, error: string }
+
+/**
+ * The answer of a retry decision. A retry that reaches the attempt cap also
+ * returns the updated Epic, because the caller has to persist the blocked state.
+ */
+export type EpicRework =
+  | { ok: true, limitReached?: undefined, epic: EpicRecord }
+  | { ok: false, limitReached?: undefined, error: string }
+  | { ok: false, limitReached: true, error: string, epic: EpicRecord }
+
+/** Sub counts for a progress line. */
+export interface EpicProgress {
+  total: number
+  merged: number
+  failed: number
+  blocked: number
+  pending: number
+  inProgress: number
+}
+
+export const EPIC_STATES: readonly EpicState[] = ['planning', 'running', 'pr_open', 'done', 'needs_human', 'cancelled']
+export const SUB_STATES: readonly EpicSubState[] = ['pending', 'running', 'awaiting_review', 'rework', 'merged', 'abandoned', 'blocked']
 
 /** Sub Issue plan keys are short human labels ("01", "02"); they also name the dependency edges. */
 export const EPIC_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/
 export const DEFAULT_EPIC_MAX_ATTEMPTS = 3
 /** Terminal sub states: the Epic never dispatches them again. */
-export const SETTLED_SUB_STATES = ['merged', 'abandoned']
+export const SETTLED_SUB_STATES: readonly EpicSubState[] = ['merged', 'abandoned']
 
 const MAX_PLAN_SUBS = 50
 const MAX_TITLE_LENGTH = 200
 const MAX_BODY_LENGTH = 20000
 
 /** Sub states that need no further turn of their own. */
-const FAILED_SUB_STATES = ['rework', 'blocked']
+const FAILED_SUB_STATES: readonly EpicSubState[] = ['rework', 'blocked']
 /** Sub states that make an Epic request blocked, so dependents cannot run. */
-const BLOCKING_SUB_STATES = ['abandoned', 'blocked']
+const BLOCKING_SUB_STATES: readonly EpicSubState[] = ['abandoned', 'blocked']
 
 // ---------------------------------------------------------------------------
 // Planning
@@ -36,17 +127,20 @@ const BLOCKING_SUB_STATES = ['abandoned', 'blocked']
  * Validate a plan the Epic Session submitted and normalize it. Dependencies may
  * name keys defined later in the array (the plan is one list, not a stream), and
  * the graph must stay acyclic: a cycle would make every member wait forever.
+ *
+ * The input is what a tool call carried, so it is `unknown` until checked.
  */
-export function planFromInput(subs) {
+export function planFromInput(subs: unknown): EpicPlanResult {
   if (!Array.isArray(subs)) return { ok: false, error: 'a plan must be an array of sub Issues' }
-  if (subs.length === 0) return { ok: false, error: 'a plan must name at least one sub Issue' }
-  if (subs.length > MAX_PLAN_SUBS) return { ok: false, error: `a plan may hold at most ${MAX_PLAN_SUBS} sub Issues` }
+  const list: readonly unknown[] = subs
+  if (list.length === 0) return { ok: false, error: 'a plan must name at least one sub Issue' }
+  if (list.length > MAX_PLAN_SUBS) return { ok: false, error: `a plan may hold at most ${MAX_PLAN_SUBS} sub Issues` }
 
-  const order = []
-  const entries = []
-  const position = new Map()
-  for (const [index, input] of subs.entries()) {
-    if (!input || typeof input !== 'object') return { ok: false, error: `sub ${index + 1} is not an object` }
+  const order: string[] = []
+  const entries: EpicPlanEntry[] = []
+  const position = new Map<string, number>()
+  for (const [index, input] of list.entries()) {
+    if (!isRecord(input)) return { ok: false, error: `sub ${index + 1} is not an object` }
     const key = String(input.key ?? '')
     if (!EPIC_KEY_RE.test(key)) return { ok: false, error: `sub ${index + 1}: key "${key}" is not a short label of letters, digits, "-" or "_" (at most 16 characters)` }
     if (position.has(key)) return { ok: false, error: `duplicate sub key ${key}` }
@@ -57,13 +151,14 @@ export function planFromInput(subs) {
     if (body.length > MAX_BODY_LENGTH) return { ok: false, error: `sub ${key}: the body is longer than ${MAX_BODY_LENGTH} characters` }
     const raw = input.dependsOn
     if (raw !== undefined && raw !== null && !Array.isArray(raw)) return { ok: false, error: `sub ${key}: dependsOn must be an array of keys` }
+    const named: readonly unknown[] = Array.isArray(raw) ? raw : []
     position.set(key, index)
     order.push(key)
-    entries.push({ key, title, body, dependsOn: (raw ?? []).map(dep => String(dep)) })
+    entries.push({ key, title, body, dependsOn: named.map(dep => String(dep)) })
   }
 
   for (const entry of entries) {
-    const seen = new Set()
+    const seen = new Set<string>()
     for (const dep of entry.dependsOn) {
       if (dep === entry.key) return { ok: false, error: `sub ${entry.key}: a sub cannot depend on itself` }
       if (!position.has(dep)) return { ok: false, error: `sub ${entry.key}: unknown dependency ${dep}` }
@@ -71,10 +166,10 @@ export function planFromInput(subs) {
       seen.add(dep)
     }
     // Report the plan back in plan order so a reader compares it with the input.
-    entry.dependsOn = [...entry.dependsOn].sort((a, b) => position.get(a) - position.get(b))
+    entry.dependsOn = [...entry.dependsOn].sort((a, b) => (position.get(a) ?? 0) - (position.get(b) ?? 0))
   }
 
-  const depsByKey = new Map(entries.map(entry => [entry.key, entry.dependsOn]))
+  const depsByKey = new Map<string, string[]>(entries.map((entry): [string, string[]] => [entry.key, entry.dependsOn]))
   const cycle = findCycle(order, key => depsByKey.get(key) ?? [])
   if (cycle) return { ok: false, error: 'the dependency graph has a cycle: ' + cycle.join(' -> ') }
 
@@ -86,14 +181,14 @@ export function planFromInput(subs) {
  * repeated so the printed message reads as a loop), or null when the graph is
  * acyclic.
  */
-function findCycle(order, depsOf) {
+function findCycle(order: readonly string[], depsOf: (key: string) => string[]): string[] | null {
   const WHITE = 0
   const GREY = 1
   const BLACK = 2
-  const colour = new Map(order.map(key => [key, WHITE]))
-  const path = []
+  const colour = new Map<string, number>(order.map((key): [string, number] => [key, WHITE]))
+  const path: string[] = []
 
-  const visit = key => {
+  const visit = (key: string): string[] | null => {
     colour.set(key, GREY)
     path.push(key)
     for (const dep of depsOf(key)) {
@@ -123,23 +218,24 @@ function findCycle(order, depsOf) {
  * has a cycle. A dependency naming a key that is not in the list is ignored:
  * there is nothing to order it against.
  */
-export function topologicalOrder(subs) {
-  const order = []
-  const depsByKey = new Map()
-  for (const sub of Array.isArray(subs) ? subs : []) {
+export function topologicalOrder(subs: readonly EpicSubText[] | null | undefined): string[] | null {
+  const order: string[] = []
+  const depsByKey = new Map<string, string[]>()
+  const list: readonly EpicSubText[] = Array.isArray(subs) ? subs : []
+  for (const sub of list) {
     const key = keyOf(sub)
     if (depsByKey.has(key)) continue
     depsByKey.set(key, depsOf(sub))
     order.push(key)
   }
-  const emitted = new Set()
-  const out = []
+  const emitted = new Set<string>()
+  const out: string[] = []
   let progressed = true
   while (out.length < order.length && progressed) {
     progressed = false
     for (const key of order) {
       if (emitted.has(key)) continue
-      const waiting = depsByKey.get(key).some(dep => depsByKey.has(dep) && !emitted.has(dep))
+      const waiting = (depsByKey.get(key) ?? []).some(dep => depsByKey.has(dep) && !emitted.has(dep))
       if (waiting) continue
       emitted.add(key)
       out.push(key)
@@ -154,12 +250,12 @@ export function topologicalOrder(subs) {
 // ---------------------------------------------------------------------------
 
 /** The sub record of one plan key, or null. */
-export function subByKey(epic, key) {
+export function subByKey(epic: EpicRecord, key: string): EpicSubRecord | null {
   return subsOf(epic).find(sub => keyOf(sub) === String(key)) ?? null
 }
 
 /** Keys of the subs that transitively depend on `key`. */
-export function dependentsOf(epic, key) {
+export function dependentsOf(epic: EpicRecord, key: string): string[] {
   const target = String(key)
   return subsOf(epic)
     .map(keyOf)
@@ -171,25 +267,25 @@ export function dependentsOf(epic, key) {
  * while any of them is still unfinished, else 'ready'. A sub without
  * dependencies is ready.
  */
-export function depState(epic, sub) {
-  const deps = [...transitiveDeps(epic, keyOf(sub))].map(key => subByKey(epic, key)).filter(Boolean)
-  if (deps.some(dep => BLOCKING_SUB_STATES.includes(String(dep.state)))) return 'blocked'
-  if (deps.some(dep => String(dep.state) !== 'merged')) return 'waiting'
+export function depState(epic: EpicRecord, sub: EpicSubText): DependencyState {
+  const deps = [...transitiveDeps(epic, keyOf(sub))].map(key => subByKey(epic, key)).filter(dep => dep !== null)
+  if (deps.some(dep => BLOCKING_SUB_STATES.includes(dep.state))) return 'blocked'
+  if (deps.some(dep => dep.state !== 'merged')) return 'waiting'
   return 'ready'
 }
 
 /** Subs the Epic Session may start now, in plan order. */
-export function dispatchableSubs(epic) {
+export function dispatchableSubs(epic: EpicRecord): EpicSubRecord[] {
   // Only `pending` is dispatchable. `rework` means "the Epic Session must decide
   // whether to retry or abandon" and `reworkSub` is that decision: dispatching a
   // `rework` sub would both re-run it and ask for the same decision every tick.
-  return subsOf(epic).filter(sub => String(sub.state) === 'pending' && depState(epic, sub) === 'ready')
+  return subsOf(epic).filter(sub => sub.state === 'pending' && depState(epic, sub) === 'ready')
 }
 
 /** Subs that a dependency failure made unrunnable but which are not settled yet. */
-export function blockedSubs(epic) {
+export function blockedSubs(epic: EpicRecord): EpicSubRecord[] {
   return subsOf(epic).filter(sub =>
-    !SETTLED_SUB_STATES.includes(String(sub.state)) && depState(epic, sub) === 'blocked')
+    !SETTLED_SUB_STATES.includes(sub.state) && depState(epic, sub) === 'blocked')
 }
 
 // ---------------------------------------------------------------------------
@@ -197,21 +293,21 @@ export function blockedSubs(epic) {
 // ---------------------------------------------------------------------------
 
 /** True when every sub reached a terminal state (an Epic with no subs is not settled). */
-export function epicSettled(epic) {
+export function epicSettled(epic: EpicRecord): boolean {
   const subs = subsOf(epic)
-  return subs.length > 0 && subs.every(sub => SETTLED_SUB_STATES.includes(String(sub.state)))
+  return subs.length > 0 && subs.every(sub => SETTLED_SUB_STATES.includes(sub.state))
 }
 
 /** Subs whose PR waits for an Epic review, sorted by key. */
-export function pendingReviewSubs(epic) {
+export function pendingReviewSubs(epic: EpicRecord): EpicSubRecord[] {
   return subsOf(epic)
-    .filter(sub => String(sub.state) === 'awaiting_review' && hasNumber(sub.prNumber))
+    .filter(sub => sub.state === 'awaiting_review' && hasNumber(sub.prNumber))
     .sort((a, b) => keyOf(a).localeCompare(keyOf(b)))
 }
 
 /** Subs that need a decision: rework them, or abandon them. */
-export function failedSubs(epic) {
-  return subsOf(epic).filter(sub => FAILED_SUB_STATES.includes(String(sub.state)))
+export function failedSubs(epic: EpicRecord): EpicSubRecord[] {
+  return subsOf(epic).filter(sub => FAILED_SUB_STATES.includes(sub.state))
 }
 
 /**
@@ -220,7 +316,7 @@ export function failedSubs(epic) {
  * before reviewing or finishing, and 'done'/'cancelled'/'needs_human' wait for
  * an operator instead of burning turns.
  */
-export function epicTurnNeeded(epic, { activeRun = false } = {}) {
+export function epicTurnNeeded(epic: EpicRecord, { activeRun = false }: { activeRun?: boolean } = {}): EpicTurn | null {
   const state = String(epic?.state ?? '')
   if (state === 'done' || state === 'cancelled' || state === 'needs_human') return null
   if (activeRun === true) return null
@@ -240,18 +336,18 @@ export function epicTurnNeeded(epic, { activeRun = false } = {}) {
  * replan never restarts work that has already begun; a sub that has started
  * cannot be dropped at all.
  */
-export function applyPlan(epic, subs, now) {
+export function applyPlan(epic: EpicRecord, subs: unknown, now: string): EpicChange {
   const plan = planFromInput(subs)
   if (!plan.ok) return plan
-  const existing = new Map(subsOf(epic).map(sub => [keyOf(sub), sub]))
-  const planned = new Set(plan.subs.map(entry => entry.key))
+  const existing = new Map<string, EpicSubRecord>(subsOf(epic).map((sub): [string, EpicSubRecord] => [keyOf(sub), sub]))
+  const planned = new Set<string>(plan.subs.map(entry => entry.key))
   for (const [key, sub] of existing) {
     if (planned.has(key)) continue
     if (String(sub.state ?? 'pending') !== 'pending') {
       return { ok: false, error: `the plan drops sub ${key}, which has already started` }
     }
   }
-  const nextSubs = plan.subs.map(entry => {
+  const nextSubs = plan.subs.map((entry): EpicSubRecord => {
     const previous = existing.get(entry.key)
     return previous ? carrySub(previous, entry) : { ...entry, state: 'pending', attempts: 0 }
   })
@@ -259,17 +355,23 @@ export function applyPlan(epic, subs, now) {
 }
 
 /** Fields of a started sub that a replan must not lose. */
-const CARRIED_SUB_FIELDS = ['subId', 'ticketId', 'number', 'runId', 'prNumber', 'prUrl', 'headSha', 'review', 'error', 'note']
+const CARRIED_SUB_FIELDS = ['subId', 'ticketId', 'number', 'runId', 'prNumber', 'prUrl', 'headSha', 'review', 'error', 'note'] as const
 
 /** Keep a started sub's live fields while taking its text and edges from the new plan. */
-function carrySub(previous, entry) {
-  const carried = { ...entry, state: String(previous.state ?? 'pending'), attempts: Number(previous.attempts ?? 0) }
+function carrySub(previous: EpicSubRecord, entry: EpicPlanEntry): EpicSubRecord {
+  // The live fields are copied by name rather than one by one, so the record is
+  // assembled as a plain object and the last step states the stored shape.
+  const carried: Record<string, unknown> = { ...entry, state: String(previous.state ?? 'pending'), attempts: Number(previous.attempts ?? 0) }
   for (const name of CARRIED_SUB_FIELDS) if (previous[name] !== undefined) carried[name] = previous[name]
-  return carried
+  return carried as EpicSubRecord
 }
 
 /** Record that the sub's Run started, with the Ticket and Issue it works on. */
-export function applySubRun(epic, key, { runId, ticketId, number, now } = {}) {
+export function applySubRun(
+  epic: EpicRecord,
+  key: string,
+  { runId, ticketId, number, now }: { runId?: string, ticketId?: string, number?: PlatformNumber, now: string },
+): EpicRecord {
   return withSub(epic, key, sub => ({
     ...sub,
     state: 'running',
@@ -284,7 +386,13 @@ export function applySubRun(epic, key, { runId, ticketId, number, now } = {}) {
  * number; anything else leaves the sub in rework for the Epic Session to judge
  * (`reworkSub` owns the attempt cap).
  */
-export function applySubResult(epic, key, { status, prNumber, prUrl, headSha, error, now } = {}) {
+export function applySubResult(
+  epic: EpicRecord,
+  key: string,
+  {
+    status, prNumber, prUrl, headSha, error, now,
+  }: { status?: string, prNumber?: PlatformNumber, prUrl?: string, headSha?: string, error?: string, now: string },
+): EpicRecord {
   const text = String(status ?? '')
   const opened = text === 'succeeded' && hasNumber(prNumber)
   return withSub(epic, key, sub => opened
@@ -308,7 +416,11 @@ export function applySubResult(epic, key, { status, prNumber, prUrl, headSha, er
  * Record a review verdict. A verdict bound to an older head is refused: applying
  * it would approve code nobody read.
  */
-export function applyReview(epic, key, { verdict, headSha, summary, now } = {}) {
+export function applyReview(
+  epic: EpicRecord,
+  key: string,
+  { verdict, headSha, summary, now }: { verdict?: string, headSha?: string, summary?: string, now: string },
+): EpicChange {
   const sub = subByKey(epic, key)
   if (!sub) return { ok: false, error: `unknown sub ${key}` }
   if (String(sub.state) !== 'awaiting_review') return { ok: false, error: `sub ${key} is not awaiting review` }
@@ -333,7 +445,11 @@ export function applyReview(epic, key, { verdict, headSha, summary, now } = {}) 
  * merge is the one merge the plugin's own flow performs; the Epic's final PR is
  * still left to a human.
  */
-export function canMergeSub(epic, key, { ready, headSha } = {}) {
+export function canMergeSub(
+  epic: EpicRecord,
+  key: string,
+  { ready, headSha }: { ready?: boolean, headSha?: string | null } = {},
+): EpicMergeGate {
   const sub = subByKey(epic, key)
   if (!sub) return { ok: false, error: `unknown sub ${key}` }
   if (String(sub.state) !== 'awaiting_review') return { ok: false, error: `sub ${key} is not awaiting review` }
@@ -359,14 +475,18 @@ export function canMergeSub(epic, key, { ready, headSha } = {}) {
  * `limitReached` (ADR 0036 §12), otherwise every tick would request the same
  * undecidable turn.
  */
-export function reworkSub(epic, key, { reason, maxAttempts = DEFAULT_EPIC_MAX_ATTEMPTS, now } = {}) {
+export function reworkSub(
+  epic: EpicRecord,
+  key: string,
+  { reason, maxAttempts = DEFAULT_EPIC_MAX_ATTEMPTS, now }: { reason?: string, maxAttempts?: number, now: string },
+): EpicRework {
   const sub = subByKey(epic, key)
   if (!sub) return { ok: false, error: `unknown sub ${key}` }
   const limit = Number(maxAttempts ?? DEFAULT_EPIC_MAX_ATTEMPTS)
   const attempts = Number(sub.attempts ?? 0) + 1
   const overLimit = attempts >= limit
   const worked = withSub(epic, key, current => ({
-    ...without(current, 'review', 'error'),
+    ...without(current, 'review'),
     attempts,
     state: overLimit ? 'blocked' : 'pending',
     note: String(reason ?? ''),
@@ -377,18 +497,30 @@ export function reworkSub(epic, key, { reason, maxAttempts = DEFAULT_EPIC_MAX_AT
 }
 
 /** Give up on one sub; everything that depends on it becomes blocked. */
-export function abandonSub(epic, key, { reason, now } = {}) {
+export function abandonSub(
+  epic: EpicRecord,
+  key: string,
+  { reason, now }: { reason?: string, now: string },
+): EpicRecord {
   const next = withSub(epic, key, sub => ({ ...sub, state: 'abandoned', note: String(reason ?? '') }), now)
   return markBlockedDependents(next, now)
 }
 
 /** Record that the sub PR was merged into the Epic branch (its dependents wake up). */
-export function markMerged(epic, key, { sha, now } = {}) {
+export function markMerged(
+  epic: EpicRecord,
+  key: string,
+  { sha, now }: { sha?: string, now: string },
+): EpicRecord {
   return withSub(epic, key, sub => ({ ...sub, state: 'merged', headSha: sha ?? sub.headSha }), now)
 }
 
 /** Record a newer sub PR head; a new push invalidates the verdict of the old one. */
-export function applySubHead(epic, key, { headSha, now } = {}) {
+export function applySubHead(
+  epic: EpicRecord,
+  key: string,
+  { headSha, now }: { headSha?: string, now: string },
+): EpicRecord {
   return withSub(epic, key, sub => {
     const next = String(headSha ?? '')
     const kept = sub.review && String(sub.review.headSha ?? '') === next ? sub.review : undefined
@@ -417,7 +549,12 @@ export function applySubHead(epic, key, { headSha, now } = {}) {
  * keeps its state. A crash, a failure or an unverified Run still needs a human,
  * because an unconfirmed external action must be looked at before a retry.
  */
-export function epicStateAfterRun(epic, { runStatus, reportStatus, interruptedBy, now } = {}) {
+export function epicStateAfterRun(
+  epic: EpicRecord,
+  {
+    runStatus, reportStatus, interruptedBy, now,
+  }: { runStatus?: string, reportStatus?: string, interruptedBy?: string, now: string },
+): EpicRecord {
   const state = String(epic?.state ?? '')
   if (state === 'done' || state === 'cancelled') return { ...epic, updatedAt: now }
   const status = String(runStatus ?? '')
@@ -437,9 +574,9 @@ export function epicStateAfterRun(epic, { runStatus, reportStatus, interruptedBy
 // ---------------------------------------------------------------------------
 
 /** Sub counts for a progress line. */
-export function epicProgress(epic) {
+export function epicProgress(epic: EpicRecord): EpicProgress {
   const subs = subsOf(epic)
-  const count = state => subs.filter(sub => String(sub.state) === state).length
+  const count = (state: string) => subs.filter(sub => String(sub.state) === state).length
   return {
     total: subs.length,
     merged: count('merged'),
@@ -451,7 +588,7 @@ export function epicProgress(epic) {
 }
 
 /** One line per sub, in plan order: state, key, Issue, title, deps, attempts and PR. */
-function subPlanLine(sub) {
+function subPlanLine(sub: EpicSubRecord): string {
   const issue = hasNumber(sub.number) ? ` #${sub.number}` : ''
   const deps = depsOf(sub).length > 0 ? depsOf(sub).join(', ') : 'none'
   const pr = hasNumber(sub.prNumber) ? `#${sub.prNumber}` : 'none'
@@ -459,7 +596,7 @@ function subPlanLine(sub) {
 }
 
 /** Markdown section describing the Epic and its subs for the Epic Session prompt. */
-export function epicPromptSection(epic, { baseBranch } = {}) {
+export function epicPromptSection(epic: EpicRecord, { baseBranch }: { baseBranch?: string } = {}): string {
   const branch = String(epic?.branch ?? '')
   const base = String(baseBranch ?? epic?.baseBranch ?? '')
   const turn = epicTurnNeeded(epic)
@@ -472,7 +609,11 @@ export function epicPromptSection(epic, { baseBranch } = {}) {
 }
 
 /** Markdown section for a sub Run: what to build, and which branch its PR targets. */
-export function subPromptSection(epic, sub, { baseBranch } = {}) {
+export function subPromptSection(
+  epic: EpicRecord,
+  sub: EpicSubText | null | undefined,
+  { baseBranch }: { baseBranch?: string } = {},
+): string {
   const branch = String(epic?.branch ?? '')
   const base = String(baseBranch ?? epic?.baseBranch ?? '')
   const key = keyOf(sub)
@@ -491,7 +632,7 @@ export function subPromptSection(epic, sub, { baseBranch } = {}) {
 }
 
 /** What one Epic turn is for, in the words the Epic Session needs. */
-export const EPIC_PROMPT_TURN_TEXT = {
+export const EPIC_PROMPT_TURN_TEXT: Record<EpicTurn, string> = {
   plan: 'Split the Epic into sub Issues and record the plan (keys, titles, bodies and dependencies) with `superagent_epic_plan`, then end the turn.',
   review: 'Review the sub pull requests listed as awaiting review, record one verdict for each with `superagent_epic_review`, and merge the passing ones with `superagent_epic_merge`.',
   decide: 'A sub failed or is blocked: rework it with `superagent_epic_sub(key, \'rework\')` or abandon it with `superagent_epic_sub(key, \'abandon\')`, naming the sub by its plan key (for example `01`).',
@@ -502,34 +643,39 @@ export const EPIC_PROMPT_TURN_TEXT = {
 // Small shared helpers
 // ---------------------------------------------------------------------------
 
-function subsOf(epic) {
+/** A value that survived a `typeof` check, as a plain field bag. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function subsOf(epic: EpicRecord): EpicSubRecord[] {
   return Array.isArray(epic?.subs) ? epic.subs : []
 }
 
-function keyOf(sub) {
+function keyOf(sub: EpicSubText | null | undefined): string {
   return String(sub?.key ?? '')
 }
 
-function depsOf(sub) {
+function depsOf(sub: EpicSubText | null | undefined): string[] {
   return Array.isArray(sub?.dependsOn) ? sub.dependsOn.map(dep => String(dep)) : []
 }
 
 /** Platform Issue and PR numbers are strings on some platforms (see ADR 0029). */
-function hasNumber(value) {
+function hasNumber(value: unknown): boolean {
   return value !== undefined && value !== null && String(value) !== ''
 }
 
 /** A cleared value must read as absent, not as an undefined field. */
-function without(object, name) {
+function without<T extends object, K extends keyof T>(object: T, ...names: K[]): Omit<T, K> {
   const copy = { ...object }
-  delete copy[name]
+  for (const name of names) Reflect.deleteProperty(copy, name)
   return copy
 }
 
 /** Every key the sub depends on, directly or through other subs. */
-function transitiveDeps(epic, key) {
+function transitiveDeps(epic: EpicRecord, key: string): Set<string> {
   const self = String(key)
-  const seen = new Set()
+  const seen = new Set<string>()
   const stack = depsOf(subByKey(epic, self))
   while (stack.length > 0) {
     const dep = String(stack.pop())
@@ -544,7 +690,12 @@ function transitiveDeps(epic, key) {
  * Copy the Epic with one sub replaced; an unknown key returns an unchanged
  * copy. `change` receives the current sub and returns its replacement.
  */
-function withSub(epic, key, change, now) {
+function withSub(
+  epic: EpicRecord,
+  key: string,
+  change: (sub: EpicSubRecord) => EpicSubRecord,
+  now: string,
+): EpicRecord {
   let found = false
   const subs = subsOf(epic).map(sub => {
     if (keyOf(sub) !== String(key)) return sub
@@ -555,9 +706,13 @@ function withSub(epic, key, change, now) {
 }
 
 /** Mark every unrunnable dependent as blocked after a sub became blocked or abandoned. */
-function markBlockedDependents(epic, now) {
+function markBlockedDependents(epic: EpicRecord, now: string): EpicRecord {
   const blocked = blockedSubs(epic)
   if (blocked.length === 0) return epic
-  const keys = new Set(blocked.map(keyOf))
-  return { ...epic, subs: subsOf(epic).map(sub => keys.has(keyOf(sub)) ? { ...sub, state: 'blocked' } : sub), updatedAt: now }
+  const keys = new Set<string>(blocked.map(keyOf))
+  return {
+    ...epic,
+    subs: subsOf(epic).map((sub): EpicSubRecord => keys.has(keyOf(sub)) ? { ...sub, state: 'blocked' } : sub),
+    updatedAt: now,
+  }
 }
