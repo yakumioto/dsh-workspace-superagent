@@ -40,13 +40,21 @@ verdict about the profile, not something a plugin may reach for by failing hard.
 
 1. **Stop is an order, not a set of independent cleanups.** `service.stop()` sets
    `stopping`, clears every timer, then `await Promise.allSettled([poller.stop(),
-   readiness.stop()])`, and only after that closes the storage domain. Nothing
-   may read or write business state between the drain and the close.
+   readiness.stop()])`, then lets the remaining background rounds finish, and
+   only after that closes the storage domain. The work this ADR governs — the
+   poller's rounds, the readiness watcher's passes and every timer round started
+   through `runInBackground` — is finished before the close, so it cannot write
+   to a domain that is already gone.
 
-2. **Both loops own their in-flight work.** `createEventPoller` keeps a `running`
+2. **Each owner drains what it started.** `createEventPoller` keeps a `running`
    map per workspace and `createReadinessWatcher` keeps its single `inFlight`
    promise; each gains `stop()`, which sets its own `stopping` flag and awaits
-   that work through `Promise.allSettled` / `.catch`.
+   that work through `Promise.allSettled` / `.catch`. `service.stop()` does the
+   same for everything else it detached: `runInBackground` registers its promise
+   in a `backgroundTasks` set, and `stop()` awaits that set before closing. That
+   covers the outbox retry, the inbound replay, the release tick, the epic tick
+   and an inbound IM message still being answered — each of them writes business
+   state after an await on a platform.
 
 3. **The drain is bounded, and the bound is a parameter.** `DRAIN_TIMEOUT_MS =
    5000`, overridable per instance (`drainTimeoutMs`), races the in-flight work.
@@ -56,15 +64,19 @@ verdict about the profile, not something a plugin may reach for by failing hard.
    see 4 and 5 — rather than prevented.
 
 4. **While stopping, a round abandons instead of guessing.** Every store read in
-   a round goes through one helper that returns a private `STORE_GONE` sentinel
-   when the poller is stopping or the domain reports `code === 'closed'`; every
-   write goes through a helper that returns `false` in the same cases. A round
-   that cannot read its state returns immediately — it never polls the platform
-   with empty `previous`/`tracked` inputs (which would derive spurious events or
-   replay a baseline), never advances the cursor, and leaves no backoff, so the
-   next start re-polls from the persisted cursor. Checks sit at the three places
-   a long await can straddle a stop: before the round, after the platform
-   request, and around each event ingest.
+   a poller or readiness round goes through one helper that returns a private
+   `STORE_GONE` sentinel when that loop is stopping or the domain reports
+   `code === 'closed'`; every write goes through a helper that returns `false` in
+   the same cases. A round that cannot read its state returns immediately — it
+   never polls the platform with empty `previous`/`tracked` inputs (which would
+   derive spurious events or replay a baseline), never advances the cursor, and
+   leaves no backoff, so the next start re-polls from the persisted cursor.
+   Checks sit at the three places a long await can straddle a stop: before the
+   round, after the platform request, and around each event ingest. The other
+   rounds take the cheaper form of the same rule: `retryOutbox` and
+   `replayPendingInbound` return at the top of their loop while `stopping`, so a
+   tick that starts during a reload writes nothing and leaves its items pending
+   for the next process.
 
 5. **A background failure is logged, never thrown.** Every timer callback and
    every detached dispatch goes through `runInBackground(label, task)`, which
@@ -84,15 +96,21 @@ verdict about the profile, not something a plugin may reach for by failing hard.
 
 ## Consequences
 
-- Saving a configuration no longer exits `dsh-web`. `npm test` covers the three
-  ways the old code failed: an in-flight round rejected during stop (poller and
-  readiness), a failed round whose domain is already closed, and a round that
-  starts after the domain closed — each asserting no rejection escapes to
-  `process.on('unhandledRejection')` and no store access happens after the close.
+- Saving a configuration no longer exits `dsh-web`. `npm test` covers the ways
+  the old code failed: an in-flight round rejected during stop (poller and
+  readiness), a failed round whose domain is already closed, a round that starts
+  after the domain closed, and an IM message still being answered — each
+  asserting no rejection escapes to `process.on('unhandledRejection')` and no
+  store access happens after the close.
 - The 5 s bound means a broken platform can still outlive the drain. What it
-  cannot do is write: `stopping` is set before the drain, so a round that returns
-  late finds every read and write inert. A round abandoned this way loses its
-  batch — the next start polls from the persisted cursor and re-derives it.
+  cannot do is continue as if nothing happened: `stopping` is set before the
+  drain, so the poller and readiness rounds abandon at their next guard, and the
+  outbox, replay and release ticks stop before their next item. A round that
+  straddles the bound — one platform request still open when the bound expires —
+  may still attempt its own follow-up write and fail against the closed domain;
+  that failure is logged by `runInBackground`, and the work it left undone stays
+  where the store had it (a pending receipt, an open release task, an unadvanced
+  cursor), so the next process repeats it rather than losing it.
 - A round that fails while stopping no longer records backoff, by design: a
   reload is not the platform's fault, and writing a 15-minute `skipUntil` because
   the domain closed mid-flight would stall the workspace after every save.
@@ -103,3 +121,7 @@ verdict about the profile, not something a plugin may reach for by failing hard.
 - The plugin never asks for a process restart. A reload is in-process by
   contract; a whole-process restart happens only when the host itself reports
   `restart-required`, and that is the host's call.
+- Detaching a task is no longer enough to escape the drain: `runInBackground`
+  keeps the promise, so a round it starts is waited for. The one case left out
+  deliberately is a Session turn — it is cancelled and waited for by the session
+  lifecycle of decision 6, not by this drain.
