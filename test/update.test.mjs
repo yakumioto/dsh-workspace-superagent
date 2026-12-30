@@ -5,7 +5,7 @@ import {
   headFromLsRemote, commitFromLock, versionFromLock, parseSource, createPluginUpdater,
   versionFromPackageJson, versionTagsFromList, latestFromRegistry, registryMetadataUrl,
   defaultDshCommand,
-} from '../lib/update.js'
+} from '../src/host/update.ts'
 
 const LOCK = `
 lockfileVersion: '9.0'

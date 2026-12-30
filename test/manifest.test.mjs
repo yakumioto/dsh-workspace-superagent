@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import semver from 'semver'
-import { PACKAGE_NAME } from '../lib/update.js'
+import { PACKAGE_NAME } from '../src/host/update.ts'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = (name) => readFileSync(join(root, name), 'utf8')

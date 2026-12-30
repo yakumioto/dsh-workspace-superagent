@@ -10,7 +10,7 @@
 //   PR_BASE_SHA  base commit of the pull request (optional)
 //   PR_HEAD_SHA  head commit of the pull request (optional)
 import { execFileSync } from 'node:child_process'
-import { CONVENTIONAL_TYPES, validateConventionalCommit } from '../../lib/core/conventional-commit.js'
+import { CONVENTIONAL_TYPES, validateConventionalCommit } from '../../src/host/core/conventional-commit.ts'
 
 function report(label, subject) {
   const result = validateConventionalCommit(subject)

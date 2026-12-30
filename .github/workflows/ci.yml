@@ -18,6 +18,11 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      # The source is TypeScript now: typecheck the whole `src` tree (including
+      # the client), then emit `lib/` — the tests import the TypeScript sources
+      # directly, but the build must still succeed on its own.
+      - run: npm run typecheck
+      - run: npm run build
       # The version check compares package.json/package-lock.json and, on a
       # release/vX.Y.Z PR, requires both to equal the version in the branch name.
       - run: npm run version:check

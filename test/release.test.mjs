@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRepo } from '../lib/store/repo.js'
-import { createService } from '../lib/core/service.js'
+import { createRepo } from '../src/host/store/repo.ts'
+import { createService } from '../src/host/core/service.ts'
 import {
   parseVersion, normalizeVersion, formatTag, compareVersions, isValidVersion, releaseNotes,
   bumpVersion, latestTaggedVersion, latestVersionTag, releaseBranchFor, isReleaseVersionBranch,
   targetVersionFromReleaseBranch, parseConventionalCommit, bumpFromCommit, bumpFromCommits,
   createReleaseManager, isReleaseTaskInFlight, isReleaseTaskOpen, NO_TAG_BASELINE,
   extractReleaseNotes, RELEASE_NOTES_START_MARKER, RELEASE_NOTES_END_MARKER,
-} from '../lib/core/release.js'
+} from '../src/host/release/release.ts'
 
 function memoryDomain() {
   const tables = new Map()
@@ -807,7 +807,7 @@ test('service integration: confirm in IM computes and freezes the target, seeds 
 })
 
 test('service integration: an obsolete releaseWindowMs setting is dropped by the admin draft normalizer', async () => {
-  const { normalizeDraft } = await import('../lib/admin.js')
+  const { normalizeDraft } = await import('../src/host/admin.ts')
   const result = normalizeDraft(
     { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', releaseWindowMs: 600000 }] },
     { workspaces: [] },

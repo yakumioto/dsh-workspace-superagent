@@ -5,10 +5,10 @@
 // then close the storage domain) and the failure path of that round.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createEventPoller } from '../lib/core/poller.js'
-import { createReadinessWatcher } from '../lib/core/processed.js'
-import { createRepo } from '../lib/store/repo.js'
-import { createService } from '../lib/core/service.js'
+import { createEventPoller } from '../src/host/core/poller.ts'
+import { createReadinessWatcher } from '../src/host/core/processed.ts'
+import { createRepo } from '../src/host/store/repo.ts'
+import { createService } from '../src/host/core/service.ts'
 
 const binding = {
   workspaceId: 'w1', workspacePath: '/tmp/w1', enabled: true, createdAt: 't',

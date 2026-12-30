@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createAdmin, createAdminRpc, normalizeDraft, registerAdminChannel, revisionOf } from '../lib/admin.js'
-import { Config } from '../lib/config.js'
-import { DEFAULT_PROMPTS } from '../lib/core/worker-prompt.js'
-import { DEFAULT_SESSION_TIMEOUT_MS } from '../lib/core/session-lifecycle.js'
-import { WORKSPACE_POLICY_DEFAULTS, mergeWorkspacePolicy } from '../lib/core/runtime-config.js'
+import { createAdmin, createAdminRpc, normalizeDraft, registerAdminChannel, revisionOf } from '../src/host/admin.ts'
+import { Config } from '../src/config.ts'
+import { DEFAULT_PROMPTS } from '../src/host/core/worker-prompt.ts'
+import { DEFAULT_SESSION_TIMEOUT_MS } from '../src/host/core/session-lifecycle.ts'
+import { WORKSPACE_POLICY_DEFAULTS, mergeWorkspacePolicy } from '../src/host/core/runtime-config.ts'
 
 const baseConfig = {
   pollIntervalMs: 60000,

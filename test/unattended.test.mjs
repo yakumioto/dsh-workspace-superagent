@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSessionRegistry } from '../lib/core/session-registry.js'
+import { createSessionRegistry } from '../src/host/core/session-registry.ts'
 import {
   createUnattendedAnswerer, answerUnattendedQuestions, UNATTENDED_QUESTION_REPLY,
-} from '../lib/core/unattended.js'
+} from '../src/host/core/unattended.ts'
 
 const binding = { workspaceId: 'w1', workspacePath: '/repo', project: { repository: 'o/r' } }
 

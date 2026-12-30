@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import Schema from '@deepseek-ai/schemastery'
-import { Config } from '../lib/config.js'
+import { Config } from '../src/config.ts'
 import {
   VOLATILE_CONFIG_KEYS,
   WORKSPACE_POLICY_DEFAULTS,
@@ -10,8 +10,8 @@ import {
   isVolatileRef,
   mergeWorkspacePolicy,
   readLive,
-} from '../lib/core/runtime-config.js'
-import { DEFAULT_SESSION_TIMEOUT_MS } from '../lib/core/session-lifecycle.js'
+} from '../src/host/core/runtime-config.ts'
+import { DEFAULT_SESSION_TIMEOUT_MS } from '../src/host/core/session-lifecycle.ts'
 
 // A resolved plugin config: the Loader hands a volatile field over as a stable
 // reference it commits in place, which is exactly what `Schema.resolve` builds,

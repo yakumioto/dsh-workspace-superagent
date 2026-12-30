@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { evaluateAdmission, stateAfterEvent, afterRunEnd, isNewerVersion } from '../lib/core/ticket-logic.js'
-import { normalizeDingtalkFrame } from '../lib/im/dingtalk.js'
-import { authorizationTarget, isAuthorizedByGrants } from '../lib/im/types.js'
-import { redact } from '../lib/util/redact.js'
+import { evaluateAdmission, stateAfterEvent, afterRunEnd, isNewerVersion } from '../src/host/core/ticket-logic.ts'
+import { normalizeDingtalkFrame } from '../src/host/im/dingtalk.ts'
+import { authorizationTarget, isAuthorizedByGrants } from '../src/host/im/types.ts'
+import { redact } from '../src/host/util/redact.ts'
 
 const policy = { triggerLabels: ['ready-for-agent'], allowedIdentities: [], maxConcurrency: 2, retryLimit: 3 }
 const issueTicket = { ticketId: 't1', objectType: 'issue', number: 42, repository: 'o/r', state: 'pending', labels: [] }
@@ -248,7 +248,7 @@ test('afterRunEnd: a planned plugin stop says it will resume; a crash still asks
 // ---- External Issue triage + approval ------------------------------------
 
 test('admission: an external Issue is only admitted as a triage run; trusted creators go straight to work', async () => {
-  const { needsIssueApproval, failureCount } = await import('../lib/core/ticket-logic.js')
+  const { needsIssueApproval, failureCount } = await import('../src/host/core/ticket-logic.ts')
   const external = { ...issueTicket, source: { kind: 'external', actor: 'eve' } }
   assert.equal(needsIssueApproval(external, policy), true)
   const decision = evaluateAdmission({ ticket: external, event: labelEvent, policy })
@@ -327,7 +327,7 @@ test('afterRunEnd: a finished triage Run moves the Issue to awaiting_approval; a
 })
 
 test('state transition: reopening a rejected or awaiting_approval Issue returns it to pending and clears the wait', async () => {
-  const { stateAfterEvent } = await import('../lib/core/ticket-logic.js')
+  const { stateAfterEvent } = await import('../src/host/core/ticket-logic.ts')
   for (const state of ['rejected', 'awaiting_approval']) {
     const reopened = stateAfterEvent({ ...issueTicket, state, externalState: 'open', waitReason: 'x' }, { kind: 'issue_reopened', objectType: 'issue' })
     assert.equal(reopened.state, 'pending')

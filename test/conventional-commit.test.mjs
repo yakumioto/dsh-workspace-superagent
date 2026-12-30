@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { validateConventionalCommit, isConventionalCommit, CONVENTIONAL_TYPES } from '../lib/core/conventional-commit.js'
+import { validateConventionalCommit, isConventionalCommit, CONVENTIONAL_TYPES } from '../src/host/core/conventional-commit.ts'
 
 const execFileAsync = promisify(execFile)
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -48,7 +48,8 @@ test('conventional commits: invalid headers are rejected with a reason', () => {
 async function makeFixture() {
   const root = await mkdtemp(join(tmpdir(), 'wsa-commits-check-'))
   await mkdir(join(root, '.github'), { recursive: true })
-  await cp(join(repoRoot, 'lib/core/conventional-commit.js'), join(root, 'lib/core/conventional-commit.js'))
+  await mkdir(join(root, 'src/host/core'), { recursive: true })
+  await cp(join(repoRoot, 'src/host/core/conventional-commit.ts'), join(root, 'src/host/core/conventional-commit.ts'))
   await cp(join(repoRoot, '.github/scripts'), join(root, '.github/scripts'), { recursive: true })
   await git(root, 'init', '-q', '-b', 'main')
   await git(root, 'config', 'user.email', 'test@example.com')

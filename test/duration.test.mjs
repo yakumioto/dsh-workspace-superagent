@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { formatDuration, parseDuration } from '../lib/util/duration.js'
+import { formatDuration, parseDuration } from '../src/host/util/duration.ts'
 
 test('parseDuration accepts each supported unit and a plain millisecond number', () => {
   assert.equal(parseDuration('500ms'), 500)
@@ -62,7 +62,7 @@ test('formatDuration does not mangle values that are not non-negative safe integ
   assert.equal(formatDuration(Number.NaN), 'NaN')
 })
 
-test('the browser copy in client.js parses and formats exactly like lib/util/duration.js', () => {
+test('the browser copy in client.js parses and formats exactly like src/shared/duration.ts', () => {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   const block = source.slice(source.indexOf('// BEGIN duration helpers'), source.indexOf('// END duration helpers'))
   assert.ok(block.length > 0, 'client.js holds the marked duration helper block')

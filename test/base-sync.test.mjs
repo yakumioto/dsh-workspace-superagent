@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createCommandRunner } from '../lib/util/command.js'
-import { createWorktreeManager } from '../lib/core/worktrees.js'
-import { createRepo } from '../lib/store/repo.js'
-import { createService } from '../lib/core/service.js'
+import { createCommandRunner } from '../src/host/util/command.ts'
+import { createWorktreeManager } from '../src/host/core/worktrees.ts'
+import { createRepo } from '../src/host/store/repo.ts'
+import { createService } from '../src/host/core/service.ts'
 
 const baseRun = createCommandRunner({ get: () => undefined }, process.cwd())
 

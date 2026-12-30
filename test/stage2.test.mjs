@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { matchPrIntent, hasUnresolvedPrIntent, issueRefsInPr } from '../lib/core/provenance.js'
-import { evaluateAdmission, afterRunEnd, failureCount, isFailureRun, isNewerVersion, isOlderVersion } from '../lib/core/ticket-logic.js'
-import { createRepo } from '../lib/store/repo.js'
-import { createRouter } from '../lib/core/router.js'
-import { CONFLICT_EVENT_KIND } from '../lib/core/readiness.js'
-import { createWorktreeManager } from '../lib/core/worktrees.js'
+import { matchPrIntent, hasUnresolvedPrIntent, issueRefsInPr } from '../src/host/core/provenance.ts'
+import { evaluateAdmission, afterRunEnd, failureCount, isFailureRun, isNewerVersion, isOlderVersion } from '../src/host/core/ticket-logic.ts'
+import { createRepo } from '../src/host/store/repo.ts'
+import { createRouter } from '../src/host/core/router.ts'
+import { CONFLICT_EVENT_KIND } from '../src/host/core/readiness.ts'
+import { createWorktreeManager } from '../src/host/core/worktrees.ts'
 
 function memoryDomain() {
   const tables = new Map()
