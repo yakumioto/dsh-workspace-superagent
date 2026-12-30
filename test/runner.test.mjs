@@ -156,8 +156,8 @@ async function harness({
   }
   const worktreeCalls = []
   const worktrees = {
-    ensure: async (binding_, ticket_, branch, baseCommit) => {
-      worktreeCalls.push({ branch, ticketId: ticket_?.ticketId, baseCommit })
+    ensure: async (binding_, ticket_, branch, baseCommit, options = {}) => {
+      worktreeCalls.push({ branch, ticketId: ticket_?.ticketId, baseCommit, options })
       return {
       worktreeId: 'w1|agent/issue-1', path: '/repo/.worktrees/issue-1',
       baseCommit: baseSync?.commit ?? 'base-1',
@@ -1160,4 +1160,91 @@ test('runner: a work Run on a closed PR ticket is not asked for a PR, and non-su
   const waiting = await harness({ purpose: 'work', report: { status: 'waiting', summary: 'need info' }, forgeExtra: { async findPrForBranch() { return [] } } })
   assert.equal(await waiting.runner.execute(waiting.run.runId), 'unverified')
   assert.equal(waiting.repo.runOf('run-1').error, undefined, 'a waiting report is not a PR failure')
+})
+
+// ---- issue #215: Epic turns and sub Runs ----
+
+/** An Epic record for the harness's issue Ticket, plus the given subs. */
+function epicRecord({ subs = [], sessionId = '', state = 'running' } = {}) {
+  return {
+    epicId: 'e1', workspaceId: 'w1', ticketId: 'w1|o/r|issue|1', number: 1,
+    repository: 'o/r', branch: 'agent/issue-1', baseBranch: 'main',
+    state, sessionId, subs, createdAt: 't', updatedAt: 't',
+  }
+}
+
+test('runner: an Epic turn works on the Epic branch, keeps one Session and uses the epic prompt', async () => {
+  const h = await harness({ purpose: 'epic' })
+  // The scheduling pass does not set a branch: the Epic record owns it.
+  await h.repo.runs.put('run-1', { ...h.repo.runs.get('run-1'), branch: undefined })
+  await h.repo.epics.put('w1|w1|o/r|issue|1', epicRecord({ state: 'planning' }))
+  const status = await h.runner.execute('run-1')
+  assert.equal(status, 'succeeded')
+  const prompt = h.deliveredPrompts[0]
+  assert.match(prompt, /## Epic/)
+  assert.match(prompt, /Epic Issue: #1 on branch `agent\/issue-1`/)
+  assert.match(prompt, /- next: /)
+  // The branch and worktree came from the Epic record, not from the Issue ticket.
+  assert.equal(h.worktreeCalls[0].branch, 'agent/issue-1')
+  // The first turn mints the Session and the Epic stores it.
+  const stored = h.repo.epics.get('w1|w1|o/r|issue|1')
+  assert.equal(stored.sessionId, h.delivered[0])
+  assert.equal(h.workerTitles[0].title, `Epic · #1 · Fix · ${shortHash('run-1', 4)}`)
+})
+
+test('runner: a later Epic turn resumes the Session the Epic stored', async () => {
+  const h = await harness({ purpose: 'epic', holdTurn: true })
+  await h.repo.epics.put('w1|w1|o/r|issue|1', epicRecord({ sessionId: 'epic-session-1' }))
+  const started = h.runner.execute('run-1')
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  assert.equal(h.delivered[0], 'epic-session-1')
+  assert.equal(h.repo.epics.get('w1|w1|o/r|issue|1').sessionId, 'epic-session-1')
+  h.ctx.emit('session/event', { id: 'epic-session-1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await started
+})
+
+test('runner: a sub Run cuts its branch from the Epic branch and carries the sub section', async () => {
+  const sub = {
+    subId: 'sub-01', key: '01', ticketId: 'w1|o/r|issue|1', number: 1,
+    title: 'Extract the store', body: '', dependsOn: [], state: 'running', attempts: 0,
+  }
+  const h = await harness({ purpose: 'work', holdTurn: true, forgeExtra: {
+    async findPrForBranch() { return [{ number: 12, url: 'u12', state: 'open', headRefName: 'agent/issue-1' }] },
+  } })
+  await h.repo.epics.put('w1|w1|o/r|issue|215', epicRecord({ subs: [sub] }))
+  const started = h.runner.execute('run-1')
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  assert.match(h.deliveredPrompts[0], /Epic branch/)
+  // The sub branch is cut from the Epic branch instead of the project base.
+  assert.deepEqual(h.worktreeCalls[0].options, { baseBranch: 'agent/issue-1' })
+  h.ctx.emit('session/event', { id: h.delivered[0] }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await started
+})
+
+test('runner: a sub Run may only open its pull request against the Epic branch', async () => {
+  const sub = {
+    subId: 'sub-01', key: '01', ticketId: 'w1|o/r|issue|1', number: 1,
+    title: 'Extract the store', body: '', dependsOn: [], state: 'running', attempts: 0,
+  }
+  const created = []
+  const h = await harness({ purpose: 'work', holdTurn: true, forgeExtra: {
+    async findPrForBranch() { return [] },
+    async createPr(_repo, args) { created.push(args); return { number: 78, url: 'u78' } },
+  } })
+  await h.repo.epics.put('w1|w1|o/r|issue|215', epicRecord({ subs: [sub] }))
+  await h.repo.worktrees.put('w1|agent/issue-1', { worktreeId: 'w1|agent/issue-1', workspaceId: 'w1', path: '/repo/.worktrees/issue-1', branch: 'agent/issue-1', state: 'active' })
+  const started = h.runner.execute('run-1')
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  const sessionId = h.delivered[0]
+  await assert.rejects(
+    () => h.runner.createPrFromWorker(sessionId, { title: 'feat: add it', body: 'B', base: 'main' }),
+    /must target the Epic branch agent\/issue-1, not main/,
+  )
+  assert.equal(created.length, 0, 'no PR is opened against the wrong base')
+  // Without an explicit base the plugin targets the Epic branch itself.
+  await h.runner.createPrFromWorker(sessionId, { title: 'feat: add it', body: 'B' })
+  assert.equal(created.length, 1)
+  assert.equal(created[0].base, 'agent/issue-1')
+  h.ctx.emit('session/event', { id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await started
 })

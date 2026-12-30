@@ -1082,3 +1082,125 @@ test('admin status builds the Issue link with the host scheme and subpath', asyn
   const result = await admin.handle('status', {})
   assert.equal(result.value.awaitingApproval[0].url, 'http://x/gitlab/g/p/-/issues/3')
 })
+
+test('admin status lists no Epics when the workspace has none', async () => {
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: { allBindings: () => [], activeRuns: () => [], queuedRuns: () => [], allEpics: () => [] },
+    }),
+  })
+  const result = await admin.handle('status', {})
+  assert.deepEqual(result.value.epics, [])
+})
+
+test('admin status reports one Epic with its subs, Issue link and PR facts', async () => {
+  const ticket = {
+    ticketId: 'w1|o/r|issue|7', workspaceId: 'w1', objectType: 'issue', number: 7, repository: 'o/r',
+    title: 'Split the login flow', state: 'tracking', labels: [], links: [],
+  }
+  const epic = {
+    epicId: 'w1|w1|o/r|issue|7',
+    workspaceId: 'w1',
+    ticketId: 'w1|o/r|issue|7',
+    number: 7,
+    repository: 'o/r',
+    branch: 'agent/issue-7',
+    baseBranch: 'main',
+    state: 'running',
+    sessionId: 's1',
+    subs: [
+      {
+        subId: 'w1|w1|o/r|issue|7|01', key: '01', ticketId: 'w1|o/r|issue|11', number: 11,
+        title: 'Extract the session store', body: 'b', dependsOn: [], state: 'merged', attempts: 1,
+        prNumber: 21, prUrl: 'https://github.com/o/r/pull/21', headSha: 'a1',
+      },
+      {
+        subId: 'w1|w1|o/r|issue|7|02', key: '02', ticketId: 'w1|o/r|issue|12', number: 12,
+        title: 'Add the cookie adapter', body: 'b', dependsOn: ['01'], state: 'awaiting_review', attempts: 2,
+        prNumber: 22, prUrl: 'https://github.com/o/r/pull/22', headSha: 'a2',
+      },
+      {
+        subId: 'w1|w1|o/r|issue|7|03', key: '03',
+        title: 'Cover the migration', body: 'b', dependsOn: ['02'], state: 'pending', attempts: 0,
+      },
+    ],
+    createdAt: 't', updatedAt: 't',
+  }
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 1, queuedRuns: 0 }),
+      repo: {
+        allBindings: () => [{ workspaceId: 'w1', workspacePath: '/tmp/w1', project: { forge: 'github', host: 'github.com', repository: 'o/r' } }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+        allEpics: () => [epic],
+        tickets: { get: id => (id === ticket.ticketId ? ticket : undefined) },
+      },
+    }),
+  })
+  const result = await admin.handle('status', {})
+  assert.equal(result.value.epics.length, 1)
+  const [row] = result.value.epics
+  assert.equal(row.epicId, epic.epicId)
+  assert.equal(row.title, 'Split the login flow')
+  assert.equal(row.state, 'running')
+  assert.equal(row.branch, 'agent/issue-7')
+  assert.equal(row.baseBranch, 'main')
+  assert.equal(row.url, 'https://github.com/o/r/issues/7')
+  assert.equal(row.prNumber, null, 'an Epic without its own PR reports null')
+  assert.equal(row.prUrl, '')
+  assert.deepEqual(row.subs.map(sub => [sub.key, sub.state, sub.dependsOn, sub.attempts]), [
+    ['01', 'merged', [], 1],
+    ['02', 'awaiting_review', ['01'], 2],
+    ['03', 'pending', ['02'], 0],
+  ])
+  assert.equal(row.subs[0].prNumber, 21)
+  assert.equal(row.subs[0].prUrl, 'https://github.com/o/r/pull/21')
+  assert.equal(row.subs[0].number, 11)
+  assert.equal(row.subs[2].number, null, 'a sub without a Ticket yet reports null')
+  assert.equal(row.subs[2].prNumber, null)
+})
+
+test('admin status sorts settled Epics below the live ones and tolerates a missing binding', async () => {
+  const epic = (number, state) => ({
+    epicId: `w1|w1|o/r|issue|${number}`,
+    workspaceId: number === 3 ? 'w2' : 'w1',
+    ticketId: `w${number}|o/r|issue|${number}`,
+    number,
+    repository: 'o/r',
+    branch: `agent/issue-${number}`,
+    baseBranch: 'main',
+    state,
+    sessionId: `s${number}`,
+    subs: [],
+    createdAt: 't', updatedAt: 't',
+  })
+  // A done Epic comes first in the repo's own order, so only the sort can move it.
+  const epics = [epic(1, 'done'), epic(2, 'running'), epic(3, 'needs_human'), epic(4, 'cancelled'), epic(5, 'planning')]
+  const { admin } = makeAdmin({
+    service: () => ({
+      status: () => ({ bots: [], activeRuns: 0, queuedRuns: 0 }),
+      repo: {
+        // Workspace w2 has no binding at all: the row is still listed, with no URL.
+        allBindings: () => [{ workspaceId: 'w1', project: { forge: 'github', host: 'github.com', repository: 'o/r' } }],
+        activeRuns: () => [],
+        queuedRuns: () => [],
+        allEpics: () => epics,
+        tickets: { get: id => ({ ticketId: id, title: `Issue ${id}`, number: 1, repository: 'o/r' }) },
+      },
+    }),
+  })
+  const result = await admin.handle('status', {})
+  assert.deepEqual(result.value.epics.map(row => [row.number, row.state]), [
+    [2, 'running'], [3, 'needs_human'], [5, 'planning'], [1, 'done'], [4, 'cancelled'],
+  ])
+  assert.equal(result.value.epics[0].url, 'https://github.com/o/r/issues/1')
+  assert.equal(result.value.epics[1].url, '', 'an Epic in an unbound workspace has no Issue link')
+})
+
+test('admin status keeps working when the repo has no Epic accessor', async () => {
+  const { admin } = makeAdmin()
+  const result = await admin.handle('status', {})
+  assert.deepEqual(result.value.epics, [])
+})

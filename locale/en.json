@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Workspace SuperAgent",
-    "description": "Development assistant per DSH workspace: each IM conversation reuses one long-lived Session, GitHub events trigger fresh Sessions that open pull requests, and a human always merges."
+    "description": "Development assistant per DSH workspace: each IM conversation reuses one long-lived Session and GitHub events trigger fresh Sessions that open pull requests; an Issue can be split into sub Issues that its Epic Session reviews and merges into the Epic branch, and merging into the base branch is always left to a human."
   }
 }

@@ -4,7 +4,10 @@ Date: 2026-12-19 · Status: accepted · Stage: 2 (external PR review, events, re
 Amended by: ADR 0012 (transient Sessions), ADR 0018 (worktree lifecycle ends),
 issue #146 (2026-12-25: a planned plugin stop is not a crash — its interrupted Run
 resumes automatically after side-effect reconciliation; `needs_human` has recovery
-entry via operator requeue or an Issue comment/reopen)
+entry via operator requeue or an Issue comment/reopen), ADR 0036 (2026-12-30: an
+Epic Session merges its own sub PRs into the Epic integration branch with
+`ForgePort.mergePr`, so an observed merge is no longer the only way a branch
+reaches its end — a base branch is still never merged by the plugin)
 
 ## Context
 
@@ -24,6 +27,6 @@ Stage 1 ran one internal flow end to end. Stage 2 adds requirement §8 stage 3: 
 ## Consequences
 
 - External PRs are tracked and reviewed but can never be written to; only `superagent_comment` is allowed.
-- The plugin never merges; an observed merge/close event is the only trigger for reclamation.
+- The plugin never merges into a base branch; an observed merge/close event is the only trigger for reclamation, except a sub PR the plugin itself merged into its Epic integration branch (ADR 0036).
 - Review runs are pinned to a commit; force-pushes before completion make the review `unverified`.
 - Stage 3 can add GitLab/Gitea adapters behind the same ForgePort without touching the core model.

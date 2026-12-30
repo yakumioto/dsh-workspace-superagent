@@ -6,7 +6,7 @@
 
 **微信或钉钉里报个 bug，AI 改好后把 PR 链接发回原聊天。**
 
-Workspace SuperAgent 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/DeepSeek-Harness) 插件。AI 负责改代码、跑测试、提交改动（PR）。**默认由你决定是否合并。**
+Workspace SuperAgent 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/DeepSeek-Harness) 插件。AI 负责改代码、跑测试、提交改动（PR）。**合入主干分支始终由你决定。**
 
 ## 从 npm 安装
 
@@ -37,6 +37,7 @@ AI 会把后续修改补到原来的 PR 里。你可以对照前后的变化，�
 ## 还可以怎么用？
 
 - **多件事分开做。** 修保存按钮的同时，也可以让 AI 给搜索页加筛选条件。每个任务有自己的工作目录，改动分开看。
+- **大任务可以拆开做。** 一个任务要改的地方太多时，AI 会把它拆成多个子任务（Epic）：子任务按依赖关系并行推进，每个子任务的改动先由 AI 评审，通过后合入同一条集成分支，最后合成一份 PR 交给你合并。
 - **跟进后续变化。** 如果自动检查没通过，或其他人先合并了代码，插件会安排 AI 尝试修复或同步最新代码，再跑检查。
 - **可以跳过聊天这一步。** 直接在 GitHub、GitLab、Gitea 或 Gitee 上新建任务也可以，不必接入聊天机器人。
 

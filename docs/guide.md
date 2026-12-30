@@ -6,7 +6,7 @@
 
 将 DSH 工作区绑定到 Git 仓库与 IM 机器人，把消息转为 Issue、Run 和待人工评审的 Pull Request。
 
-这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.3.0-rc.1 <0.5.0-0`（当前开发与运行宿主为 0.4.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每个 IM 对话（工作区 × 机器人 × 会话）长期复用一个 Session，每条消息恢复它、本轮结束后只销毁 Agent；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合并始终由人完成。
+这是面向 DeepSeek Harness（DSH）的每工作区开发助手，支持 `engines.dsh` 声明的宿主版本 `>=0.3.0-rc.1 <0.5.0-0`（当前开发与运行宿主为 0.4.0-rc.1）。一个 DSH 工作区对应一个 Git 项目：每个 IM 对话（工作区 × 机器人 × 会话）长期复用一个 Session，每条消息恢复它、本轮结束后只销毁 Agent；满足准入策略的 Git Issue 事件触发开发 Run，Worker 在插件管理的 worktree 中工作并创建 Pull Request。内部 PR 打开期间，同一分支上的后续开发优先恢复原会话。插件只保留 Session 一个概念：所有插件自建的临时 Session 共用同一条创建/投递/等待/销毁路径，任务触发来源（IM 消息、Issue/PR 事件、review）只决定这次 Session 做什么（提示词与是否绑定 Run），不是会话类型。合入主干分支始终由人完成：插件唯一自己执行的合并是把 Epic 的子 PR 合入该 Epic 的集成分支（见「Epic 编排」）。
 
 核心流程与能力：
 
@@ -232,9 +232,32 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_comment`（抑制回显的评论）和 `superagent_report`，命令的使用本身不强制：Worker 同样可以用 `git push`、`gh pr create`（或 `glab mr create` / `tea pulls create`）以及其余 shell。工作是必须落到 PR 上：work Run 报告 `succeeded` 时插件会按该 Run 的分支查询 PR/MR，分支上没有 open 或已合并的 PR/MR（已关闭未合并、其他分支或查询失败都不算）时，Run 记为 `unverified`（error 为 `no PR was created for branch …` 或 `could not verify PR for branch …`），Ticket 进入 `needs_human` 并带同一原因，日志同样记录；该检查按分支匹配，不要求必须经由 `superagent_create_pr`。head 分支是某个 work Run 的分支的 PR 即使没有 CallIntent 也视为内部 PR（`source.kind = 'run'`，关联到该 Issue）。每个 Worker 和 IM 触发的临时 Session 都以 `danger-full-access` 和完整工具集运行，并在本轮被授予 `superagent_*` 插件工具（按 Agent 授权，GUI 会话没有）；`approval` 策略为 `never`，因此无人值守的 Run 不会阻塞。
 
+### Epic 编排
+
+一个 Issue 要改的地方太多时，可以把它当作 Epic：Worker 不独自开发，而是先用 `superagent_epic_plan(subs)` 声明计划。每个计划条目（`key`、`title`、可选 `body` 与可选 `dependsOn`）由插件创建成一条普通 Issue，即**子 Issue**；计划本身持久化在 `epics` 表里，既是状态也是调度表。这里没有标签、标记、新的 Issue 类型，也不依赖平台的子 Issue 功能。重复的 key、未知依赖、自环、环以及超过 50 条的计划会在创建任何 Issue 之前被拒绝；依赖可以指向后面的条目。
+
+分支与 PR 的落点由插件决定，不由 Worker 决定：
+
+- Epic 自己的集成分支是 `agent/issue-<Epic 编号>`，从项目 base 分支切出，它自己的 PR 指向 base 分支——**这份 PR 由人合并**。
+- 每个子 Issue 的分支是 `agent/issue-<子 Issue 编号>`，从 Epic 分支切出，它的 PR 指向 Epic 分支。Worker 不能自行改基到别的分支，插件会拒绝其他 base。
+
+Epic 复用同一个长期 Session（创建 Epic 时建立），每次推进是一个 `purpose: 'epic'` 的 Run，提示词取 `prompts.epic`。就绪轮询在需要推进且没有活跃 Epic Run 时启动一轮，每轮只做四件事之一：`plan`（拆分并记录计划）、`review`（评审待评审的子 PR 并合入通过者）、`decide`（对失败或被要求修改的子 Issue 决定返工或放弃）、`final`（确认 Epic 自己的 PR 已存在并报告，等人合并）。同时，每个依赖已全部 `merged` 的子 Issue 都会被派发一个普通 work Run，因此工作区并发上限、Ticket 锁和分支锁对子 Issue 照常生效。
+
+子 PR 的评审与合并都由 Epic 会话完成：
+
+- `superagent_epic_review(key, verdict, summary)` 记录一条结论（`passed` 或 `changes_requested`），插件把它作为一条评论发到该子 PR 上。结论绑定被评审的 head 提交：之后子分支再推送，结论即失效。
+- `superagent_epic_merge(key)` 把通过评审的子 PR 合入 Epic 分支。只有该子 Issue 处于 `awaiting_review`、当前 head 有 `passed` 结论、且平台报告 PR 就绪（打开、非草稿、无冲突、CI 通过或没有 CI）时才允许；任何读不到的事实都不算通过。它永远不会把 Epic 分支合入项目 base 分支。合并走平台接口（`ForgePort.mergePr`，仅 `merge` 方式），因此 PR 记录、评审与就绪状态都保留在平台上。
+- 子 PR 的 base 是 Epic 分支，所以冲突或落后时沿用既有流程（见「冲突修复」与「未合并 PR 自动同步最新 base」）。
+
+失败与重试：子 Run 失败或被要求修改时，子 Issue 进入 `rework`，Epic 会话用 `superagent_epic_sub(key, 'rework')` 在同一分支和同一 PR 上重试，或用 `superagent_epic_sub(key, 'abandon')` 放弃。每个子 Issue 有 3 轮上限（不可配置）：达到上限的那一轮把它置为 `blocked`，Epic 进入 `needs_human` 并带上原因，等人工介入；放弃或阻塞只影响它的传递依赖者。
+
+结束方式：Epic 自己的 PR 合入项目 base 分支时 Epic 变成 `done`；被关闭未合并时变成 `cancelled`，此后不再派发新的子 Issue（在途的允许结束，子分支保留原地）。插件不关闭子 Issue——非默认 base 上无法用 closing keyword 自动关闭——Epic 的 PR 正文会列出它们。Epic 的一轮若被计划内的插件停止打断，下次启动会作为同一 Session 的新一轮继续；崩溃、失败或没有报告则让 Epic 停在 `needs_human`。
+
+进度在两处可见：配置页总览的 Epic 区块（每个 Epic 的状态、自己的 PR，以及每个子 Issue 的依赖、状态、尝试次数与 PR 链接），以及 `superagent_get_ticket` 返回的 Epic 段落。
+
 ### 提示词即配置
 
-插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task`、`prompts.release` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务、准备发布版本 PR），不是会话类型或超时配置。过去由工具限制强制执行的行为（合并留给人、PR 约定）现在只存在于这些提示词文本中。默认的 worker / release / task 提示词都要求每次提交符合 Conventional Commits（给出 type 列表与 `!` / `BREAKING CHANGE:` 用法），并说明 `superagent_create_pr` 的 PR 标题同样要遵循该规范；插件在 `superagent_create_pr` 路径上会拒绝不合规的标题并返回明确错误。
+插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task`、`prompts.release`、`prompts.epic` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务、准备发布版本 PR、推进一轮 Epic），不是会话类型或超时配置。过去由工具限制强制执行的行为（合入主干分支留给人、PR 约定）现在只存在于这些提示词文本中，唯一的例外是 Epic 子 PR 合入集成分支由插件执行（见「Epic 编排」）。默认的 worker / release / task 提示词都要求每次提交符合 Conventional Commits（给出 type 列表与 `!` / `BREAKING CHANGE:` 用法），并说明 `superagent_create_pr` 的 PR 标题同样要遵循该规范；插件在 `superagent_create_pr` 路径上会拒绝不合规的标题并返回明确错误。
 
 ### 外部 PR 评审
 
@@ -305,7 +328,7 @@ bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它�
 
 - 通过需要认证的 Connection RPC 通道 `/workspace-superagent-admin` 读取生效配置和已注册的工作区；
 - 在总览显示就绪状态摘要（运行中、排队中、待跟进、已绑定工作区）与合并的「待办事项」列表（待审批的外部 Issue 显示标题、作者、分诊结论摘要和 Issue 链接，并有「批准开发」「拒绝」按钮，拒绝前会二次确认；`needs_human` 与等待反馈的 Ticket 显示等待原因和「重新排队」按钮，`needs_human` 需先确认）；「工作区状态」表按已启用工作区列出标题与仓库、绑定的 IM 机器人 ID/平台/运行状态（带状态点，未绑定时显示“未绑定 IM 机器人”）以及运行中/排队中计数；每个凭据引用/直接令牌是否已配置（绝不显示密钥值）；
-- 把轮询间隔、**自动归档**开关（默认关闭；勾选后每小时归档超过 24 小时未活动的插件 Session）、六个可编辑提示词（worker / review / triage / task / im / release）、**外部 Issue 需先分诊并审批**开关与待审批数量上限，以及工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**允许在 IM 中确认发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
+- 把轮询间隔、**自动归档**开关（默认关闭；勾选后每小时归档超过 24 小时未活动的插件 Session）、七个可编辑提示词（worker / review / triage / task / im / release / epic）、**外部 Issue 需先分诊并审批**开关与待审批数量上限，以及工作区行（forge、repository、token 引用或直接令牌、触发标签、并发、agent preset、模型覆盖、直接填写 `clientId`/`clientSecret` 的 IM 机器人绑定、密钥密码输入框、填充这两个字段的 iLink **微信扫码绑定**登录，以及默认开启的**允许在 IM 中确认发布**开关）作为一个完整草稿编辑，通过 Host 的 `configEditor.edit` 保存；它会校验 Config schema、写入 profile patch 并重启插件；
 - 每个工作区行可以从已注册 DSH Workspace 下拉列表中选择 DSH 工作区，选项以 DSH 标题标注；已保存但不再注册的路径仍保留为可选项，不会被悄悄清空；
 - 在每个工作区卡片内按工作区管理 IM 授权：可折叠的授权区域包含授权码输入框和**添加授权**按钮（带该工作区的 `workspaceId` 调用仅所有者可用的管理 RPC `authorize`），以及该工作区的已授权用户和群列表，每条可移除（带同一 `workspaceId` 的 `revokeGrant`）。不同工作区的授权互不混用：授权只对其所属工作区的机器人有效，一个工作区机器人签发的授权码不能用于另一个工作区；
 - 从 DSH 模型目录（`ctx.remote.models.catalog()`，与 DSH 自己的模型选择器相同）选择模型覆盖：一个按 provider 分组的单项下拉列表，含「跟随宿主默认」空选项（移除 `model` 键），所选模型提供推理强度时还有推理强度下拉；选择“默认”会清除 `reasoningEffort` 以使用模型默认值。已保存但不在目录中的 provider/model 仍保持选中并在保存时保留，同时给出警告；目录或某个 provider 的部分无法读取时页面会提示并保留已保存的值；

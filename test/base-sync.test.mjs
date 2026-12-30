@@ -355,3 +355,57 @@ test('an IM Session is pointed at a read-only snapshot of the latest base withou
     await fixture.cleanup()
   }
 })
+
+test('a sub branch with baseBranch is cut from the Epic branch, not from origin/<baseBranch>', async () => {
+  const fixture = await makeFixture()
+  try {
+    // The Epic branch carries a commit the project base branch does not have.
+    await git(fixture.workspace, 'checkout', '-q', '-b', 'agent/issue-215')
+    await writeFile(join(fixture.workspace, 'epic.txt'), 'epic\n')
+    await git(fixture.workspace, 'add', 'epic.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'epic work')
+    await git(fixture.workspace, 'push', '-q', 'origin', 'agent/issue-215')
+    const epicHead = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+    await git(fixture.workspace, 'branch', '-q', '-D', 'agent/issue-215')
+
+    const repo = createRepo(memoryDomain())
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const tree = await manager.ensure(
+      bindingFor(fixture.workspace), ticket, 'agent/issue-1', undefined,
+      { baseBranch: 'agent/issue-215' },
+    )
+    // The sub branch starts at the Epic head, so the Epic's work is present.
+    assert.equal(tree.baseCommit, epicHead)
+    assert.equal(await readFile(join(tree.path, 'file.txt'), 'utf8'), 'v1\n')
+    assert.equal(await readFile(join(tree.path, 'epic.txt'), 'utf8'), 'epic\n')
+    assert.equal(await git(tree.path, 'rev-parse', 'HEAD'), epicHead)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a sub branch is cut from the Epic branch even when the Epic branch advanced past the fetch cache', async () => {
+  const fixture = await makeFixture()
+  try {
+    await git(fixture.workspace, 'checkout', '-q', '-b', 'agent/issue-215')
+    await writeFile(join(fixture.workspace, 'epic.txt'), 'epic\n')
+    await git(fixture.workspace, 'add', 'epic.txt')
+    await git(fixture.workspace, 'commit', '-q', '-m', 'epic work')
+    await git(fixture.workspace, 'push', '-q', 'origin', 'agent/issue-215')
+    const epicHead = await git(fixture.workspace, 'rev-parse', 'HEAD')
+    await git(fixture.workspace, 'checkout', '-q', 'main')
+
+    const repo = createRepo(memoryDomain())
+    const manager = createWorktreeManager({ run: baseRun, repo, log: () => {} })
+    const binding = bindingFor(fixture.workspace)
+    // Prime the workspace fetch cache with the base branch.
+    await manager.ensure(binding, ticket, 'agent/issue-2', undefined)
+    // The sub branch still resolves the Epic branch's own tip.
+    const subTicket = { ...ticket, ticketId: 'w1|o/r|issue|3', number: 3 }
+    const tree = await manager.ensure(binding, subTicket, 'agent/issue-3', undefined, { baseBranch: 'agent/issue-215' })
+    assert.equal(tree.baseCommit, epicHead)
+  } finally {
+    await fixture.cleanup()
+  }
+})
