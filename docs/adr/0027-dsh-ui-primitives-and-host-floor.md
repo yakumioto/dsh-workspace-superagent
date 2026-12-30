@@ -33,8 +33,9 @@ the user asked for.
 
 ## Decision
 
-1. **The client requires the DSH client primitives.** `client.js` does
-   `require('@deepseek-ai/dsh-client-ui-primitives')` for `Button`, `StateDot`,
+1. **The client requires the DSH client primitives.** The client sources under
+   `src/client/` import `@deepseek-ai/dsh-client-ui-primitives`, so the bundled
+   `client.js` requires it for `Button`, `StateDot`,
    `Switch`, `Tag` and icons; `package.json` lists
    `@deepseek-ai/dsh-client-ui-primitives` in `dsh.client.inject` so the
    `immediately: true` row loads before this bundle, per the shared baseline
@@ -60,7 +61,7 @@ the user asked for.
    answers from the host). A future DSH release that renames or removes an
    exported primitive is a compatibility event: the 0.3.0/0.4.0 matrix jobs
    catch a removed export at load (the plugin bundle would fail to import), and
-   the fix is to adapt `client.js` or raise the floor again.
+   the fix is to adapt `src/client/` (and rebuild `client.js`) or raise the floor again.
 
 ## Consequences
 

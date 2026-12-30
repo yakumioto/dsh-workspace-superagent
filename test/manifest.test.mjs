@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import semver from 'semver'
@@ -61,7 +61,12 @@ test('the client requires the DSH ui primitives and declares them as an injected
   // The page renders Button/Switch/Tag/StateDot/icons from the DSH client
   // primitives (ADR 0027); the module must be listed in dsh.client.inject so
   // its immediately: true row loads before this bundle.
-  assert.match(read('client.js'), /require\('@deepseek-ai\/dsh-client-ui-primitives'\)/)
+  const clientSources = readdirSync(join(root, 'src/client'), { recursive: true })
+    .filter((name) => name.endsWith('.js'))
+    .map((name) => readFileSync(join(root, 'src/client', name), 'utf8'))
+    .join('\n')
+  assert.match(clientSources, /from '@deepseek-ai\/dsh-client-ui-primitives'/)
+  assert.match(read('client.js'), /\(["']@deepseek-ai\/dsh-client-ui-primitives["']\)/)
   assert.ok(
     Array.isArray(manifest.dsh?.client?.inject) && manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-primitives'),
     'dsh.client.inject lists @deepseek-ai/dsh-client-ui-primitives',

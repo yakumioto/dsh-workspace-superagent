@@ -62,10 +62,10 @@ test('formatDuration does not mangle values that are not non-negative safe integ
   assert.equal(formatDuration(Number.NaN), 'NaN')
 })
 
-test('the browser copy in client.js parses and formats exactly like lib/util/duration.js', () => {
-  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-  const block = source.slice(source.indexOf('// BEGIN duration helpers'), source.indexOf('// END duration helpers'))
-  assert.ok(block.length > 0, 'client.js holds the marked duration helper block')
+test('the browser copy in src/client/utils.js parses and formats exactly like lib/util/duration.js', () => {
+  const source = readFileSync(new URL('../src/client/utils.js', import.meta.url), 'utf8')
+  const block = source.slice(source.indexOf('// BEGIN duration helpers'), source.indexOf('// END duration helpers')).replace(/^export /gm, '')
+  assert.ok(block.length > 0, 'src/client/utils.js holds the marked duration helper block')
   const exported = new Function(`${block}\nreturn { parseDuration, formatDuration }`)()
   const values = [
     '0', '0ms', '500ms', '1s', '60s', '1m', '60m', '1h', '24h', '7d', '1h30m', '1d12h',

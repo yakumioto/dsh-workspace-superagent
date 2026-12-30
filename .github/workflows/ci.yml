@@ -21,6 +21,8 @@ jobs:
       # The version check compares package.json/package-lock.json and, on a
       # release/vX.Y.Z PR, requires both to equal the version in the branch name.
       - run: npm run version:check
+      - name: Verify client.js matches src/client/
+        run: npm run build:client -- --check
       - run: npm test
       - name: Lint
         run: npm run lint

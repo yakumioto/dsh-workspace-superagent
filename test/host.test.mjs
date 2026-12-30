@@ -103,10 +103,10 @@ test('service normalizes a host with a scheme when it creates the project bindin
   assert.equal(project.apiUrl, undefined)
 })
 
-test('the browser copy in client.js normalizes hosts exactly like lib/util/host.js', () => {
-  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-  const block = source.slice(source.indexOf('// BEGIN host helpers'), source.indexOf('// END host helpers'))
-  assert.ok(block.length > 0, 'client.js holds the marked host helper block')
+test('the browser copy in src/client/utils.js normalizes hosts exactly like lib/util/host.js', () => {
+  const source = readFileSync(new URL('../src/client/utils.js', import.meta.url), 'utf8')
+  const block = source.slice(source.indexOf('// BEGIN host helpers'), source.indexOf('// END host helpers')).replace(/^export /gm, '')
+  assert.ok(block.length > 0, 'src/client/utils.js holds the marked host helper block')
   const exported = new Function(`${block}\nreturn { normalizeHost }`)()
   for (const value of [
     'git.example.com', 'http://10.190.128.13/', 'https://x/', 'git.example.com:8080',

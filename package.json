@@ -51,8 +51,9 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check lib/index.js && node --check lib/admin.js && node --check lib/update.js && node --check lib/core/release.js && node --check lib/im/ilink.js && node --check lib/im/ilink-qr.js && node --check client.js && npm run version:check && npm test && npm run lint",
-    "lint": "oxlint lib client.js test",
+    "build:client": "node scripts/build-client.mjs",
+    "check": "node --check lib/index.js && node --check lib/admin.js && node --check lib/update.js && node --check lib/core/release.js && node --check lib/im/ilink.js && node --check lib/im/ilink-qr.js && node --check client.js && npm run build:client -- --check && npm run version:check && npm test && npm run lint",
+    "lint": "oxlint lib client.js src scripts test",
     "version:check": "node .github/scripts/check-version.mjs",
     "commits:check": "node .github/scripts/check-commits.mjs"
   },
@@ -79,6 +80,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": ">=3.20.0-0 <4.0.0",
+    "esbuild": "^0.28.2",
     "oxlint": "^1.98.0",
     "semver": "^7.8.6"
   },

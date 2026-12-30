@@ -299,7 +299,7 @@ HTTP 响应的外层是 RPC 封装 `{ type: 'server-response', rpcId, result: { 
 
 ### 配置页
 
-bundle 还包含浏览器部分（`client.js`，声明为 `dsh.client`）。它把 **工作区 SuperAgent** 页面注册为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15，均使用 id `workspace-superagent`），这是唯一入口；DSH 设置页中不再有重复区块。页面有吸顶页头：左侧是 **总览 / 工作区 / 设置** 三个标签页，右侧是刷新按钮与「添加工作区」按钮（设置页不显示）；各标签共用同一份草稿，底部保存/放弃栏只在有未保存修改或保存中时出现；点击侧边栏入口打开时不会绑定 Session。**总览**顶部摘要行显示就绪状态与运行中、排队中、待跟进、已绑定工作区四个计数，下面是合并的「待办事项」列表（带类型筛选：全部 / 待审批 / 需人工核对 / 等待反馈）与「工作区状态」表（每行一个已启用工作区，带工作区标题与仓库、按工作区分组的 IM 机器人与状态点、运行中/排队中计数；点击该行会跳到工作区标签并展开该卡片）。**工作区**的卡片把字段收进「网络与凭据」「触发与审批」「模型与执行」「清理与发布」四组可折叠区块；**设置**页顺序为轮询、自动归档、提示词、插件更新，提示词按角色折叠并列出可用占位符。
+bundle 还包含浏览器部分：源码在 `src/client/`，由 `scripts/build-client.mjs` 用 esbuild 压缩打包成 `client.js`（声明为 `dsh.client`，产物随仓库提交）。它把 **工作区 SuperAgent** 页面注册为带侧边栏入口的全局主面板（`main` key + `sidebar.panellist` 行，顺序 15，均使用 id `workspace-superagent`），这是唯一入口；DSH 设置页中不再有重复区块。页面有吸顶页头：左侧是 **总览 / 工作区 / 设置** 三个标签页，右侧是刷新按钮与「添加工作区」按钮（设置页不显示）；各标签共用同一份草稿，底部保存/放弃栏只在有未保存修改或保存中时出现；点击侧边栏入口打开时不会绑定 Session。**总览**顶部摘要行显示就绪状态与运行中、排队中、待跟进、已绑定工作区四个计数，下面是合并的「待办事项」列表（带类型筛选：全部 / 待审批 / 需人工核对 / 等待反馈）与「工作区状态」表（每行一个已启用工作区，带工作区标题与仓库、按工作区分组的 IM 机器人与状态点、运行中/排队中计数；点击该行会跳到工作区标签并展开该卡片）。**工作区**的卡片把字段收进「网络与凭据」「触发与审批」「模型与执行」「清理与发布」四组可折叠区块；**设置**页顺序为轮询、自动归档、提示词、插件更新，提示词按角色折叠并列出可用占位符。
 
 页面功能：
 
@@ -340,7 +340,7 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定开关）�
 
 - 先阅读 [AGENTS.md](../AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](../GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
 - 每次提交信息与 Pull Request 标题都必须遵循 Conventional Commits：`type(scope): summary`（`scope` 可选），type 取 `feat` / `fix` / `docs` / `chore` / `refactor` / `perf` / `test` / `build` / `ci` / `style` / `revert`；破坏性变更在 type/scope 后加 `!` 或在正文写 `BREAKING CHANGE:` footer。CI 会校验 PR 标题与该 PR 内每个非合并提交，PR 标题被编辑后重新运行校验。
-- 在提交前运行 `npm run check`（语法检查 + 单元测试 + lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm test` 与 `npm run lint`。
+- 在提交前运行 `npm run check`（语法检查、`client.js` 产物同步校验、单元测试与 lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm run build:client -- --check`、`npm test` 与 `npm run lint`。
 - 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
 - 普通开发不要修改项目版本；发布是独立的发布任务（见「发布」）：用户在 IM 发送 `/release` 后，插件按最新 tag 到最新 base 提交的差异计算并锁定目标版本，由 Worker 按 `AGENTS.md` 的 Release 规则修改 `package.json`/`package-lock.json` 并开 `release/vX.Y.Z` PR，人工合并并通过发布前校验后插件打 tag 并创建 Release，CI 的 `publish` 任务把同一版本发布到 npm。
 
@@ -357,6 +357,9 @@ lib/forge/            GitHub/Gitea/GitLab/Gitee ForgePort + 轮询事件合成
 lib/core/             service、router/准入、runner、worktrees、session host、prompts、release、
                       provenance（CallIntent 匹配）
 lib/tools/            插件工具（按 Agent 授权的 superagent_* 工具注册）
+src/client/           浏览器端源码（i18n、样式、表单、工具、组件与 apply 装配）
+scripts/build-client.mjs  用 esbuild 把 src/client/ 打包成 client.js
+client.js             构建产物：DSH 客户端入口（勿直接编辑）
 test/                 单元测试（node --test）
 experiments/stage1/   stage-1 隔离 DSH_HOME harness + 假 gh
 experiments/stage2/   stage-2 harness：外部评审、异常、崩溃恢复（README.md）
@@ -370,10 +373,11 @@ experiments/stage3/   stage-3 harness：真实本地 Gitea e2e、真实本地 Gi
 ```bash
 npm test        # 单元测试（node --test）
 npm run lint    # 使用 oxlint 的静态检查
-npm run check   # 语法检查、单元测试与 lint
+npm run build:client  # 由 src/client/ 重新生成 client.js
+npm run check   # 语法检查、产物同步校验、单元测试与 lint
 ```
 
-CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）；Pull Request 还会运行 `npm run commits:check`（`.github/scripts/check-commits.mjs`），校验 PR 标题与提交范围内的每个非合并提交符合 Conventional Commits，不合规时失败并指出不合规的文本；PR 标题被编辑（`edited`）后该任务会重新运行。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）校验 `package.json` 与 `package-lock.json` 的版本一致；在 `release/vX.Y.Z` 的 Pull Request 上还要求两者都等于分支名中的目标版本（例如 `release/v0.38.0` → `0.38.0`），不满足时失败并输出期望版本与实际版本；普通 PR 不要求提升版本。该检查不需要仓库历史、base 分支或 tag。
+CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:check`，再运行 `npm run build:client -- --check`、`npm test` 与 `npm run lint`（`npm run check` 同样会校验 `client.js` 与 `src/client/` 同步）（`.github/workflows/ci.yml`）；Pull Request 还会运行 `npm run commits:check`（`.github/scripts/check-commits.mjs`），校验 PR 标题与提交范围内的每个非合并提交符合 Conventional Commits，不合规时失败并指出不合规的文本；PR 标题被编辑（`edited`）后该任务会重新运行。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `lib/`、`src/`、`scripts/`、`client.js` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）校验 `package.json` 与 `package-lock.json` 的版本一致；在 `release/vX.Y.Z` 的 Pull Request 上还要求两者都等于分支名中的目标版本（例如 `release/v0.38.0` → `0.38.0`），不满足时失败并输出期望版本与实际版本；普通 PR 不要求提升版本。该检查不需要仓库历史、base 分支或 tag。
 
 同一个工作流还有一个 `dsh-compat` 矩阵任务，在 `ubuntu-latest` 上用 `actions/setup-node` 安装 Node 24，验证插件对 DSH `0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-rc.1` 共 3 个版本的兼容性：0.3.0 线的两端版本与当前开发与运行宿主 `0.4.0-rc.1`。每个矩阵任务先用 `npm install -g @deepseek-ai/dsh@<version> pnpm` 从 npm 安装该精确版本的 DSH 及 `dsh plugin add` 所需的 pnpm，再通过 `DSH_COMPAT_SOURCE`、`DSH_COMPAT_LOGS` 指定检出目录与日志目录后运行 `.github/scripts/dsh-compat.sh`。该脚本校验 `dsh --version` 与矩阵版本一致，在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
 
