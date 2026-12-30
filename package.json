@@ -35,13 +35,12 @@
   "main": "./lib/index.js",
   "exports": {
     ".": "./lib/index.js",
-    "./client": "./client.js",
+    "./client": "./lib/client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "lib",
-    "client.js",
     "cordis.patch.yml",
     "locale",
     "docs",
@@ -51,11 +50,12 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
+    "pretest": "node scripts/build.mjs --client",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check": "npm run typecheck && npm run build && npm run version:check && npm test && npm run lint",
     "prepare": "npm run build",
-    "lint": "oxlint src test scripts client.js",
+    "lint": "oxlint src test scripts",
     "version:check": "node .github/scripts/check-version.mjs",
     "commits:check": "node .github/scripts/check-commits.mjs"
   },
