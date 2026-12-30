@@ -1,6 +1,6 @@
 # ADR 0008 — The Main Session is not a Workspace member
 
-Date: 2026-12-20 · Status: superseded by ADR 0010, ADR 0014 and ADR 0016 · Stage: Main Session lifecycle
+Date: 2026-12-20 · Status: superseded by ADR 0032, ADR 0014 and ADR 0016 · Stage: Main Session lifecycle
 
 > **Superseded (2026-12-22, issue #71):** the resident Main Session was replaced by a temporary Session per IM message; see ADR 0014. The Main Session concept itself was removed in issue #77 (ADR 0016). This record remains for the history of the blank-session takeover.
 

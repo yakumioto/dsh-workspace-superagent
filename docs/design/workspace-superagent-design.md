@@ -173,7 +173,7 @@ export interface ImAdapter {
 
 | 需求能力 | 宿主的落点 | 我们的做法 | 依据 |
 |---|---|---|---|
-| 每个 IM 对话复用一个 Session | `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })` / `ctx.agents.resume({ resumeSessionId })` → `AgentHandle`；`agent.followup`；`session/event` 的 `turn/end`；`handle.dispose()` | 首次创建，之后按 `im_conversations` 绑定恢复，结束（或超时取消）后 dispose Agent；首个 `turn/start` 后 attach 到 Workspace 成员列表；标题为 `问答 · <最新话题>` 并随话题更新；同一会话新消息打断当前 turn 后立即处理，历史由 Session 自身保留；`/new` 重置 | 宿主调研 §1.4、ADR 0010、ADR 0023 |
+| 每个 IM 对话复用一个 Session | `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })` / `ctx.agents.resume({ resumeSessionId })` → `AgentHandle`；`agent.followup`；`session/event` 的 `turn/end`；`handle.dispose()` | 首次创建，之后按 `im_conversations` 绑定恢复，结束（或超时取消）后 dispose Agent；首个 `turn/start` 后 attach 到 Workspace 成员列表；标题为 `问答 · <最新话题>` 并随话题更新；同一会话新消息打断当前 turn 后立即处理，历史由 Session 自身保留；`/new` 重置 | 宿主调研 §1.4、ADR 0032、ADR 0023 |
 | 每 Run 全新 Session | `ctx.agents.create({ sessionId: 新id, meta: { cwd: workspace.path, agentPreset }, setup })` → `AgentHandle` | 由 Runner 持有 handle，结束时 `handle.dispose()` | §1.4、§9-1 |
 | 独立工作目录 | `ctx.workingDirectory.set(agent, worktreePath)`；`tool-fs/tool-bash/agent-instructions/sandbox-policy` 随当前目录 | 创建后立即 set；4 件套跟随（AGENTS.md、沙箱、路径、skill） | §2.1-2.4 |
 | 完成/失败/取消信号 | `session/event` 的 `turn/start`、`turn/end.reason`、`agent/error`；`sessionController.wait`（`pendingInput`） | 订阅该 Worker sessionId 的事件；`turn/end` 记录终态；业务结果靠工具回执 | §3.1-3.2 |
@@ -189,7 +189,7 @@ export interface ImAdapter {
 
 **Base 分支同步**（ADR 0017）：插件从不 `pull` / `checkout` / `reset` 用户的工作区检出。准备 work Run 的 worktree 前总会经工作区 `proxy` 执行 `git fetch origin <baseBranch>`，同一工作区的在途 fetch 共用一个 Promise（并发 Run 不会竞争共享的 `.git`）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交并写入 Run 与 Worktree 记录；复用已有分支的 worktree 也执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base，便于合并最新 base。fetch 失败时记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run/Worktree 记录与 Worker 提示词，绝不静默当作成功。IM 对话 Session 每条消息启动时同样 fetch（同一工作区 60 秒内复用结果），并采用快照 worktree 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree；Session 的 `cwd` 仍是工作区路径（保持 Workspace 成员规则），提示词给出快照路径、工作区本地 `HEAD` 与 `origin/<baseBranch>` 的 ahead/behind 关系。快照按 commit 寻址，刷新不会改动旧快照；同一工作区的快照刷新用锁串行。快照持有按本轮入站消息计（不是按 Session），本轮结束并 dispose Agent 后释放，最后一个持有者释放且快照干净、无存活 Session 指向时自动回收（ADR 0018、ADR 0023）。
 
-**未合并 PR 自动同步与版本门禁**（ADR 0019）：就绪轮询的 `viewPr` 额外报告 `behindBase`（GitHub compare `behind_by > 0`、GitLab MR `diverged_commits_count > 0`、Gitea pull `merge_base !== base.sha`，读取失败为 `null`）；落后的内部 PR 由合成事件 `pr_base_sync`（id 绑定 head 与 base commit）启动 PR 分支上的 work Run 合并最新 base，推送后平台重新跑 CI，冲突/CI 失败分别落入 `pr_conflict_detected` / `pr_check_failed` 流程；外部 PR 不改写分支、不启动 Run：就绪轮询对启用了 `reviewExternalPr` 工作区的打开外部 PR 检查冲突与落后，命中时经 CallIntent 账本在 PR 上发一条提示评论（按 `(PR, head)` 去重，base 前进不重复提示，草稿跳过，`superagent_external_pr_comment`）。`release/vX.Y.Z` 版本 PR 豁免。版本门禁（合并前版本检查、`pr_version_missing` 与 CI 的每次 PR 升版本要求）已移除（ADR 0030）；CI 的 `check-version.mjs` 在 `release/vX.Y.Z` 的 pull request 上按分支名中的目标版本校验 `package.json`/`package-lock.json`，其他 PR 只校验两者一致。
+**未合并 PR 自动同步与版本门禁**（ADR 0019）：就绪轮询的 `viewPr` 额外报告 `behindBase`（GitHub compare `behind_by > 0`、GitLab MR `diverged_commits_count > 0`、Gitea pull `merge_base !== base.sha`，读取失败为 `null`）；落后的内部 PR 由合成事件 `pr_base_sync`（id 绑定 head 与 base commit）启动 PR 分支上的 work Run 合并最新 base，推送后平台重新跑 CI，冲突/CI 失败分别落入 `pr_conflict_detected` / `pr_check_failed` 流程；外部 PR 不改写分支、不启动 Run：就绪轮询对启用了 `reviewExternalPr` 工作区的打开外部 PR 检查冲突与落后，命中时经 CallIntent 账本在 PR 上发一条提示评论（按 `(PR, head)` 去重，base 前进不重复提示，草稿跳过，`superagent_external_pr_comment`）。`release/vX.Y.Z` 版本 PR 豁免。版本门禁（合并前版本检查、`pr_version_missing` 与 CI 的每次 PR 升版本要求）已移除（ADR 0033）；CI 的 `check-version.mjs` 在 `release/vX.Y.Z` 的 pull request 上按分支名中的目标版本校验 `package.json`/`package-lock.json`，其他 PR 只校验两者一致。
 
 **释放会话的已知缺口**（宿主调研 §9-1）：`AgentHandle.dispose()` 会「停循环、等退出、注销 agent、从 store 移除 session」。Run 的权威记录在插件自己的 storage domain 里，不依赖会话日志持久；会话日志在 dispose 之后是否仍可读由 E2 验证，不作为设计前提。
 
@@ -284,7 +284,7 @@ RunRunner：
 - 来源判定：PR 的 `headRef` 匹配插件工具已确认的 `CallIntent`，**或**匹配本工作区某个 work Run 的 `branch`（例如 `agent/issue-N`），即判定内部 PR。**不能**仅凭作者或正文引用判定；分支匹配只认本插件创建的 Run 分支。
 - 事件与回执谁先到都合并到同一张 PR Ticket：以 `(forge, repository, prNumber)` 定位；回执丢失时先查平台。已存在的 external PR Ticket 会在后续事件到达时按上述规则升级为内部；分支匹配的 PR 补写 `branch`/`worktreeId` 并与对应 Issue Ticket 建立 `implements`/`implemented-by` 双向链接。
 - 三类 PR：
-  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败、readiness 轮询发现 PR 与基线分支冲突（`pr_conflict_detected`）时触发新 Worker 在原分支修复。发布由用户在 IM 发送 `/release` 确认触发：插件计算并冻结目标版本，release purpose 的 Worker Run 按项目 `AGENTS.md` 打开 `release/vX.Y.Z` 版本 PR，人工合并并通过发布前校验后由插件打 tag 并创建 Release（ADR 0030）。
+  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败、readiness 轮询发现 PR 与基线分支冲突（`pr_conflict_detected`）时触发新 Worker 在原分支修复。发布由用户在 IM 发送 `/release` 确认触发：插件计算并冻结目标版本，release purpose 的 Worker Run 按项目 `AGENTS.md` 打开 `release/vX.Y.Z` 版本 PR，人工合并并通过发布前校验后由插件打 tag 并创建 Release（ADR 0033）。
   - 外部（无匹配，确认由插件外提交者创建）→ 独立建票，可启动审查 Worker（detached 目录，权限与工具与 work Run 相同，行为由 `prompts.review` 说明）。
   - 外部引用 Issue → 关联两票据，提示已有实现并核对是否重复开发。
 - Review / CI 事件触发新 Run 前先读最新讨论与提交，避免重复处理已解决意见或过期 CI 结果（需求 §4.3）。

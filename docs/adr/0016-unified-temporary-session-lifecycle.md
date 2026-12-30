@@ -53,7 +53,7 @@ than by what had started it.
 5. **Queues and membership keep their meaning.** Messages of one IM conversation still run
    serially in fresh Sessions; ticket and branch locks remain unchanged. An IM-triggered Session
    joins its Workspace after its first `turn/start` like a work or review Run's Session, so it is
-   listed in the Workspace but is never a blank "New Session" reuse target (ADR 0010).
+   listed in the Workspace but is never a blank "New Session" reuse target (ADR 0032).
 
 ## Consequences
 

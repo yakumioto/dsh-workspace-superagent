@@ -1,6 +1,6 @@
 # ADR 0013 — The top-level `VERSION` file is the only release version source
 
-> **Superseded (2026-12-28, issue #177):** the top-level `VERSION` file is removed; the latest Git tag is the released-version source and the project `AGENTS.md` defines its version declarations. See ADR 0030.
+> **Superseded (2026-12-28, issue #177):** the top-level `VERSION` file is removed; the latest Git tag is the released-version source and the project `AGENTS.md` defines its version declarations. See ADR 0033.
 
 Date: 2026-12-22 · Status: accepted · Stage: release flow follow-up (issue #54)
 Amends: ADR 0010 §2 (version source), ADR 0011 (pre-merge check reads `VERSION`)

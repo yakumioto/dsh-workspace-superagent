@@ -1,13 +1,13 @@
 # ADR 0014 — The Main Session is temporary per IM message
 
 Date: 2026-12-22 · Status: accepted (naming and prompt parts superseded by ADR 0016; membership and title amended by issue #80) · Stage: Main Session lifecycle
-Supersedes: ADR 0008 and the Main Session parts of ADR 0010 (issue #71)
+Supersedes: ADR 0008 and the Main Session parts of ADR 0032 (issue #71)
 
 > **Update (2026-12-22, issue #77):** the temporary Session lifecycle is shared by all triggers and the IM prompt key is now `prompts.im`; the Main Session concept and `role: 'main'` branch are removed. See ADR 0016. The per-message temporary Session behaviour below remains.
 >
 > **Update (2026-12-23, issue #107):** there is one Session concept: the trigger type names, Main Session legacy and the legacy prompt/timeout keys are removed; every Session uses the workspace `sessionTimeoutMs` (default 24 hours).
 >
-> **Update (2026-12-22, issue #80):** an IM-triggered temporary Session now joins its binding's Workspace membership after its first `turn/start` (never while blank, see ADR 0010), and its title carries the message summary so per-message Sessions are distinguishable in the Workspace list.
+> **Update (2026-12-22, issue #80):** an IM-triggered temporary Session now joins its binding's Workspace membership after its first `turn/start` (never while blank, see ADR 0032), and its title carries the message summary so per-message Sessions are distinguishable in the Workspace list.
 >
 > **Update (2026-12-23, issue #104):** the "no automatic archive" consequence below is amended by ADR 0020: an optional `autoArchiveSessions` switch (default off) hourly archives plugin Sessions idle for more than 24 hours. Answering still only disposes the temporary Session and never archives it.
 >
@@ -31,7 +31,7 @@ in the outbox, and creation CallIntents. The Session log is not a business recor
    prompt (source carries the `inboundKey`), waits for `turn/end` (with a
    timeout that cancels the turn) and disposes the Session. It joins the binding's
    Workspace membership after its first `turn/start`; until then it stays detached so a
-   blank Session is never a GUI "New Session" reuse target (ADR 0010). Its title is
+   blank Session is never a GUI "New Session" reuse target (ADR 0032). Its title is
    `问答 · <message summary> · <short id>` (the short id is the first 4 hex characters of a
    hash of the inbound key; issue #95 unified the title format), capped at the host's
    80-byte title budget with the id always kept, so each
@@ -67,7 +67,7 @@ in the outbox, and creation CallIntents. The Session log is not a business recor
   title's message summary distinguishes them. There is no automatic archive or cleanup of
   those Sessions, and none is recorded on the binding.
 - The resident create/resume/archive/takeover repair code and `mainSessionId` field are
-  removed. Every Session still joins its Workspace after its first turn (ADR 0010)
+  removed. Every Session still joins its Workspace after its first turn (ADR 0032)
   and is titled and disposed as before.
 - Conversation state lives only in plugin records; the temporary Session log is discarded
   with its Session. Retrying a reply is safe because replies are idempotent by

@@ -90,7 +90,7 @@ GitHub「Creating a label」与 `issues.addLabels` 的 422 行为。
 
 ## 8. 合并前版本检查（2026-12-21 补充）
 
-> **已被取代（2026-12-28，issue #177）：** 合并前版本检查、`pr_version_missing` 事件与 `VERSION` 文件均已移除；发布改为 IM 确认触发的发布任务（ADR 0030）。本节仅保留当时的研究记录。
+> **已被取代（2026-12-28，issue #177）：** 合并前版本检查、`pr_version_missing` 事件与 `VERSION` 文件均已移除；发布改为 IM 确认触发的发布任务（ADR 0033）。本节仅保留当时的研究记录。
 
 合并后发布要求合并提交的顶层 `VERSION` 文件严格高于最新 `vX.Y.Z` tag，否则发布被阻断（2026-12-22
 起版本来源为 `VERSION` 文件，不再读 `package.json`；见 ADR 0013）。
