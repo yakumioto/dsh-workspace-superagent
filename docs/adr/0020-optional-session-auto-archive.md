@@ -6,7 +6,7 @@ Amends: ADR 0014 (its "no automatic archive or cleanup" consequence is replaced 
 opt-in archive below; the temporary Session lifecycle itself is unchanged)
 Superseded in part by ADR 0023: IM conversation Sessions bound in `im_conversations` are
 protected from auto-archive while they remain bound.
-Amended in part by ADR 0037: `autoArchiveSessions` is a volatile field, so toggling it on the
+Amended in part by ADR 0038: `autoArchiveSessions` is a volatile field, so toggling it on the
 configuration page starts or stops the archive timer without reloading the plugin.
 
 ## Context

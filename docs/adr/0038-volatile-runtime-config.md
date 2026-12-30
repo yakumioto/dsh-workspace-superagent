@@ -1,4 +1,4 @@
-# ADR 0037 — Volatile runtime configuration
+# ADR 0038 — Volatile runtime configuration
 
 Date: 2026-12-30 · Status: accepted · Stage: Configuration without interrupting work (issue #218)
 

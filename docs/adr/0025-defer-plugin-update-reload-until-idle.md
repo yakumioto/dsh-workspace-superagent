@@ -2,7 +2,7 @@
 
 Date: 2026-12-25 · Status: accepted · Stage: Plugin update without interrupting active work (issue #150)
 
-Amended in part by ADR 0037: a configuration save that changes only volatile fields takes
+Amended in part by ADR 0038: a configuration save that changes only volatile fields takes
 effect in place and does not reload; the planned-stop path below applies to binding-field
 changes.
 
@@ -14,7 +14,7 @@ plugin entry, whose disposer calls `service.stop()`: every active Session turn
 is cancelled and every in-flight Run is marked `interruptedBy: shutdown`. The
 next start resumes a planned-stop Run as a new Run after verifying its side
 effects, but the current turn is still cancelled and a Run without a PR starts
-a fresh Session. A configuration save that changes a binding field follows the same HMR path (a volatile-only save takes effect in place, see ADR 0037).
+a fresh Session. A configuration save that changes a binding field follows the same HMR path (a volatile-only save takes effect in place, see ADR 0038).
 
 The issue asked not to cancel active Sessions and Runs on update. It offered
 deferred reload (install now, reload when idle) and an explicit confirmation
