@@ -63,31 +63,39 @@ verdict about the profile, not something a plugin may reach for by failing hard.
    still be in flight when the domain closes, and that case is *tolerated* —
    see 4 and 5 — rather than prevented.
 
-4. **While stopping, a round abandons instead of guessing.** Every store read in
-   a poller or readiness round goes through one helper that returns a private
-   `STORE_GONE` sentinel when that loop is stopping or the domain reports
-   `code === 'closed'`; every write goes through a helper that returns `false` in
-   the same cases. A round that cannot read its state returns immediately — it
-   never polls the platform with empty `previous`/`tracked` inputs (which would
-   derive spurious events or replay a baseline), never advances the cursor, and
-   leaves no backoff, so the next start re-polls from the persisted cursor.
-   Checks sit at the three places a long await can straddle a stop: before the
-   round, after the platform request, and around each event ingest. The other
-   rounds take the cheaper form of the same rule: `retryOutbox` and
-   `replayPendingInbound` return at the top of their loop while `stopping`, so a
+4. **While stopping, a round abandons instead of guessing.** In the poller,
+   every store read and write in a round goes through one helper — reads return
+   a private `STORE_GONE` sentinel, writes return `false`, when the poller is
+   stopping or the domain reports `code === 'closed'`. A round that cannot read
+   its state returns immediately — it never polls the platform with empty
+   `previous`/`tracked` inputs (which would derive spurious events or replay a
+   baseline), never advances the cursor, and leaves no backoff, so the next start
+   re-polls from the persisted cursor. Checks sit before the round, after the
+   platform request, and around each event ingest. The one poller write that
+   bypasses the helpers is the backoff recorder in `pollWorkspaceSafely`'s catch:
+   it is already the error handler, it writes nothing at all while `stopping`,
+   and its own failure is caught and logged. The readiness pass has no such
+   helpers; it checks `stopping` before each binding, before each PR and after
+   each platform read, and its `poll()` never rejects: whatever a resumed pass
+   still throws against a closed domain is logged `while stopping` instead of
+   escaping. `retryOutbox` and `replayPendingInbound` take the cheaper form of
+   the same rule: they return at the top of their loop while `stopping`, so a
    tick that starts during a reload writes nothing and leaves its items pending
    for the next process.
 
-5. **A background failure is logged, never thrown.** Every timer callback and
-   every detached dispatch goes through `runInBackground(label, task)`, which
-   logs `"<label> failed: <message>"`; the poller's and readiness watcher's own
+5. **A background failure is logged, never thrown.** Every timer callback
+   started by `start()` and every detached dispatch goes through
+   `runInBackground(label, task)`, which logs `"<label> failed: <message>"` and
+   tracks the task for the drain; the poller's and readiness watcher's own
    `poll()` never reject, and a failure in the backoff-recording path swallows
-   its second error too. This is deliberate: an unhandled rejection is fatal in
-   this host, so "the log is the only report" is the correct contract for work
-   no caller awaits. A failure that matters is still visible where it already
-   was — the ticket state, the outbox, the panel — and every logged line carries
-   `while stopping` when it happened during a reload, so a genuine failure is not
-   mistaken for one.
+   its second error too. The reclaim and auto-archive ticks keep their own
+   `.catch` handlers (they predate this ADR and were never fatal) and are not
+   part of the tracked set. This is deliberate: an unhandled rejection is fatal
+   in this host, so "the log is the only report" is the correct contract for
+   work no caller awaits. A failure that matters is still visible where it
+   already was — the ticket state, the outbox, the panel — and the poller and
+   readiness pass annotate their own failures with `while stopping` when they
+   happened during a reload, so a genuine failure is not mistaken for one.
 
 6. **The reload keeps its planned-stop semantics.** Draining does not make a
    reload gentler for active work: sessions are cancelled and in-flight Runs are
@@ -114,6 +122,10 @@ verdict about the profile, not something a plugin may reach for by failing hard.
 - A round that fails while stopping no longer records backoff, by design: a
   reload is not the platform's fault, and writing a 15-minute `skipUntil` because
   the domain closed mid-flight would stall the workspace after every save.
+- The reclaim and auto-archive ticks are not drained. A tick already running
+  when the domain closes still fails against it, but its own `.catch` logs the
+  failure instead of letting it reach the host; what it left unfinished is
+  retried on the next tick.
 - `runInBackground` swallows errors that previously (accidentally) killed the
   process. A real defect in a timer callback is now a log line instead of a
   crash, which is quieter — so the label matters, and `lib/index.js` still logs
