@@ -1,7 +1,6 @@
-// @ts-nocheck
 // Event intake and admission: persists every normalized event, updates its
 // Ticket, and decides whether a Run is needed. Pure decisions live in
-// ticket-logic.js; this module is the storage-facing part.
+// ticket-logic.ts; this module is the storage-facing part.
 import { eventKey, ticketKey } from '../store/domain.ts'
 import { shortHash } from '../util/ids.ts'
 import { redact } from '../util/redact.ts'
@@ -9,9 +8,17 @@ import {
   evaluateAdmission, stateAfterEvent, afterRunEnd, appliesToTicket, isNewerVersion, isOlderVersion,
   isSameVersion, failureCount, isReviewTrigger, needsIssueApproval,
 } from './ticket-logic.ts'
+import type { Admission } from './ticket-logic.ts'
 import { matchPrIntent, hasUnresolvedPrIntent, issueRefsInPr, intentMatchesIssue, prSourceKindForRun } from './provenance.ts'
+import type { PrIdentity } from './provenance.ts'
 import { SYNTHETIC_PR_EVENT_KINDS } from './readiness.ts'
+import type { ReadinessFacts } from './readiness.ts'
 import { sameNumber } from '../util/number-id.ts'
+import { errorText } from './session-host.ts'
+import type {
+  Binding, CallIntent, LedgerCall, Policy, Run, Ticket, TicketSource, WorkEvent,
+} from './records.ts'
+import type { RepoPort } from './ports.ts'
 
 const ISSUE_COMMENT_HISTORY = 20
 /** Issue changes that are delivered into an active Run instead of queued. */
@@ -20,16 +27,153 @@ const ISSUE_STEER_KINDS = new Set(['issue_edited', 'issue_commented', 'issue_lab
 const ISSUE_UPDATE_KINDS = new Set(['issue_edited', 'issue_labeled', 'issue_unlabeled'])
 
 /**
+ * One normalized platform event, as the poller, the readiness poll and the IM
+ * tools hand it to the router. Every field the router reads is named here; the
+ * PR facts stay optional because only some events carry them.
+ */
+export interface RouterEvent extends ReadinessFacts {
+  providerEventId: string
+  kind: string
+  objectType: 'issue' | 'pr'
+  number: string | number
+  repository: string
+  title?: string
+  body?: string
+  state?: string
+  version?: string
+  actor?: string
+  /** The Issue author on a polled snapshot (trust belongs to the creator, not the actor). */
+  creator?: string
+  trusted?: boolean
+  commentId?: string | number
+  labels?: string[]
+  summary?: string
+  headSha?: string
+  headRef?: string
+  baseRef?: string
+  merged?: boolean
+  /** Set by a caller that already resolved the PR's provenance. */
+  _source?: TicketSource
+}
+
+/**
+ * The storage this module reads. `RepoPort` covers it, except the CallIntent
+ * ledger, whose `receipt`/`expectedExternal` the schema keeps opaque while this
+ * module compares their fields (see `LedgerCall`); the ledger's read side is
+ * declared with those fields named and its write side keeps the stored record.
+ */
+export interface RouterStore extends Omit<RepoPort, 'calls'> {
+  calls: {
+    get(callId: string): LedgerCall | undefined
+    entries(): Iterable<[string, LedgerCall]>
+    put(callId: string, value: CallIntent): Promise<void>
+  }
+}
+
+/** What a Run is asked to do, as the router's admission decision settles it. */
+export interface CreateRunOptions {
+  workspaceId: string
+  ticket: Ticket
+  branch?: string
+  triggerEventIds: string[]
+  kind: string
+  purpose: string
+  reviewedHead?: string
+  /** The event that asked for the Run; absent for an operator action. */
+  event?: RouterEvent
+}
+
+/** Create the queued Run admission decided on. */
+export type CreateRun = (options: CreateRunOptions) => Promise<Run> | Run
+
+/** Steer one Issue change into the Run already working on it. */
+export interface SteerIssueUpdateArgs {
+  workspaceId: string
+  ticket: Ticket
+  event: RouterEvent
+  activeRun: Run
+}
+
+/** True when the change reached the active Run's Session. */
+export type SteerIssueUpdate = (
+  args: SteerIssueUpdateArgs,
+) => Promise<boolean | void> | boolean | void
+
+/** Everything `createRouter` accepts. */
+export interface RouterOptions {
+  repo: RouterStore
+  log?: (message: string) => void
+  createRun: CreateRun
+  steerIssueUpdate?: SteerIssueUpdate | null
+}
+
+/** What handling one event decided. */
+export interface HandleResult {
+  admit?: boolean
+  duplicate?: boolean
+  ticketId?: string
+  runId?: string
+  reason?: string
+}
+
+/** What an operator action on one Ticket decided. */
+export interface RouterResult {
+  admit: boolean
+  reason: string
+  ticketId?: string
+  runId?: string
+  workspaceId?: string
+}
+
+/** The optional per-event inputs a caller may supply. */
+export interface HandleEventOptions {
+  selfLogin?: string | null
+}
+
+/** The per-event inputs `maybeSchedule` reads. */
+export interface ScheduleOptions {
+  selfUpdate?: boolean
+  selfLogin?: string | null
+}
+
+/** One Ticket's fields plus the branch admission should judge it by. */
+type AdmissionTicketInput = Ticket & { branch?: string }
+
+/** The Run fields a finished Run reports; the router stamps `endedAt`. */
+export type RunOutcome = Partial<Run>
+
+/** The router the service keeps. */
+export interface Router {
+  handleEvent(binding: Binding, event: RouterEvent, options?: HandleEventOptions): Promise<HandleResult>
+  persistEvent(
+    workspaceId: string,
+    event: RouterEvent,
+    status?: WorkEvent['status'],
+  ): Promise<{ event: WorkEvent, duplicate: boolean }>
+  finishRun(runId: string, outcome: RunOutcome): Promise<void>
+  requeueTicket(ticketId: string): Promise<RouterResult>
+  reviewTicket(ticketId: string): Promise<RouterResult>
+  approveTicket(ticketId: string): Promise<RouterResult>
+  rejectTicket(ticketId: string): Promise<RouterResult>
+  newTicket(workspaceId: string, event: RouterEvent): Ticket
+  appliesToTicket: typeof appliesToTicket
+  linkReferencedIssues(workspaceId: string, prTicket: Ticket, event: RouterEvent): Promise<void>
+}
+
+/**
  * Keep the latest Issue comments on the Ticket so a Run can see every comment
  * in its context, not only the event that happened to trigger it.
  */
-function withIssueComment(comments, event) {
+function withIssueComment(
+  comments: Ticket['comments'],
+  event: RouterEvent,
+): Ticket['comments'] {
   const body = String(event.body ?? '')
   if (!body.trim()) return comments
   const key = event.commentId !== undefined ? String(event.commentId) : event.providerEventId
   const existing = Array.isArray(comments) ? comments : []
   if (key && existing.some(comment => comment.key === key)) return existing
-  const entry = {
+  const entry: NonNullable<Ticket['comments']>[number] = {
     ...(key ? { key } : {}),
     ...(event.actor ? { actor: event.actor } : {}),
     body: body.slice(0, 4000),
@@ -38,8 +182,10 @@ function withIssueComment(comments, event) {
   return [...existing, entry].slice(-ISSUE_COMMENT_HISTORY)
 }
 
-export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate = null }) {
-  function newTicket(workspaceId, event) {
+export function createRouter({
+  repo, log = () => {}, createRun, steerIssueUpdate = null,
+}: RouterOptions): Router {
+  function newTicket(workspaceId: string, event: RouterEvent): Ticket {
     const now = new Date().toISOString()
     const isPr = event.objectType === 'pr'
     return {
@@ -68,9 +214,9 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
   // workspace (a Worker may open the PR with gh/glab/tea instead of the plugin
   // tool). The event may have arrived before the creation receipt, so every
   // PR event is checked against the ledger and the Runs.
-  function allCalls() { return [...repo.calls.entries()].map(([, c]) => c) }
+  function allCalls(): LedgerCall[] { return [...repo.calls.entries()].map(([, c]) => c) }
 
-  function workRunOnBranch(workspaceId, branch) {
+  function workRunOnBranch(workspaceId: string, branch: string | undefined): Run | null {
     if (!branch) return null
     const runs = repo.runsOfWorkspace(workspaceId)
       .filter(r => r.branch === branch && r.purpose !== 'review' && r.purpose !== 'task' && r.purpose !== 'release')
@@ -79,7 +225,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
   }
 
   /** A task Run's PR: a task PR (never an internal development PR). */
-  function taskRunOnBranch(workspaceId, branch) {
+  function taskRunOnBranch(workspaceId: string, branch: string | undefined): Run | null {
     if (!branch) return null
     const runs = repo.runsOfWorkspace(workspaceId)
       .filter(r => r.branch === branch && r.purpose === 'task')
@@ -87,7 +233,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     return runs[0] ?? null
   }
 
-  function intendedSource(workspaceId, pr, actor) {
+  function intendedSource(workspaceId: string, pr: PrIdentity, actor: string | undefined): TicketSource | null {
     const calls = allCalls()
     const intent = matchPrIntent(calls, workspaceId, pr)
     if (intent) {
@@ -103,7 +249,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     return run ? { kind: 'run', runId: run.runId, actor } : null
   }
 
-  function prSource(workspaceId, event) {
+  function prSource(workspaceId: string, event: RouterEvent): TicketSource {
     return event._source ?? intendedSource(workspaceId, event, event.actor) ?? { kind: 'external', actor: event.actor }
   }
 
@@ -114,7 +260,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
    * CallIntent without `inboundKey`; anything else was created by a developer
    * directly on the platform.
    */
-  function issueSource(workspaceId, event) {
+  function issueSource(workspaceId: string, event: RouterEvent): TicketSource {
     const call = allCalls().find(c => intentMatchesIssue(c, workspaceId, event.repository, event.number))
     // A polled event's `creator` is the Issue's author; its `actor` may be a
     // later labeler or commenter. Trust belongs to the creator only.
@@ -133,7 +279,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     }
   }
 
-  function reconcileIssueSource(workspaceId, ticket, event) {
+  function reconcileIssueSource(workspaceId: string, ticket: Ticket, event: RouterEvent): Ticket {
     if (ticket.source?.kind === 'im') return ticket
     const source = issueSource(workspaceId, event)
     if (source.kind !== 'external') return { ...ticket, source }
@@ -141,12 +287,13 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     // this time; only accept it for the recorded creator.
     if (typeof event.trusted === 'boolean' && source.actor === ticket.source?.actor
       && ticket.source?.trusted !== event.trusted) {
-      return { ...ticket, source: { ...ticket.source, trusted: event.trusted } }
+      // The recorded source keeps its shape; only the trust bit is replaced.
+      return { ...ticket, source: { ...ticket.source, trusted: event.trusted } as TicketSource }
     }
     return ticket
   }
 
-  function reconcilePrSource(workspaceId, ticket, event) {
+  function reconcilePrSource(workspaceId: string, ticket: Ticket, event: RouterEvent): Ticket {
     if (ticket.objectType !== 'pr' || ticket.source?.kind === 'run' || ticket.source?.kind === 'task' || ticket.source?.kind === 'release') return ticket
     const source = intendedSource(workspaceId, {
       number: ticket.number, headRef: event.headRef ?? ticket.headRef, headSha: event.headSha,
@@ -155,9 +302,16 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
   }
 
   /** Branch-attributed internal PR: carry the Run's branch/worktree and link its Issue. */
-  async function attributePrToRun(workspaceId, prTicket, source, now) {
+  async function attributePrToRun(
+    workspaceId: string,
+    prTicket: Ticket,
+    source: TicketSource | undefined,
+    now: string,
+  ): Promise<Ticket> {
     if (prTicket.objectType !== 'pr' || source?.kind !== 'run' || source.callId) return prTicket
-    const run = repo.runOf(source.runId)
+    // A branch-attributed source always names its Run; without one there is
+    // nothing to attribute this PR to.
+    const run = source.runId === undefined ? null : repo.runOf(source.runId)
     if (!run || run.purpose === 'review' || run.purpose === 'task' || run.purpose === 'release' || !run.branch) return prTicket
     let links = [...(prTicket.links ?? [])]
     const runTicket = run.ticketId ? repo.tickets.get(run.ticketId) : null
@@ -184,12 +338,16 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     }
   }
 
-  async function persistEvent(workspaceId, event, status = 'pending') {
+  async function persistEvent(
+    workspaceId: string,
+    event: RouterEvent,
+    status: WorkEvent['status'] = 'pending',
+  ): Promise<{ event: WorkEvent, duplicate: boolean }> {
     const key = eventKey(workspaceId, event.providerEventId)
     const existing = repo.events.get(key)
     if (existing && existing.status !== 'pending') return { event: existing, duplicate: true }
     if (existing) return { event: existing, duplicate: false }
-    const record = {
+    const record: WorkEvent = {
       eventId: key,
       workspaceId,
       providerEventId: event.providerEventId,
@@ -215,7 +373,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
    * edit must not queue a second Run. An update whose steering failed stays in
    * the queue through its own pending event, so its echo is not suppressed.
    */
-  function selfUpdateEcho(workspaceId, event) {
+  function selfUpdateEcho(workspaceId: string, event: RouterEvent): boolean {
     // The event the tool itself routed is the request, not an echo: it must
     // stay eligible for re-evaluation while it waits for the ticket lock.
     if (String(event.providerEventId ?? '').startsWith('update:')) return false
@@ -240,11 +398,12 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     })
   }
 
-  /**
-   * Handle one normalized Git event.
-   * @returns {Promise<{duplicate?: boolean, ticketId?: string, runId?: string, reason?: string}>}
-   */
-  async function handleEvent(binding, event, options = {}) {
+  /** Handle one normalized Git event. */
+  async function handleEvent(
+    binding: Binding,
+    event: RouterEvent,
+    options: HandleEventOptions = {},
+  ): Promise<HandleResult> {
     const workspaceId = binding.workspaceId
     const policy = binding.policy
     if (event.repository && event.repository.toLowerCase() !== binding.project.repository.toLowerCase()) {
@@ -282,7 +441,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     if (stale) {
       // A receipt may have upgraded the source even though the event is old.
       if (ticket !== repo.tickets.get(key)) await repo.tickets.put(key, { ...ticket, updatedAt: new Date().toISOString() })
-      const recorded = { ...stored, status: 'ignored', summary: 'stale-version' }
+      const recorded: WorkEvent = { ...stored, status: 'ignored', summary: 'stale-version' }
       await repo.events.put(eventKey(workspaceId, event.providerEventId), recorded)
       return { admit: false, reason: 'stale-version', ticketId: key }
     }
@@ -292,9 +451,9 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     const commentLike = ['issue_commented', 'pr_comment', 'pr_review_comment', 'pr_review_submitted', 'pr_check_failed', 'pr_check_completed', ...SYNTHETIC_PR_EVENT_KINDS].includes(event.kind)
     const selfComment = event.commentId !== undefined && event.commentId !== null
       && allCalls().some(call => call?.receipt?.commentId !== undefined && call?.receipt?.commentId !== null
-        && String(call.receipt.commentId) === String(event.commentId))
+        && String(call.receipt?.commentId) === String(event.commentId))
     const selfUpdate = selfUpdateEcho(workspaceId, event)
-    const next = {
+    const next: Ticket = {
       ...ticket,
       title: event.title ?? ticket.title,
       body: commentLike ? ticket.body : (event.body ?? ticket.body),
@@ -324,19 +483,19 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     // Reasons a Run could start later without a new event: the lock clears,
     // or a creation receipt may still resolve an unknown PR provenance.
     const busyReasons = new Set(['ticket-busy', 'branch-busy', 'provenance-unknown', 'approval-limit'])
-    const status = result.runId || result.reason === 'steered' ? 'handled' : (busyReasons.has(result.reason) ? 'pending' : 'ignored')
+    const status: WorkEvent['status'] = result.runId || result.reason === 'steered' ? 'handled' : (busyReasons.has(result.reason ?? '') ? 'pending' : 'ignored')
     await repo.events.put(eventKey(workspaceId, event.providerEventId), { ...stored, status, summary: result.reason })
     return result
   }
 
-  function isStaleEvent(ticket, event) {
+  function isStaleEvent(ticket: Ticket, event: RouterEvent): boolean {
     // A check result is valid only for the checked commit.
     if (event.kind === 'pr_check_failed' && event.headSha && ticket.headSha && event.headSha !== ticket.headSha) return true
     if (event.kind === 'pr_synchronized' && event.headSha && ticket.headSha && event.headSha === ticket.headSha) return true
     return false
   }
 
-  async function linkReferencedIssues(workspaceId, prTicket, event) {
+  async function linkReferencedIssues(workspaceId: string, prTicket: Ticket, event: RouterEvent): Promise<void> {
     const refs = issueRefsInPr(event.body)
     if (refs.length === 0) return
     const links = [...(prTicket.links ?? [])]
@@ -357,7 +516,13 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     prTicket.links = links
   }
 
-  async function maybeSchedule(binding, ticket, event, policy, options = {}) {
+  async function maybeSchedule(
+    binding: Binding,
+    ticket: Ticket,
+    event: RouterEvent,
+    policy: Policy,
+    options: ScheduleOptions = {},
+  ): Promise<HandleResult> {
     const workspaceId = binding.workspaceId
     // Ticket lock includes a queued Run: two events never enqueue two Runs.
     const activeRun = repo.activeRunOfTicket(ticket.ticketId)
@@ -373,15 +538,16 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     const activeCount = repo.activeRuns(workspaceId).length
     const awaitingApprovalCount = repo.ticketsOfState(workspaceId, 'awaiting_approval').length
     const calls = allCalls()
-    const externalIds = new Set(calls.filter(c => c?.receipt?.commentId).map(c => `comment:${c.receipt.commentId}`))
+    const externalIds = new Set(calls.filter(c => c?.receipt?.commentId).map(c => `comment:${c.receipt?.commentId}`))
     const unresolvedIntent = ticket.objectType === 'pr' && ticket.source?.kind !== 'run'
       ? hasUnresolvedPrIntent(calls, workspaceId, { branch: event.headRef ?? ticket.headRef, number: ticket.number })
       : null
     // An Issue change the plugin itself already steered into the active Run
     // must not queue anything when the poller reads it back.
     if (options.selfUpdate) return { admit: false, reason: 'self-event', ticketId: ticket.ticketId }
-    const decision = evaluateAdmission({
-      ticket: { ...ticket, branch },
+    const admissionTicket: AdmissionTicketInput = { ...ticket, branch }
+    const decision: Admission = evaluateAdmission({
+      ticket: admissionTicket,
       event,
       policy,
       activeRun,
@@ -406,7 +572,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
           const steered = await steerIssueUpdate({ workspaceId, ticket, event, activeRun })
           if (steered) return { admit: false, reason: 'steered', ticketId: ticket.ticketId }
         } catch (error) {
-          log(`steer failed for ${ticket.ticketId}: ${redact(String(error?.message ?? error))}`)
+          log(`steer failed for ${ticket.ticketId}: ${redact(errorText(error))}`)
         }
       }
       return { ...decision, ticketId: ticket.ticketId }
@@ -422,7 +588,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
       && (ticket.state === 'waiting_external' || ticket.state === 'processed' || ticket.state === 'needs_human'
         || ticket.state === 'rejected' || ticket.waitReason !== undefined || ticket.recoveryCondition !== undefined
         || ticket.processed !== undefined)) {
-      const rest = { ...ticket }
+      const rest: Ticket = { ...ticket }
       delete rest.processed
       scheduledTicket = {
         ...rest, state: 'tracking', waitReason: undefined, recoveryCondition: undefined,
@@ -449,7 +615,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     return { admit: true, reason: 'scheduled', ticketId: ticket.ticketId, runId: run.runId }
   }
 
-  function branchForIssue(ticket) {
+  function branchForIssue(ticket: Ticket): string {
     if (ticket.branch) return ticket.branch
     return `agent/issue-${ticket.number}`
   }
@@ -462,9 +628,8 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
    * evaluateAdmission); a comment on an open Issue does, so this remains the
    * explicit recovery entry for everything else. It bypasses the retry limit
    * on purpose: an operator asked for this Run after checking side effects.
-   * @returns {Promise<{admit: boolean, reason: string, ticketId?: string, runId?: string, workspaceId?: string}>}
    */
-  async function requeueTicket(ticketId) {
+  async function requeueTicket(ticketId: string): Promise<RouterResult> {
     const ticket = repo.tickets.get(ticketId)
     if (!ticket) return { admit: false, reason: 'ticket-missing' }
     if (ticket.state !== 'waiting_external' && ticket.state !== 'needs_human') return { admit: false, reason: 'ticket-not-waiting' }
@@ -477,7 +642,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
       if (ticket.externalState && ticket.externalState !== 'open') return { admit: false, reason: 'closed' }
       if (repo.activeRunOfTicket(ticket.ticketId)) return { admit: false, reason: 'ticket-busy' }
       const now = new Date().toISOString()
-      const updated = {
+      const updated: Ticket = {
         ...ticket, state: 'tracking', waitReason: undefined, recoveryCondition: undefined, updatedAt: now,
       }
       await repo.tickets.put(ticket.ticketId, updated)
@@ -501,7 +666,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     const branchBusy = repo.runsOfWorkspace(ticket.workspaceId).some(r =>
       (r.status === 'running' || r.status === 'queued') && r.branch === branch && r.ticketId !== ticket.ticketId)
     if (branchBusy) return { admit: false, reason: 'branch-busy' }
-    const updated = {
+    const updated: Ticket = {
       ...ticket, state: 'tracking', waitReason: undefined, recoveryCondition: undefined,
       updatedAt: new Date().toISOString(),
     }
@@ -522,7 +687,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
    * approval gate held back. The triage Run's Session is reused by the runner
    * (no new Session); the branch/worktree is created only now.
    */
-  async function approveTicket(ticketId) {
+  async function approveTicket(ticketId: string): Promise<RouterResult> {
     const ticket = repo.tickets.get(ticketId)
     if (!ticket) return { admit: false, reason: 'ticket-missing' }
     if (ticket.objectType !== 'issue') return { admit: false, reason: 'not-issue' }
@@ -536,7 +701,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
       (r.status === 'running' || r.status === 'queued') && r.branch === branch && r.ticketId !== ticket.ticketId)
     if (branchBusy) return { admit: false, reason: 'branch-busy' }
     const now = new Date().toISOString()
-    const updated = {
+    const updated: Ticket = {
       ...ticket, state: 'tracking', waitReason: undefined, recoveryCondition: undefined,
       approval: { at: now },
       updatedAt: now,
@@ -558,7 +723,7 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
    * itself again. A later comment or reopen only asks for a fresh read-only
    * triage and returns it to awaiting_approval.
    */
-  async function rejectTicket(ticketId) {
+  async function rejectTicket(ticketId: string): Promise<RouterResult> {
     const ticket = repo.tickets.get(ticketId)
     if (!ticket) return { admit: false, reason: 'ticket-missing' }
     if (ticket.objectType !== 'issue') return { admit: false, reason: 'not-issue' }
@@ -579,9 +744,9 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
    * trigger that was suppressed before admission was fixed, and may be used
    * on a PR that is already closed or merged for a retrospective review.
    * The Run never gets a branch, so an external PR still grants no write
-   * access. @returns {Promise<{admit: boolean, reason: string, ticketId?: string, runId?: string, workspaceId?: string}>}
+   * access.
    */
-  async function reviewTicket(ticketId) {
+  async function reviewTicket(ticketId: string): Promise<RouterResult> {
     const ticket = repo.tickets.get(ticketId)
     if (!ticket) return { admit: false, reason: 'ticket-missing' }
     if (ticket.objectType !== 'pr' || ticket.source?.kind === 'run' || ticket.source?.kind === 'task') return { admit: false, reason: 'not-external-pr' }
@@ -603,11 +768,11 @@ export function createRouter({ repo, log = () => {}, createRun, steerIssueUpdate
     return { admit: true, reason: 'review-scheduled', ticketId: ticket.ticketId, runId: run.runId, workspaceId: ticket.workspaceId }
   }
 
-  async function finishRun(runId, outcome) {
+  async function finishRun(runId: string, outcome: RunOutcome): Promise<void> {
     const run = repo.runOf(runId)
     if (!run) return
     const ticket = repo.tickets.get(run.ticketId)
-    const updatedRun = { ...run, ...outcome, endedAt: outcome.endedAt ?? new Date().toISOString() }
+    const updatedRun: Run = { ...run, ...outcome, endedAt: outcome.endedAt ?? new Date().toISOString() }
     await repo.runs.put(runId, updatedRun)
     if (ticket) {
       const policy = repo.bindingOf(run.workspaceId)?.policy ?? { retryLimit: 3 }
