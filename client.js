@@ -68,6 +68,25 @@ window.__ModuleLoader__.load({
       'status.approvalNoTriage': '尚无分诊结论',
       'status.approvalIssue': '查看 Issue',
       'status.rejectConfirm': '拒绝这个 Issue 的开发？之后新的评论或重新打开只会再做一次只读分诊。',
+      'epic.title': 'Epic 计划',
+      'epic.issue': 'Epic Issue',
+      'epic.pr': 'Epic PR',
+      'epic.sub.heading': '子任务',
+      'epic.sub.none': '无依赖',
+      'epic.sub.deps': '依赖',
+      'epic.sub.attempts': '尝试次数',
+      'epic.state.planning': '规划中',
+      'epic.state.running': '开发中',
+      'epic.state.pr_open': '待合并',
+      'epic.state.done': '已完成',
+      'epic.state.needs_human': '需人工核对',
+      'epic.state.cancelled': '已取消',
+      'epic.state.pending': '等待开始',
+      'epic.state.awaiting_review': '待评审',
+      'epic.state.rework': '返工中',
+      'epic.state.merged': '已合并',
+      'epic.state.abandoned': '已放弃',
+      'epic.state.blocked': '受阻',
       'refresh': '刷新',
       'tab.overview': '总览',
       'tab.workspaces': '工作区',
@@ -127,6 +146,8 @@ window.__ModuleLoader__.load({
       'prompts.releaseHint': '发布版本 PR Run 的指令部分。Worker 按项目 AGENTS.md 的发布说明把版本声明改成已锁定的目标版本、在 PR 描述的发布说明块（`<!-- superagent:release-notes:start -->` 与 `<!-- superagent:release-notes:end -->` 之间）撰写本次发布的说明并运行发布校验；插件在 PR 合并后读取该说明块作为 Release notes，缺少或为空时退回按提交标题生成的说明。不得自行计算或更改目标版本，不得创建 tag 或 Release。',
       'prompts.im': 'IM 消息提示词',
       'prompts.imHint': 'IM 对话 Session 回答用户消息的指令部分；同一对话复用同一个 Session，历史由 DSH 原生 Session 机制保留，不再另行注入历史块。留空时的默认提示词已包含「不得修改代码或文件、提出开发需求时先用自己的话复述你理解的目标与要解决的问题并等待确认、用 superagent_create_issue 建单、用 superagent_update_issue 更新已有 Issue 并回复 Issue 链接」的约束；用户可发送 /new 开启全新对话。',
+      'prompts.epic': 'Epic 提示词',
+      'prompts.epicHint': 'Epic 会话每一轮的指令部分。Epic 复用同一个长期 Session，每轮只做一件事：用 superagent_epic_plan 拆分并记录计划、用 superagent_epic_review 与 superagent_epic_merge 评审并合入子 PR、用 superagent_epic_sub 决定返工或放弃，或确认 Epic 自己的 PR 后报告。子 PR 合入 Epic 分支由 Epic 会话执行，Epic 分支合入 base 分支始终由人完成。',
       'prompts.placeholder': '留空使用默认',
       'prompts.reset': '恢复默认',
       'prompts.expand': '展开提示词',
@@ -293,6 +314,25 @@ window.__ModuleLoader__.load({
       'status.approvalNoTriage': 'No triage conclusion yet',
       'status.approvalIssue': 'View Issue',
       'status.rejectConfirm': 'Reject development of this Issue? A later comment or reopen will only run another read-only triage.',
+      'epic.title': 'Epic plans',
+      'epic.issue': 'Epic Issue',
+      'epic.pr': 'Epic PR',
+      'epic.sub.heading': 'Sub Issues',
+      'epic.sub.none': 'no deps',
+      'epic.sub.deps': 'deps',
+      'epic.sub.attempts': 'attempts',
+      'epic.state.planning': 'Planning',
+      'epic.state.running': 'Running',
+      'epic.state.pr_open': 'PR open',
+      'epic.state.done': 'Done',
+      'epic.state.needs_human': 'Needs a human',
+      'epic.state.cancelled': 'Cancelled',
+      'epic.state.pending': 'Pending',
+      'epic.state.awaiting_review': 'Awaiting review',
+      'epic.state.rework': 'Rework',
+      'epic.state.merged': 'Merged',
+      'epic.state.abandoned': 'Abandoned',
+      'epic.state.blocked': 'Blocked',
       'refresh': 'Refresh',
       'tab.overview': 'Overview',
       'tab.workspaces': 'Workspaces',
@@ -352,6 +392,8 @@ window.__ModuleLoader__.load({
       'prompts.releaseHint': 'The instruction part for a release version PR Run. The Worker follows the project AGENTS.md release instructions to update version declarations to the frozen target version, writes the release notes in the PR description between `<!-- superagent:release-notes:start -->` and `<!-- superagent:release-notes:end -->` and runs the release validation; the plugin reads that block after the PR merges and uses it as the Release notes, falling back to generated commit titles when it is missing or blank. It must not calculate or change the target version and must not create tags or Releases.',
       'prompts.im': 'IM message prompt',
       'prompts.imHint': 'The instruction part for the IM conversation Session answering a user message; one conversation reuses one Session, and history stays in the native DSH Session instead of an injected history block. The default used when empty forbids editing code or files, asks the Session to restate a development request in its own words and wait for the user to confirm before acting, and requires creating an Issue with superagent_create_issue, updating existing Issues with superagent_update_issue and replying with the Issue link; the user can send /new to start a fresh conversation.',
+      'prompts.epic': 'Epic prompt',
+      'prompts.epicHint': 'The instruction part for one turn of an Epic Session. An Epic reuses one long-lived Session and each turn does exactly one thing: split the Issue and record the plan with superagent_epic_plan, review and merge sub pull requests with superagent_epic_review and superagent_epic_merge, rework or abandon with superagent_epic_sub, or confirm the Epic\'s own pull request and report. The Epic Session merges sub pull requests into the Epic branch; merging the Epic branch into the base branch is always left to a human.',
       'prompts.placeholder': 'Empty uses the default',
       'prompts.reset': 'Restore default',
       'prompts.expand': 'Expand prompt',
@@ -514,6 +556,12 @@ window.__ModuleLoader__.load({
       .wsa-filter:focus-within { outline: 2px solid var(--dsw-alias-state-business-primary); }
       .wsa-list > * + *, .wsa-preferences .wsa-card > .wsa-field + .wsa-field { border-top: .5px solid var(--dsw-alias-border-l2); }
       .wsa-list article.wsa-rowhead { gap: 22px; padding-block: 14px; overflow-wrap: anywhere; }
+      .wsa-subs { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
+      .wsa-sub { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto auto auto;
+        align-items: center; gap: 4px 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+      .wsa-sub-key { font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); font-weight: 500; }
+      .wsa-sub-title { color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .wsa-sub a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
       .wsa-copy { flex: 1; min-width: 0; }
       .wsa-line, .wsa-meta { flex-wrap: wrap; gap: 4px 8px; }
       .wsa-line h4 { font-size: 14px; line-height: 22px; font-weight: 500; margin: 0; }
@@ -583,6 +631,7 @@ window.__ModuleLoader__.load({
         .wsa-bot-label { display: none; }
         .wsa-grid { grid-template-columns: minmax(0,1fr); }
         .wsa-list article.wsa-rowhead { flex-direction: column; align-items: stretch; gap: 10px; }
+        .wsa-sub { grid-template-columns: auto minmax(0,1fr) auto; gap: 4px 8px; }
         .wsa-tabs { gap: 12px; }
         .wsa-header { padding-inline: 14px; }
         .wsa-toolbar { gap: 4px; }
@@ -769,6 +818,7 @@ window.__ModuleLoader__.load({
           task: promptOf('task'),
           im: promptOf('im'),
           release: promptOf('release'),
+          epic: promptOf('epic'),
         },
         workspaces: rows.map(row => fromWorkspace(row)),
       }
@@ -818,7 +868,7 @@ window.__ModuleLoader__.load({
         return ms === null ? String(text ?? '').trim() : ms
       }
       const prompts = {}
-      for (const role of ['worker', 'review', 'triage', 'task', 'im', 'release']) {
+      for (const role of ['worker', 'review', 'triage', 'task', 'im', 'release', 'epic']) {
         const value = form.prompts?.[role]
         if (typeof value !== 'string' || value.trim() === '') continue
         // The displayed default is not a custom override; omit it (and a
@@ -1684,6 +1734,69 @@ window.__ModuleLoader__.load({
             ),
           )
         }
+        // One label per Epic and sub state, in the same shape as the IM-bot
+        // statuses: a known state gets its dictionary label, an unknown one is
+        // shown verbatim rather than dropped.
+        const EPIC_STATES = {
+          planning: 'epic.state.planning', running: 'epic.state.running', pr_open: 'epic.state.pr_open',
+          done: 'epic.state.done', needs_human: 'epic.state.needs_human', cancelled: 'epic.state.cancelled',
+          pending: 'epic.state.pending', awaiting_review: 'epic.state.awaiting_review', rework: 'epic.state.rework',
+          merged: 'epic.state.merged', abandoned: 'epic.state.abandoned', blocked: 'epic.state.blocked',
+        }
+        const stateLabel = (state) => {
+          const labelKey = EPIC_STATES[String(state ?? '')]
+          return labelKey ? t(labelKey) : String(state ?? '')
+        }
+        const stateTone = (state) => {
+          if (state === 'done' || state === 'merged') return 'success'
+          if (state === 'needs_human' || state === 'blocked') return 'warning'
+          if (state === 'cancelled' || state === 'abandoned') return 'danger'
+          if (state === 'running' || state === 'awaiting_review' || state === 'rework' || state === 'pr_open') return 'info'
+          return 'outline'
+        }
+        // The Epic section is only rendered when the workspace has one: an empty
+        // list says nothing an operator can act on.
+        const epics = Array.isArray(status.epics) ? status.epics : []
+        const renderSub = (sub) => {
+          const deps = Array.isArray(sub.dependsOn) && sub.dependsOn.length > 0
+            ? sub.dependsOn.join(', ') : t('epic.sub.none')
+          return h('li', { key: sub.key, className: 'wsa-sub' },
+            h('span', { className: 'wsa-sub-key' }, String(sub.key ?? '')),
+            h('span', { className: 'wsa-sub-title' }, sub.title ?? ''),
+            h(Tag, { tone: stateTone(sub.state) }, stateLabel(sub.state)),
+            h('span', null, `${t('epic.sub.deps')}: ${deps}`),
+            h('span', null, `${t('epic.sub.attempts')}: ${sub.attempts ?? 0}`),
+            sub.prUrl
+              ? h('a', { href: sub.prUrl, title: `${t('epic.pr')} #${sub.prNumber ?? ''}`, target: '_blank', rel: 'noreferrer' },
+                  `#${sub.prNumber ?? ''}`)
+              : null,
+          )
+        }
+        const renderEpic = (epic) => {
+          const ref = (epic.number === undefined || epic.number === null ? '' : ` #${epic.number}`)
+          return h('article', { key: epic.epicId, className: 'wsa-rowhead wsa-epic' },
+            h('div', { className: 'wsa-copy' },
+              h('div', { className: 'wsa-line' },
+                h('h4', null, epic.title || `${t('epic.issue')}${ref}`),
+                h(Tag, { tone: stateTone(epic.state) }, stateLabel(epic.state)),
+              ),
+              h('div', { className: 'wsa-meta' },
+                h('span', null, epic.repository),
+                epic.url
+                  ? h('a', { href: epic.url, title: t('epic.issue'), target: '_blank', rel: 'noreferrer' },
+                      `${t('epic.issue')}${ref}`)
+                  : h('span', null, `${t('epic.issue')}${ref}`),
+                epic.branch ? h('span', null, String(epic.branch)) : null,
+                epic.prUrl
+                  ? h('a', { href: epic.prUrl, title: t('epic.pr'), target: '_blank', rel: 'noreferrer' },
+                      `${t('epic.pr')} #${epic.prNumber ?? ''}`)
+                  : null,
+              ),
+              h('ul', { className: 'wsa-subs', 'aria-label': t('epic.sub.heading') },
+                (Array.isArray(epic.subs) ? epic.subs : []).map(renderSub)),
+            ),
+          )
+        }
         const statusSection = !status.ready
           ? h('p', { className: 'wsa-notice', role: 'status' }, t('status.notReady'))
           : h('section', { className: 'wsa-dashboard', 'aria-label': t('status.title') },
@@ -1721,6 +1834,14 @@ window.__ModuleLoader__.load({
               h('div', { className: 'wsa-list' }, enabledBindings.length ? enabledBindings.map(renderWorkspace)
                 : h('p', { className: 'wsa-empty' }, t('workspaces.empty'))),
             ),
+            epics.length > 0
+              ? h('section', { className: 'wsa-section wsa-epics' },
+                h('div', { className: 'wsa-cap' },
+                  h('h3', null, t('epic.title'), h('span', null, epics.length)),
+                ),
+                h('div', { className: 'wsa-list' }, epics.map(renderEpic)),
+              )
+              : null,
           )
         const pollSection = (
           h('section', { className: 'wsa-section wsa-poll' },
@@ -1816,7 +1937,7 @@ window.__ModuleLoader__.load({
           h('section', { className: 'wsa-section' },
             h('h3', { className: 'wsa-heading' }, t('prompts.title')),
             h('p', { className: 'wsa-hint' }, t('prompts.hint')),
-            h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'task', 'im', 'release'].map(role => {
+            h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'task', 'im', 'release', 'epic'].map(role => {
               const id = makeId(prefix, 'prompt', role)
               const panelId = makeId(prefix, 'prompt', role, 'panel')
               const defaultText = typeof state.defaultPrompts?.[role] === 'string' ? state.defaultPrompts[role] : ''

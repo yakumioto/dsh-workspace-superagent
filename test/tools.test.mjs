@@ -8,6 +8,7 @@ const TOOL_NAMES = [
   'superagent_reply', 'superagent_search_issues', 'superagent_create_issue', 'superagent_update_issue',
   'superagent_get_ticket', 'superagent_start_task', 'superagent_release', 'superagent_cancel_task',
   'superagent_report', 'superagent_push', 'superagent_create_pr', 'superagent_comment',
+  'superagent_epic_plan', 'superagent_epic_review', 'superagent_epic_merge', 'superagent_epic_sub',
 ]
 
 const deps = {
@@ -23,6 +24,10 @@ const deps = {
   push: async () => ({ ok: 'push' }),
   createPr: async () => ({ ok: 'createPr' }),
   comment: async () => ({ ok: 'comment' }),
+  epicPlan: async () => ({ ok: 'epicPlan' }),
+  epicReview: async () => ({ ok: 'epicReview' }),
+  epicMerge: async () => ({ ok: 'epicMerge' }),
+  epicSub: async () => ({ ok: 'epicSub' }),
 }
 
 function fakeToolsService() {

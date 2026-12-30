@@ -901,6 +901,37 @@ test('saving prompts that still equal the defaults stores no custom override', a
   assert.deepEqual(save.payload.config.prompts, { im: 'M1' })
 })
 
+test('the Epic prompt is editable and its override survives a save', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const calls = []
+  const defaultPrompts = { worker: 'W', review: 'R', triage: 'T', task: 'TA', im: 'M', release: 'REL', epic: 'DEFAULT E' }
+  const state = {
+    config: { workspaces: [], prompts: { worker: 'W0', epic: 'E0' } },
+    revision: 'r1', writable: true, options: {}, credentials: {}, status: { ready: false },
+    defaultPrompts,
+  }
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') return { ok: true, value: { saved: true } }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = loadedTree
+  const promptOf = role => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith(`-prompt-${role}`))[0]
+
+  // A configured Epic prompt opens with its own text, not a blank editor.
+  assert.equal(promptOf('epic').props.value, 'E0')
+  promptOf('epic').props.onChange({ currentTarget: { value: 'E1 {baseBranch}' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  const save = calls.filter(call => call.endpoint === 'save').at(-1)
+  assert.deepEqual(save.payload.config.prompts, { worker: 'W0', epic: 'E1 {baseBranch}' })
+})
+
 test('config page edits direct bot credentials and manages authorization codes and grants', async () => {
   const react = makeReact()
   const mod = makeModule(react)
@@ -1333,7 +1364,7 @@ test('prompt editors are collapsible, collapsed by default, with accessible cont
 
   // Every prompt starts collapsed, with the role title visible and its editor hidden.
   let toggles = togglesOf(tree)
-  assert.equal(toggles.length, 6, 'one collapse toggle per prompt role')
+  assert.equal(toggles.length, 7, 'one collapse toggle per prompt role')
   assert.equal(promptOf(tree, 'triage').props.value, 'DEFAULT T', 'triage shows its default when unset')
   for (const toggle of toggles) {
     assert.equal(toggle.props['aria-expanded'], 'false')
@@ -2337,12 +2368,12 @@ test('prompts list the placeholder variables per role and keep the im-only ones'
   let tree = loaded
 
   const toggles = findAll(tree, node => node.type === 'button' && node.props['aria-expanded'] !== undefined)
-  assert.equal(toggles.length, 6)
+  assert.equal(toggles.length, 7)
   for (const toggle of toggles) toggle.props.onClick()
   tree = await react.render(element)
   const section = findAll(tree, node => node.props?.className === 'wsa-section' && stringsOf(node).join('').includes('prompts.title'))[0]
-  const panels = findAll(section, node => typeof node.props?.id === 'string' && /-prompt-(worker|review|triage|task|im|release)-panel$/.test(node.props.id))
-  assert.equal(panels.length, 6, 'one panel per prompt role')
+  const panels = findAll(section, node => typeof node.props?.id === 'string' && /-prompt-(worker|review|triage|task|im|release|epic)-panel$/.test(node.props.id))
+  assert.equal(panels.length, 7, 'one panel per prompt role')
   for (const panel of panels) {
     const text = stringsOf(panel).join('')
     assert.ok(text.includes('prompts.variables'))
@@ -2768,4 +2799,144 @@ test('a malformed host shows a field-level error so no broken URL is derived', a
     assert.equal(field(tree, 0, 'host').props['aria-invalid'], undefined, ok)
     assert.equal(hostError(), undefined, ok)
   }
+})
+
+
+test('overview lists each Epic with its subs, states, dependencies and PR links', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async (_channel, endpoint) => {
+    if (endpoint === 'describe') {
+      return {
+        ok: true,
+        value: {
+          config: { workspaces: [] },
+          revision: 'r1',
+          writable: true,
+          options: {},
+          credentials: {},
+          status: {
+            ready: true, bindings: [], bots: [], activeRuns: 0, queuedRuns: 0,
+            epics: [{
+              epicId: 'w1|w1|o/r|issue|7',
+              workspaceId: 'w1',
+              ticketId: 'w1|o/r|issue|7',
+              number: 7,
+              repository: 'o/r',
+              title: 'Split the login flow',
+              state: 'running',
+              branch: 'agent/issue-7',
+              baseBranch: 'main',
+              prNumber: 30,
+              prUrl: 'https://github.com/o/r/pull/30',
+              url: 'https://github.com/o/r/issues/7',
+              subs: [
+                { key: '01', title: 'Extract the session store', state: 'merged', dependsOn: [], attempts: 1, number: 11, prNumber: 21, prUrl: 'https://github.com/o/r/pull/21' },
+                { key: '02', title: 'Add the cookie adapter', state: 'awaiting_review', dependsOn: ['01'], attempts: 2, number: 12, prNumber: 22, prUrl: 'https://github.com/o/r/pull/22' },
+                { key: '03', title: 'Cover the migration', state: 'pending', dependsOn: ['01', '02'], attempts: 0, number: null, prNumber: null, prUrl: '' },
+              ],
+            }],
+          },
+        },
+      }
+    }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree } = await renderMainPanel(react, ctx, 'overview')
+
+  const section = findAll(tree, node => node.props?.className === 'wsa-section wsa-epics')[0]
+  assert.ok(section, 'the Epic section is its own section on the overview')
+  assert.ok(stringsOf(section).includes('epic.title'), 'the section has a heading')
+  assert.ok(stringsOf(section).includes('Split the login flow'), 'the Epic title comes from its Issue')
+  assert.ok(stringsOf(section).includes('epic.state.running'), 'the Epic state is labelled')
+  const links = findAll(section, node => node.type === 'a').map(node => node.props.href)
+  assert.ok(links.includes('https://github.com/o/r/issues/7'), 'the Epic Issue is linked')
+  assert.ok(links.includes('https://github.com/o/r/pull/30'), 'the Epic own PR is linked')
+
+  const subs = findAll(section, node => node.props?.className === 'wsa-sub')
+  assert.equal(subs.length, 3, 'one row per sub, in plan order')
+  const subText = subs.map(node => stringsOf(node).join(' '))
+  assert.ok(subText[0].includes('01') && subText[0].includes('Extract the session store'), subText[0])
+  assert.ok(subText[1].includes('Add the cookie adapter'), subText[1])
+  assert.ok(subText[1].includes('epic.sub.deps') && subText[1].includes('01'), 'a dependent sub names its deps')
+  assert.ok(subText[2].includes('02'), subText[2])
+  assert.ok(subText[0].includes('epic.sub.none'), 'a sub with no dependency says so')
+  assert.ok(subText[1].includes('epic.state.awaiting_review'), 'each sub shows its state')
+  assert.ok(subText[1].includes('epic.sub.attempts'), 'each sub shows its attempts')
+  const subLinks = findAll(section, node => node.type === 'a').map(node => node.props.href)
+  assert.ok(subLinks.includes('https://github.com/o/r/pull/21'), 'each sub PR is linked')
+})
+
+test('the Epic section is omitted when no Epic exists', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe'
+    ? {
+        ok: true,
+        value: {
+          config: { workspaces: [] }, revision: 'r1', writable: true, options: {}, credentials: {},
+          status: { ready: true, bindings: [], bots: [], activeRuns: 0, queuedRuns: 0, epics: [] },
+        },
+      }
+    : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree } = await renderMainPanel(react, ctx, 'overview')
+  assert.equal(findAll(tree, node => node.props?.className === 'wsa-section wsa-epics').length, 0,
+    'no Epic means no empty section')
+})
+
+test('an Epic that needs a human is shown, falling back to its Issue reference for a missing title', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async (_channel, endpoint) => (endpoint === 'describe'
+    ? {
+        ok: true,
+        value: {
+          config: { workspaces: [] }, revision: 'r1', writable: true, options: {}, credentials: {},
+          status: {
+            ready: true, bindings: [], bots: [], activeRuns: 0, queuedRuns: 0,
+            epics: [{
+              epicId: 'w1|w1|o/r|issue|9', workspaceId: 'w1', ticketId: 'w1|o/r|issue|9', number: 9,
+              repository: 'o/r', title: '', state: 'needs_human', branch: 'agent/issue-9', baseBranch: 'main',
+              prNumber: null, prUrl: '', url: '', subs: [],
+            }],
+          },
+        },
+      }
+    : { ok: true, value: {} }))
+  mod.apply(ctx)
+  const { tree } = await renderMainPanel(react, ctx, 'overview')
+  const section = findAll(tree, node => node.props?.className === 'wsa-section wsa-epics')[0]
+  assert.ok(section, 'an Epic that needs a human is shown')
+  const text = stringsOf(section).join(' ')
+  assert.ok(text.includes('epic.state.needs_human'))
+  assert.ok(text.includes('#9'), text)
+  // Its Issue has no link in this workspace, so no anchor is rendered.
+  assert.equal(findAll(section, node => node.type === 'a').length, 0)
+})
+
+test('Epic and sub state labels exist in both languages', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  const keys = [
+    'epic.title', 'epic.issue', 'epic.pr', 'epic.sub.heading', 'epic.sub.none', 'epic.sub.deps', 'epic.sub.attempts',
+    'epic.state.planning', 'epic.state.running', 'epic.state.pr_open', 'epic.state.done', 'epic.state.needs_human',
+    'epic.state.cancelled', 'epic.state.pending', 'epic.state.awaiting_review', 'epic.state.rework',
+    'epic.state.merged', 'epic.state.abandoned', 'epic.state.blocked',
+  ]
+  for (const dict of [zh, en]) {
+    for (const key of keys) {
+      assert.equal(typeof dict[key], 'string', key)
+      assert.notEqual(dict[key], '', key)
+    }
+  }
+  assert.equal(zh['epic.title'], 'Epic 计划')
+  assert.equal(zh['epic.sub.none'], '无依赖')
+  assert.equal(zh['epic.state.needs_human'], '需人工核对')
+  assert.equal(en['epic.sub.none'], 'no deps')
+  assert.equal(en['epic.state.awaiting_review'], 'Awaiting review')
 })

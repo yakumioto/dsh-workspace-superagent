@@ -299,3 +299,36 @@ test('default review prompt requires a PR-visible conclusion for every review, n
   const prompt = workerPrompt({ review: true })
   assert.match(prompt, /whether or not you find issues/)
 })
+
+test('an Epic turn uses its own prompt and carries the Epic section', () => {
+  const epic = {
+    epicId: 'e1', workspaceId: 'w1', ticketId: 'w1|o/r|issue|215', number: 215,
+    repository: 'o/r', branch: 'agent/issue-215', baseBranch: 'main',
+    state: 'running', sessionId: 's1',
+    subs: [{ subId: 'sub-01', key: '01', title: 'Extract the store', body: '', dependsOn: [], state: 'awaiting_review', attempts: 1, number: 216, prNumber: 7 }],
+  }
+  const prompt = workerPrompt({ epic })
+  assert.match(prompt, /## Epic/)
+  assert.match(prompt, /Epic Issue: #215 on branch `agent\/issue-215` \(base `main`\)/)
+  assert.match(prompt, /- next: /)
+  // The Epic turn must not inherit the work prompt's "open a PR on this branch" rule.
+  assert.match(prompt, /superagent_epic_plan/)
+  assert.match(prompt, /superagent_report/)
+})
+
+test('a sub Run carries the sub section and names the Epic branch as its PR target', () => {
+  const epic = {
+    epicId: 'e1', workspaceId: 'w1', ticketId: 'w1|o/r|issue|215', number: 215,
+    repository: 'o/r', branch: 'agent/issue-215', baseBranch: 'main', state: 'running', sessionId: 's1',
+    subs: [{ subId: 'sub-01', key: '01', title: 'Extract the store', body: '', dependsOn: [], state: 'running', attempts: 0, number: 216 }],
+  }
+  const prompt = workerPrompt({ epicSub: { epic, sub: epic.subs[0] } })
+  assert.match(prompt, /agent\/issue-215/)
+  assert.match(prompt, /superagent_create_pr/)
+})
+
+test('the default epic prompt forbids merging the Epic branch into the base branch', () => {
+  assert.match(DEFAULT_PROMPTS.epic, /never merge/i)
+  assert.match(DEFAULT_PROMPTS.epic, /base branch/)
+  assert.match(DEFAULT_PROMPTS.epic, /superagent_report/)
+})

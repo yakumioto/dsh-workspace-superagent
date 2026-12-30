@@ -6,7 +6,7 @@
 
 **Report a bug in WeChat or DingTalk. Get a pull request to review.**
 
-Workspace SuperAgent is a [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/DeepSeek-Harness) plugin. AI edits the code and runs tests. The bot sends you the review link in the same chat. **By default, you decide whether to merge.**
+Workspace SuperAgent is a [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/DeepSeek-Harness) plugin. AI edits the code and runs tests. The bot sends you the review link in the same chat. **Merging into your base branch is always your call.**
 
 ## Install from npm
 
@@ -37,6 +37,7 @@ AI follows up on the same pull request. Compare the changes and merge when youâ€
 ## Got more than one task?
 
 - **Work in parallel.** Ask AI to add search filters while it fixes the Save button. Each task gets its own working directory and a separate set of changes to review.
+- **Split a big task.** When one issue touches too much at once, AI splits it into sub issues (an Epic): the subs run in parallel along their dependencies, AI reviews each sub's changes, merges the passing ones into one integration branch, and hands you a single pull request to merge.
 - **Follow up on failed checks.** If a check fails or someone merges other changes first, the plugin asks AI to try a fix or bring the branch up to date and run checks again.
 - **Start from an issue.** Open a new issue directly on GitHub, GitLab, Gitea, or Gitee. The chat bot is optional.
 
