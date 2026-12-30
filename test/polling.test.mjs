@@ -587,3 +587,30 @@ test('poll events: the creator is carried on comment events too, so a later acto
   assert.equal(comment.creator, 'eve')
   assert.equal(comment.trusted, false)
 })
+
+test('poller: a function interval is resolved at each backoff computation', async () => {
+  const binding = { workspaceId: 'w1', enabled: true, project: { forge: 'github', repository: 'o/r' }, policy: {} }
+  const repo = await fakeRepo(binding)
+  let clock = Date.parse('2026-12-19T00:05:00.000Z')
+  let interval = 60000
+  const forge = {
+    async pollOpenObjects() { return { objects: [] } },
+    async pollChanges() { throw new Error('boom') },
+  }
+  const poller = createEventPoller({
+    repo, forgeFor: () => forge, ingest: async () => {}, now: () => clock,
+    // The service passes a getter so a saved interval change also moves the
+    // backoff ceiling of the next failure, not just the next timer tick.
+    intervalMs: () => interval,
+  })
+  await poller.poll()
+  await poller.poll()
+  assert.equal(Date.parse(repo.poll_state.get('w1').skipUntil), clock + 2 * 60000)
+
+  // The operator saved a shorter interval: the next backoff follows it.
+  interval = 10000
+  clock += 120000
+  await poller.poll()
+  assert.equal(repo.poll_state.get('w1').failures, 2)
+  assert.equal(Date.parse(repo.poll_state.get('w1').skipUntil), clock + 4 * 10000)
+})

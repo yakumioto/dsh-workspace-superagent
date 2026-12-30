@@ -4,6 +4,7 @@ import { createAdmin, createAdminRpc, normalizeDraft, registerAdminChannel, revi
 import { Config } from '../lib/config.js'
 import { DEFAULT_PROMPTS } from '../lib/core/worker-prompt.js'
 import { DEFAULT_SESSION_TIMEOUT_MS } from '../lib/core/session-lifecycle.js'
+import { WORKSPACE_POLICY_DEFAULTS, mergeWorkspacePolicy } from '../lib/core/runtime-config.js'
 
 const baseConfig = {
   pollIntervalMs: 60000,
@@ -81,9 +82,11 @@ test('admin save validates a complete draft, drops defaults, and commits it once
   assert.equal(result.ok, true)
   assert.equal(saves(), 1)
   const saved = current().workspaces[0]
-  assert.equal(saved.maxConcurrency, 4)
+  // A runtime field is stored in the workspace's policy entry, not in its row.
+  assert.equal(current().workspacePolicy['/tmp/w1'].maxConcurrency, 4)
+  assert.equal(Object.hasOwn(saved, 'maxConcurrency'), false)
   assert.deepEqual(saved.allowedIdentities, ['alice', 'bob'])
-  assert.equal(saved.retryLimit, undefined)
+  assert.equal(current().workspacePolicy['/tmp/w1'].retryLimit, undefined)
   assert.equal(saved.bot.botId, 'b1')
   assert.equal(saved.bot.clientId, 'APPKEY')
   assert.equal(saved.bot.clientSecret, 'APPSECRET')
@@ -190,10 +193,14 @@ test('admin status keeps each bot tied to its workspace for the merged overview'
   assert.deepEqual(result.value.bots, [{ botId: 'b1', workspaceId: 'w1', platform: 'dingtalk', status: 'running' }])
 })
 
-test('Config defaults the workspace Session timeout to 24 hours', () => {
+test('a workspace Session timeout defaults to 24 hours in the policy, not in the row', () => {
+  // The runtime fields no longer live in a workspace row (a volatile field
+  // cannot sit inside an array), so the row keeps no default for them; the
+  // runtime resolves the 24-hour default from the policy.
   const resolved = Config({ workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] })
-  assert.equal(resolved.workspaces[0].sessionTimeoutMs, 24 * 60 * 60 * 1000)
+  assert.equal(Object.hasOwn(resolved.workspaces[0], 'sessionTimeoutMs'), false)
   assert.equal(DEFAULT_SESSION_TIMEOUT_MS, 86400000)
+  assert.equal(mergeWorkspacePolicy({}, {}).sessionTimeoutMs, 24 * 60 * 60 * 1000)
   assert.equal(Object.hasOwn(Config({}), 'sessionTimeoutMs'), false)
 })
 
@@ -218,13 +225,14 @@ test('normalizeDraft validates the workspace Session timeout and keeps only prom
     prompts: { worker: 'W', review: 'R', triage: 'T', task: 'TA', im: 'IM', other: 'ignored' },
   }, current, { directoryExists: () => true })
   assert.deepEqual(next.prompts, { worker: 'W', review: 'R', triage: 'T', task: 'TA', im: 'IM' })
-  assert.equal(next.workspaces[0].sessionTimeoutMs, 9999)
+  assert.equal(next.workspacePolicy['/tmp/w1'].sessionTimeoutMs, 9999)
+  assert.equal(Object.hasOwn(next.workspaces[0], 'sessionTimeoutMs'), false)
 
   // The 24-hour default is omitted; an explicit custom value is kept.
   const defaults = normalizeDraft({
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: 86400000 }],
   }, current, { directoryExists: () => true })
-  assert.equal('sessionTimeoutMs' in defaults.workspaces[0], false)
+  assert.equal(Object.hasOwn(defaults, 'workspacePolicy'), false, 'the 24-hour default is not written')
 
   // A top-level timeout is not part of the schema and is dropped on save.
   const dropped = normalizeDraft({
@@ -455,7 +463,8 @@ test('admin save preserves fields the page does not show', async () => {
   })
   assert.equal(result.ok, true)
   assert.equal(saved.workspaces[0].ghCommand, '/opt/gh')
-  assert.deepEqual(saved.workspaces[0].model, { provider: 'p', model: 'm', reasoningEffort: 'high' })
+  assert.deepEqual(saved.workspacePolicy['/tmp/w1'].model, { provider: 'p', model: 'm', reasoningEffort: 'high' })
+  assert.equal(Object.hasOwn(saved.workspaces[0], 'model'), false)
 
   // A different model pair drops the stale effort.
   const next = normalizeDraft({
@@ -466,7 +475,7 @@ test('admin save preserves fields the page does not show', async () => {
       model: { provider: 'p2', model: 'm2' },
     }],
   }, config)
-  assert.deepEqual(next.workspaces[0].model, { provider: 'p2', model: 'm2' })
+  assert.deepEqual(next.workspacePolicy['/tmp/w1'].model, { provider: 'p2', model: 'm2' })
 
   // The page sends the effort field; an empty one clears it to the model default.
   const cleared = normalizeDraft({
@@ -479,7 +488,7 @@ test('admin save preserves fields the page does not show', async () => {
       model: { provider: 'p', model: 'm', reasoningEffort: '' },
     }],
   }, config)
-  assert.deepEqual(cleared.workspaces[0].model, { provider: 'p', model: 'm' })
+  assert.deepEqual(cleared.workspacePolicy['/tmp/w1'].model, { provider: 'p', model: 'm' })
 
   // A chosen effort is saved as given.
   const chosen = normalizeDraft({
@@ -492,7 +501,7 @@ test('admin save preserves fields the page does not show', async () => {
       model: { provider: 'p', model: 'm', reasoningEffort: 'low' },
     }],
   }, config)
-  assert.deepEqual(chosen.workspaces[0].model, { provider: 'p', model: 'm', reasoningEffort: 'low' })
+  assert.deepEqual(chosen.workspacePolicy['/tmp/w1'].model, { provider: 'p', model: 'm', reasoningEffort: 'low' })
 })
 
 test('admin save rejects a bot without botId and a negative poll interval', async () => {
@@ -520,15 +529,15 @@ test('release toggle: omitted means on, explicit false is kept, default true is 
   const on = normalizeDraft({
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
   }, baseConfig)
-  assert.equal('release' in on.workspaces[0], false, 'default release (on) is not persisted')
+  assert.equal(Object.hasOwn(on, 'workspacePolicy'), false, 'default release (on) is not persisted')
   const off = normalizeDraft({
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', release: false }],
   }, baseConfig)
-  assert.equal(off.workspaces[0].release, false)
+  assert.equal(off.workspacePolicy['/tmp/w1'].release, false)
   const explicitOn = normalizeDraft({
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', release: true }],
   }, baseConfig)
-  assert.equal('release' in explicitOn.workspaces[0], false)
+  assert.equal(Object.hasOwn(explicitOn, 'workspacePolicy'), false)
   assert.throws(
     () => normalizeDraft({ workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', release: 'yes' }] }, baseConfig),
     (error) => error.code === 'superagent/invalid-config'
@@ -546,8 +555,8 @@ test('normalizeDraft accepts human-readable durations and stores whole milliseco
     }],
   }, baseConfig)
   assert.equal(next.pollIntervalMs, 60000)
-  // 24h is the default, so it is omitted from the persisted row.
-  assert.equal('sessionTimeoutMs' in next.workspaces[0], false)
+  // 24h is the default, so it is omitted from the persisted policy.
+  assert.equal(Object.hasOwn(next, 'workspacePolicy'), false)
 
   const custom = normalizeDraft({
     pollIntervalMs: '1h30m',
@@ -558,7 +567,7 @@ test('normalizeDraft accepts human-readable durations and stores whole milliseco
     }],
   }, baseConfig)
   assert.equal(custom.pollIntervalMs, 90 * 60 * 1000)
-  assert.equal(custom.workspaces[0].sessionTimeoutMs, 2 * 60 * 60 * 1000)
+  assert.equal(custom.workspacePolicy['/tmp/w1'].sessionTimeoutMs, 2 * 60 * 60 * 1000)
 
   // A plain number is still milliseconds; 0 keeps its meaning for pollIntervalMs.
   const zero = normalizeDraft({
@@ -598,7 +607,7 @@ test('normalizeDraft rejects unparseable, negative and too-small durations with 
   )
   assert.equal(normalizeDraft({
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', sessionTimeoutMs: '1ms' }],
-  }, baseConfig).workspaces[0].sessionTimeoutMs, 1)
+  }, baseConfig).workspacePolicy['/tmp/w1'].sessionTimeoutMs, 1)
 })
 
 test('admin rpc refuses a non-owner peer', async () => {
@@ -943,18 +952,17 @@ test('normalizeDraft saves and clears approveExternalIssues and maxAwaitingAppro
   const config = { ...baseConfig }
   // Defaults: approveExternalIssues is true (approval on) and maxAwaitingApproval is 20.
   const defaults = normalizeDraft({ ...config }, config)
-  assert.equal(Object.hasOwn(defaults.workspaces[0], 'approveExternalIssues'), false)
-  assert.equal(Object.hasOwn(defaults.workspaces[0], 'maxAwaitingApproval'), false)
-  assert.equal(Config(defaults).workspaces[0].approveExternalIssues, true)
-  assert.equal(Config(defaults).workspaces[0].maxAwaitingApproval, 20)
+  assert.equal(Object.hasOwn(defaults, 'workspacePolicy'), false)
+  assert.equal(WORKSPACE_POLICY_DEFAULTS.approveExternalIssues, true)
+  assert.equal(WORKSPACE_POLICY_DEFAULTS.maxAwaitingApproval, 20)
 
   const off = normalizeDraft({ ...config, workspaces: [{ ...config.workspaces[0], approveExternalIssues: false }] }, config)
-  assert.equal(off.workspaces[0].approveExternalIssues, false)
+  assert.equal(off.workspacePolicy['/tmp/w1'].approveExternalIssues, false)
   const limited = normalizeDraft({ ...config, workspaces: [{ ...config.workspaces[0], maxAwaitingApproval: 5 }] }, config)
-  assert.equal(limited.workspaces[0].maxAwaitingApproval, 5)
+  assert.equal(limited.workspacePolicy['/tmp/w1'].maxAwaitingApproval, 5)
   assert.equal((() => {
     const none = normalizeDraft({ ...config, workspaces: [{ ...config.workspaces[0], maxAwaitingApproval: 0 }] }, config)
-    return none.workspaces[0].maxAwaitingApproval
+    return none.workspacePolicy['/tmp/w1'].maxAwaitingApproval
   })(), 0)
   assert.throws(
     () => normalizeDraft({ ...config, workspaces: [{ ...config.workspaces[0], approveExternalIssues: 'yes' }] }, config),
@@ -1203,4 +1211,280 @@ test('admin status keeps working when the repo has no Epic accessor', async () =
   const { admin } = makeAdmin()
   const result = await admin.handle('status', {})
   assert.deepEqual(result.value.epics, [])
+})
+
+// --- Runtime policy: saving a workspace's retunable fields in place (#218) ---
+
+// A config written after the runtime fields moved out of the workspace rows:
+// the row is exactly what normalizeDraft produces for it, so a save that only
+// retunes the policy leaves the row byte-identical and needs no reload.
+const migratedConfig = {
+  pollIntervalMs: 60000,
+  workspacePolicy: { '/tmp/w1': { maxConcurrency: 5 } },
+  workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', triggerLabels: [] }],
+}
+
+function policyAdmin(current) {
+  let saved
+  const { admin } = makeAdmin({
+    config: current,
+    revision: () => revisionOf(current),
+    saveConfig: async (change) => { saved = change(current) },
+  })
+  return { admin, saved: () => saved }
+}
+
+test('describe presents every workspace runtime field where the page edits it, resolved to the value it runs with', async () => {
+  const { admin } = policyAdmin(structuredClone(migratedConfig))
+  const result = await admin.handle('describe', {})
+  assert.equal(result.ok, true)
+  // The page edits a workspace's runtime fields in its row, so the view carries
+  // the resolved policy there instead of the stored map — one place to read.
+  assert.equal(Object.hasOwn(result.value.config, 'workspacePolicy'), false)
+  const row = result.value.config.workspaces[0]
+  assert.equal(row.maxConcurrency, 5)
+  // The rest of the row is the effective value, so the form shows a concrete
+  // value without the stored config repeating a default.
+  assert.equal(row.retryLimit, 3)
+  assert.equal(row.agentPreset, 'standard')
+  assert.equal(row.sessionTimeoutMs, 86400000)
+  assert.equal(row.reviewExternalPr, true)
+  assert.equal(row.approveExternalIssues, true)
+  assert.equal(row.maxAwaitingApproval, 20)
+  assert.equal(row.reclaimWorktrees, true)
+  assert.equal(row.release, true)
+  assert.equal(row.repository, 'o/r')
+  assert.equal(Object.hasOwn(row, 'model'), false)
+})
+
+test('a save that only retunes a runtime field writes workspacePolicy, clears the row key and applies in place', async () => {
+  const { admin, saved } = policyAdmin(structuredClone(migratedConfig))
+  const described = await admin.handle('describe', {})
+  const result = await admin.handle('save', {
+    revision: described.value.revision,
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [{
+        workspacePath: '/tmp/w1',
+        repository: 'o/r',
+        triggerLabels: [],
+        maxConcurrency: '7',
+      }],
+    },
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.value.saved, true)
+  assert.equal(result.value.applied, 'runtime')
+  const next = saved()
+  assert.equal(next.workspacePolicy['/tmp/w1'].maxConcurrency, 7)
+  assert.equal(Object.hasOwn(next.workspaces[0], 'maxConcurrency'), false)
+  // The row is untouched, which is what makes the save reload-free.
+  assert.deepEqual(next.workspaces, migratedConfig.workspaces)
+})
+
+test('a legacy row keeps its runtime value through the page and through a save that does not mention it', async () => {
+  // Written before the fields moved out of the rows.
+  const legacy = {
+    pollIntervalMs: 60000,
+    workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', maxConcurrency: 5, sessionTimeoutMs: 7200000 }],
+  }
+  const { admin, saved } = policyAdmin(structuredClone(legacy))
+
+  const described = await admin.handle('describe', {})
+  // The form sees the row's value instead of falling back to the default of 2.
+  assert.equal(described.value.config.workspaces[0].maxConcurrency, 5)
+  assert.equal(described.value.config.workspaces[0].sessionTimeoutMs, 7200000)
+
+  // The page echoes the policy values back inside the row; a save that does not
+  // touch them must not reset them to their defaults.
+  const result = await admin.handle('save', {
+    revision: described.value.revision,
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+    },
+  })
+  assert.equal(result.ok, true)
+  // Moving the fields out of the row rewrites the row, and the Loader reloads on
+  // any non-volatile difference: the one-time migration save is a reload.
+  assert.equal(result.value.applied, 'reload')
+  const next = saved()
+  assert.equal(next.workspacePolicy['/tmp/w1'].maxConcurrency, 5)
+  assert.equal(next.workspacePolicy['/tmp/w1'].sessionTimeoutMs, 7200000)
+  assert.equal(Object.hasOwn(next.workspaces[0], 'maxConcurrency'), false)
+  assert.equal(Object.hasOwn(next.workspaces[0], 'sessionTimeoutMs'), false)
+
+  // Once migrated, the same value survives a second save unchanged and in place.
+  const second = policyAdmin(structuredClone(next))
+  const describedAgain = await second.admin.handle('describe', {})
+  const again = await second.admin.handle('save', {
+    revision: describedAgain.value.revision,
+    config: {
+      pollIntervalMs: 45000,
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }],
+    },
+  })
+  assert.equal(again.ok, true)
+  assert.equal(again.value.applied, 'runtime')
+  assert.equal(second.saved().workspacePolicy['/tmp/w1'].maxConcurrency, 5)
+})
+
+test('changing a binding field reports a reload; a default runtime value is not written', async () => {
+  const { admin, saved } = policyAdmin(structuredClone(migratedConfig))
+  const described = await admin.handle('describe', {})
+  const result = await admin.handle('save', {
+    revision: described.value.revision,
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r2' }],
+    },
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.value.applied, 'reload')
+  assert.equal(saved().workspaces[0].repository, 'o/r2')
+
+  // Setting every runtime field back to its default leaves no policy entry at
+  // all rather than a map of values the runtime already uses.
+  const cleared = policyAdmin(structuredClone(migratedConfig))
+  const clearedDescribed = await cleared.admin.handle('describe', {})
+  await cleared.admin.handle('save', {
+    revision: clearedDescribed.value.revision,
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [{
+        workspacePath: '/tmp/w1',
+        repository: 'o/r',
+        triggerLabels: [],
+        maxConcurrency: 2,
+        retryLimit: 3,
+        agentPreset: 'standard',
+        sessionTimeoutMs: '24h',
+        reviewExternalPr: true,
+        approveExternalIssues: true,
+        maxAwaitingApproval: 20,
+        reclaimWorktrees: true,
+        release: true,
+      }],
+    },
+  })
+  assert.equal(Object.hasOwn(cleared.saved(), 'workspacePolicy'), false)
+
+  // An explicit non-default value is written, including the flags that default on.
+  // This config has no policy entry yet, so an unmentioned value stays unwritten.
+  const plain = { pollIntervalMs: 60000, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', triggerLabels: [] }] }
+  const explicit = policyAdmin(structuredClone(plain))
+  const explicitDescribed = await explicit.admin.handle('describe', {})
+  const explicitSave = await explicit.admin.handle('save', {
+    revision: explicitDescribed.value.revision,
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [{
+        workspacePath: '/tmp/w1',
+        repository: 'o/r',
+        triggerLabels: [],
+        release: false,
+        maxAwaitingApproval: 0,
+        agentPreset: 'review',
+      }],
+    },
+  })
+  assert.equal(explicitSave.value.applied, 'runtime')
+  const entry = explicit.saved().workspacePolicy['/tmp/w1']
+  assert.equal(entry.release, false)
+  assert.equal(entry.maxAwaitingApproval, 0)
+  assert.equal(entry.agentPreset, 'review')
+  assert.equal(entry.maxConcurrency, undefined, 'an unmentioned value is left to the runtime default')
+  assert.equal(entry.retryLimit, undefined)
+  assert.equal(explicit.saved().workspaces[0].release, undefined, 'the row carries binding fields only')
+})
+
+test('the workspace model round-trips through workspacePolicy and a partial pair is still rejected', async () => {
+  const { admin, saved } = policyAdmin(structuredClone(migratedConfig))
+  const described = await admin.handle('describe', {})
+  const result = await admin.handle('save', {
+    revision: described.value.revision,
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [{
+        workspacePath: '/tmp/w1',
+        repository: 'o/r',
+        triggerLabels: [],
+        model: { provider: 'p', model: 'm', reasoningEffort: 'high' },
+      }],
+    },
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.value.applied, 'runtime')
+  assert.deepEqual(saved().workspacePolicy['/tmp/w1'].model, { provider: 'p', model: 'm', reasoningEffort: 'high' })
+  assert.equal(Object.hasOwn(saved().workspaces[0], 'model'), false)
+
+  // The page shows it back where the form reads it.
+  const again = policyAdmin(structuredClone(saved()))
+  const describedAgain = await again.admin.handle('describe', {})
+  assert.deepEqual(describedAgain.value.config.workspaces[0].model, { provider: 'p', model: 'm', reasoningEffort: 'high' })
+
+  // A half-filled pair keeps the page's field path and its message.
+  const broken = await again.admin.handle('save', {
+    revision: describedAgain.value.revision,
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', model: { provider: 'p' } }],
+    },
+  })
+  assert.equal(broken.ok, false)
+  assert.equal(broken.error.code, 'superagent/invalid-config')
+  const hit = broken.error.details.issues.find(issue => issue.path === 'workspaces.0.model')
+  assert.ok(hit)
+  assert.equal(hit.message, 'model requires both provider and model')
+})
+
+test('a migrated config survives the round trip through the page form without losing its runtime values', async () => {
+  // The trap: the form reads a workspace's runtime fields off its row, so a
+  // page view that removed them would render the defaults and save them back,
+  // silently destroying a stored value the operator never touched.
+  const { admin, saved } = policyAdmin(structuredClone(migratedConfig))
+  const described = await admin.handle('describe', {})
+  const page = described.value.config
+
+  // What the client's fromWorkspace/toConfig pair does with one row: every
+  // runtime field it shows is read back out and echoed into the draft.
+  const row = page.workspaces[0]
+  const echoed = {
+    workspacePath: row.workspacePath,
+    repository: row.repository,
+    triggerLabels: row.triggerLabels,
+    maxConcurrency: String(row.maxConcurrency),
+    retryLimit: String(row.retryLimit),
+    agentPreset: row.agentPreset,
+    sessionTimeoutMs: row.sessionTimeoutMs,
+    reviewExternalPr: row.reviewExternalPr,
+    approveExternalIssues: row.approveExternalIssues,
+    maxAwaitingApproval: String(row.maxAwaitingApproval),
+    reclaimWorktrees: row.reclaimWorktrees,
+    release: row.release,
+  }
+  assert.equal(echoed.maxConcurrency, '5')
+
+  const result = await admin.handle('save', {
+    revision: described.value.revision,
+    config: { pollIntervalMs: page.pollIntervalMs, workspaces: [echoed] },
+  })
+  assert.equal(result.ok, true)
+  // The row is echoed unchanged, so only the volatile map is rewritten.
+  assert.equal(result.value.applied, 'runtime')
+  assert.equal(saved().workspacePolicy['/tmp/w1'].maxConcurrency, 5)
+  assert.equal(Object.hasOwn(saved().workspaces[0], 'maxConcurrency'), false)
+})
+
+test('removing a workspace drops its policy entry instead of leaving it behind', () => {
+  const current = {
+    pollIntervalMs: 60000,
+    workspacePolicy: { '/tmp/a': { maxConcurrency: 5 }, '/tmp/b': { retryLimit: 1 } },
+    workspaces: [
+      { workspacePath: '/tmp/a', repository: 'o/r' },
+      { workspacePath: '/tmp/b', repository: 'o/r' },
+    ],
+  }
+  const next = normalizeDraft({ workspaces: [{ workspacePath: '/tmp/a', repository: 'o/r' }] }, current)
+  assert.deepEqual(next.workspacePolicy, { '/tmp/a': { maxConcurrency: 5 } })
 })

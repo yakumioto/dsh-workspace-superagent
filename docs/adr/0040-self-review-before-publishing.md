@@ -1,4 +1,4 @@
-# ADR 0039 — Self-review comes before publishing
+# ADR 0040 — Self-review comes before publishing
 
 Date: 2026-12-30 · Status: accepted · Stage: Worker self-review (issue #223)
 

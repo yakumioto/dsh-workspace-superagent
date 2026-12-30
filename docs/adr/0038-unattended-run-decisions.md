@@ -62,7 +62,7 @@ choosing for the user.
    review, triage, task, release, epic. It lands after the operator-editable
    instructions, so editing a prompt in the config page replaces its instructions
    and cannot remove that section. It is the one append layer
-   (`appendedRulesFor` in `lib/core/worker-prompt.js`); ADR 0039 adds the
+   (`appendedRulesFor` in `lib/core/worker-prompt.js`); ADR 0040 adds the
    worker's self-review rule to the same section. The IM prompt is built by
    `buildImPrompt` and never receives it: an IM conversation is attended.
 4. **The plugin answers a Run's question itself.** A `user-questions/request`
