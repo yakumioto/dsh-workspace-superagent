@@ -414,7 +414,7 @@ RunRunner：
 
 ### 阶段 0 · 宿主实验（需求 §8 阶段 1，对应宿主调研 §10）
 
-> **状态（2026-12-19）**：**E1–E4 全部通过**（E4 含真实钉钉 Stream 验证）；E2 补充验证了重启后可见性、`agents.resume` 恢复与 `storageDomain` 持久化（resume 必须在 setup 里重挂预设，否则工具表为空）；E4 宿主侧路由/鉴权/去重通过，`dingtalk-stream@2.1.6-beta.1` 的 CALLBACK 显式 ACK / 帧 `headers.messageId` 去重 / EVENT 自动 ACK / 最小适配器原型（ACK 先于处理、replyTarget 发送、过期回退）已离线验证；`connect()` 在凭据被拒时不抛错而静默 `connected=false`，适配器必须检查连接状态。**真实钉钉 Stream 已实测通过**（凭据换取 token、网关握手、收到真实机器人单聊消息、立即 ACK、用 `sessionWebhook` 异步回文本 HTTP 200）；实测发现网关不下发 SDK 期望的 `REGISTERED` 帧，`client.registered` 恒为 false，适配器应以 `connected` + 实际消息判定就绪。未覆盖：真实重投时序、过期后主动发送 API、多实例投递语义。证据与原始数据见 `docs/research/stage0-host-experiments.md`、`experiments/stage0/`（`verify.mjs` 对 24 项通过标准逐条断言）。
+> **状态（2026-12-19）**：**E1–E4 全部通过**（E4 含真实钉钉 Stream 验证）；E2 补充验证了重启后可见性、`agents.resume` 恢复与 `storageDomain` 持久化（resume 必须在 setup 里重挂预设，否则工具表为空）；E4 宿主侧路由/鉴权/去重通过，`dingtalk-stream@2.1.6-beta.1` 的 CALLBACK 显式 ACK / 帧 `headers.messageId` 去重 / EVENT 自动 ACK / 最小适配器原型（ACK 先于处理、replyTarget 发送、过期回退）已离线验证；`connect()` 在凭据被拒时不抛错而静默 `connected=false`，适配器必须检查连接状态。**真实钉钉 Stream 已实测通过**（凭据换取 token、网关握手、收到真实机器人单聊消息、立即 ACK、用 `sessionWebhook` 异步回文本 HTTP 200）；实测发现网关不下发 SDK 期望的 `REGISTERED` 帧，`client.registered` 恒为 false，适配器应以 `connected` + 实际消息判定就绪。未覆盖：真实重投时序、过期后主动发送 API、多实例投递语义。证据与原始数据见 `docs/research/stage0-host-experiments.md`（其中 24 项通过标准当时由 `verify.mjs` 逐条断言；probe 脚本已从版本库移除，见 ADR 0042）。
 
 | 实验 | 验证什么 | 通过标准 |
 |---|---|---|
@@ -427,13 +427,13 @@ RunRunner：
 
 钉钉 Bot → IM 触发的临时 Session 建 Issue → 准入 → Run → Worker 开 PR（GitHub）→ Review 触发新 Run 在原分支修复 → 人手动合并。对应需求阶段 2，AT-01/02/03/05/09 覆盖。
 
-> **状态（2026-12-19）**：**已实现并跑通**。bundle 源码在本仓库（`package.json` + `cordis.patch.yml` + `lib/`），隔离 DSH_HOME 集成验证（mock LLM + 假 `gh` + 本地 webhook，`experiments/stage1/`）通过：IM 建 Issue、标签准入建 Run、Worker 在 `.worktrees/issue-1` 提交并 `superagent_push`/`superagent_create_pr` 开 PR（CallIntent 记来源）、Review 期间事件挂起并在 Run 结束后重评、新 Worker 同一分支修复、人工合并更新 PR Ticket；所有临时 Session 均使用完整工具集（2026-12-20 起不再限制任何命令/工具，见 §7 与 ADR 0006）；后续 #71/#77 改为每条 IM 消息新建临时 Session、重启后由新的临时 Session 重放 `pending` 入站消息（ADR 0014、ADR 0016）；#122 起每个 IM 对话长期复用一个 Session、按消息恢复（ADR 0023）。未覆盖：真实钉钉网关（阶段 0 已验）、真实 GitHub API、外部 PR 审查、目录回收与崩溃恢复（阶段 2）。
+> **状态（2026-12-19）**：**已实现并跑通**。bundle 源码在本仓库（`package.json` + `cordis.patch.yml` + `lib/`），隔离 DSH_HOME 集成验证（mock LLM + 假 `gh` + 本地 webhook，stage-1 harness；脚本已从版本库移除，见 ADR 0042）通过：IM 建 Issue、标签准入建 Run、Worker 在 `.worktrees/issue-1` 提交并 `superagent_push`/`superagent_create_pr` 开 PR（CallIntent 记来源）、Review 期间事件挂起并在 Run 结束后重评、新 Worker 同一分支修复、人工合并更新 PR Ticket；所有临时 Session 均使用完整工具集（2026-12-20 起不再限制任何命令/工具，见 §7 与 ADR 0006）；后续 #71/#77 改为每条 IM 消息新建临时 Session、重启后由新的临时 Session 重放 `pending` 入站消息（ADR 0014、ADR 0016）；#122 起每个 IM 对话长期复用一个 Session、按消息恢复（ADR 0023）。未覆盖：真实钉钉网关（阶段 0 已验）、真实 GitHub API、外部 PR 审查、目录回收与崩溃恢复（阶段 2）。
 
 ### 阶段 2 · 独立审查与异常
 
 外部 PR 只读审查；事件去重/乱序、并发锁、重启恢复、回执丢失、失败上限、目录回收。对应 AT-04/06/07/08/10/11/12/13/14/16。
 
-> **状态（2026-12-19）**：**已实现并通过隔离集成验证**。决策见 `docs/adr/0002-stage2-review-and-recovery.md`；证据见 `experiments/stage2/README.md`（mock LLM + 假 `gh` + 本地签名 webhook，隔离 `DSH_HOME`）与 `test/stage2.test.mjs`：
+> **状态（2026-12-19）**：**已实现并通过隔离集成验证**。决策见 `docs/adr/0002-stage2-review-and-recovery.md`；证据见 `test/stage2.test.mjs`（当时的 stage-2 harness 用 mock LLM + 假 `gh` + 本地签名 webhook 在隔离 `DSH_HOME` 下跑通；harness 脚本已从版本库移除，见 ADR 0042）：
 > - 外部 PR 审查：detached `.worktrees/pr-<n>` 固定待审提交；2026-12-20 起与 work Run 一样以 `danger-full-access` 运行、工具集完整，审查行为由 `prompts.review` 配置文本说明（ADR 0006）。评审 Run 结束时插件依据 Run 报告自动在 PR 上发布一条评审结论评论（被评审 commit、结论、摘要与发现；`superagent_review_comment` CallIntent 去重并抑制回显），不依赖 Worker 自行调用 `superagent_comment`。
 > - 来源判定：已确认的 `superagent_create_pr` CallIntent 回执，**或** PR `headRef` 等于本工作区某个 work Run 的 `branch`（Worker 直接用 `gh pr create` 开 PR 的情形），使 PR Ticket `source.kind='run'`；事件先到、回执未落时标 `provenance-unknown` 挂起而不误开审查；回执到达后归并同一 Ticket；正文 Issue 引用只建上下文链接。
 > - 事件：delivery 重放为 duplicate；ISO 时间戳按同类比较，旧提交的 CI 失败与同 head 的 synchronize 被识别为过时；自身评论按 CallIntent `commentId` 抑制。
@@ -447,7 +447,7 @@ RunRunner：
 
 GitHub、GitLab、Gitea 分别跑核心场景，记录版本、通过项、限制与缺口（AT 全部；AT-15 合并与关闭）。
 
-> **状态（2026-12-19）**：**已实现**。新增 GitLab / Gitea 的 ForgePort（REST API）与 webhook 验签/归一化，按平台路由（`/superagent/github`、`/superagent/gitea`、`/superagent/gitlab`）；`WorkspaceBinding.project` 支持 `forge/host/apiUrl/tokenRef`。证据与限制见 `docs/research/stage3-git-platforms.md`、`experiments/stage3/README.md`、`test/platforms.test.mjs`：
+> **状态（2026-12-19）**：**已实现**。新增 GitLab / Gitea 的 ForgePort（REST API）与 webhook 验签/归一化，按平台路由（`/superagent/github`、`/superagent/gitea`、`/superagent/gitlab`）；`WorkspaceBinding.project` 支持 `forge/host/apiUrl/tokenRef`。证据与限制见 `docs/research/stage3-git-platforms.md` 与 `test/platforms.test.mjs`（当时的 stage-3 harness 脚本已从版本库移除，见 ADR 0042）：
 > - Gitea：本地真实 Gitea 1.22.6 跑通 Issue 标签准入 → Run → Worker 开 PR → 外部 PR 只读审查 → Review 修复 → 人工合并 → 票据更新/目录回收；审查提交拉取 `refs/pull/<n>/head`。**限制**：Gitea 1.22 无 CI 状态 webhook，CI 失败不自动触发修复。
 > - GitLab：本地真实 GitLab CE 17.10.0 跑通同一核心流程（真实 REST 与 Issue/MR/Note Hook，`X-Gitlab-Token` 校验）：标签准入 → Run → MR !1（来源 `run`）→ reviewer note 触发修复 → 外部 MR !2 只读审查 → 未合并关闭保留现场 → 人工合并 → 回收；审查提交拉取 `refs/merge-requests/<n>/head`。另有 REST v4 stub 版 harness 用于离线回归。
 > - GitHub：沿用阶段 1/2（假 `gh` + 本地签名 webhook），本次未回归到真实 API。

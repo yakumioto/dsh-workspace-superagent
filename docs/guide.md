@@ -403,9 +403,6 @@ lib/core/             service、router/准入、runner、worktrees、session hos
                       provenance（CallIntent 匹配）
 lib/tools/            插件工具（按 Agent 授权的 superagent_* 工具注册）
 test/                 单元测试（node --test）
-experiments/stage1/   stage-1 隔离 DSH_HOME harness + 假 gh
-experiments/stage2/   stage-2 harness：外部评审、异常、崩溃恢复（README.md）
-experiments/stage3/   stage-3 harness：真实本地 Gitea e2e、真实本地 GitLab CE e2e、GitLab stub
 ```
 
 ### 测试与检查
@@ -424,7 +421,7 @@ CI 在推送到 `main` 和每个 Pull Request 上先运行 `npm run version:chec
 
 合并到 `main` 只运行 `test` 与 `dsh-compat` 检查，**不发布 npm**；只有推送正式版本 tag `vX.Y.Z`（发布任务合并版本 PR 后由插件创建）时，同一个工作流的 `publish` 任务才在 `test` 与 `dsh-compat` 都成功后运行（Pull Request 不发布）。它先运行 `npm run version:check`，要求 tag 名 `vX.Y.Z`、`package.json` 版本与 `package-lock.json` 根包版本三者一致，不一致或 tag 不是 `vX.Y.Z` 格式即拒绝；再查询 npm 上是否已有同一版本：已存在则跳过，否则通过 npm Trusted Publishing（OIDC，`id-token: write`）执行 `npm publish --access public --provenance`，保留 `ci.yml` 文件名以沿用 Trusted Publisher 配置。首次发布需要维护者完成：包在 npm 上尚不存在时无法配置 Trusted Publisher，先在本地对发布版本执行 `npm publish --access public`，再在 npmjs.com 该包的设置里登记 Trusted Publisher（仓库 `yakumioto/dsh-workspace-superagent`，工作流文件名 `ci.yml`）。同一版本不会重复发布。插件自身的发布任务照常创建 `vX.Y.Z` tag 与 GitHub Release。
 
-单元测试覆盖 GitHub 事件归一化、准入规则与 Ticket 状态、DingTalk 适配器契约（先 ACK、按帧 messageId 去重）、微信 iLink 适配器契约（长轮询游标、uint64 message id、context_token 回复）、提示词组装和 router。stage-1 集成 harness 见 [experiments/stage1/README.md](../experiments/stage1/README.md)。
+单元测试覆盖 GitHub 事件归一化、准入规则与 Ticket 状态、DingTalk 适配器契约（先 ACK、按帧 messageId 去重）、微信 iLink 适配器契约（长轮询游标、uint64 message id、context_token 回复）、提示词组装和 router。阶段 0–3 的宿主与集成 probe 脚本已从版本库移除；结论保留在 `docs/research/`，重跑方式见 [ADR 0042](adr/0042-remove-experiments.md)。
 
 ## 许可
 

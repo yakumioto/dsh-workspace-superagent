@@ -395,9 +395,6 @@ lib/core/             service, router/admission, runner, worktrees, session host
                       provenance (CallIntent matching)
 lib/tools/            plugin tools (per-Agent `superagent_*` tool registration)
 test/                 unit tests (node --test)
-experiments/stage1/   stage-1 isolated-DSH_HOME harness + fake gh
-experiments/stage2/   stage-2 harness: external review, anomalies, crash recovery (README.md)
-experiments/stage3/   stage-3 harness: real local Gitea e2e, real local GitLab CE e2e, GitLab stub
 ```
 
 ### Test and lint
@@ -416,7 +413,7 @@ The same workflow also runs a `dsh-compat` matrix job on `ubuntu-latest` with No
 
 A push to `main` only runs the `test` and `dsh-compat` checks and **never publishes npm**. Only an official version tag `vX.Y.Z` (created by the plugin's release task after the version PR merges) makes the same workflow's `publish` job run after both `test` and `dsh-compat` succeed (pull requests never publish). It first runs `npm run version:check`, which requires the tag name (`vX.Y.Z`), the `package.json` version and the `package-lock.json` root package version to agree, and refuses a malformed or mismatching tag; then it checks whether that version is already on npm: an existing version is skipped, otherwise it runs `npm publish --access public --provenance` through npm Trusted Publishing (OIDC, `id-token: write`), keeping the `ci.yml` filename so the Trusted Publisher configuration still matches. The first publish must be done by a maintainer: a package that does not exist on npm yet cannot have a Trusted Publisher, so publish the release version locally with `npm publish --access public`, then register the Trusted Publisher in the package's npmjs.com settings (repository `yakumioto/dsh-workspace-superagent`, workflow filename `ci.yml`). The same version is never published twice. The plugin's own release task flow still creates the `vX.Y.Z` tag and GitHub Release.
 
-Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk adapter contract (ACK-first, frame messageId dedupe), the WeChat iLink adapter contract (long-poll cursor, uint64 message ids, context_token reply), prompt assembly and the router. The stage-1 integration harness is described in [experiments/stage1/README.md](../experiments/stage1/README.md).
+Unit tests cover GitHub event normalization, admission rules and ticket state, the DingTalk adapter contract (ACK-first, frame messageId dedupe), the WeChat iLink adapter contract (long-poll cursor, uint64 message ids, context_token reply), prompt assembly and the router. The stage 0-3 host and integration probe scripts have been removed from the repository; their conclusions stay in `docs/research/`, and [ADR 0042](adr/0042-remove-experiments.md) explains how to get the scripts back.
 
 ## License
 
