@@ -215,6 +215,16 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 当轮询发现内部 PR 存在真正的合并冲突时，会生成一个合成的 `pr_conflict_detected` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 合并 base 分支并解决冲突。对相同 head/base 的重复轮询会去重；新的 head 或 base 会再次触发。为已被取代的 head 报告的冲突会被忽略。
 
+### PR 合并或关闭后不再派发合成修复工作
+
+终态优先：PR 一旦 merged 或 closed，插件就不再为它派发或启动任何合成修复工作（`pr_base_sync` 与 `pr_conflict_detected` 都包括在内）。派发时的 `(head, base)` 去重挡不住这种情况——base 分支在合并后继续前进就会产生新的 id——所以终态是显式压制，并有三道保护：
+
+1. **派发前复核。** 轮询在派发合成事件之前，若取到的 facts 已是终态就跳过，并把本地 Ticket 的 `externalState` / `state` 修正为对应的终态；否则再读一次 PR，确认它仍然打开才 `ingest`。跳过时一定写日志（首次读到就是终态时是 `readiness: skip repair for merged PR #N`；确认读翻成终态时是 `readiness: skip base-sync for merged PR #N` / `readiness: skip conflict repair for closed PR #N`），不会静默丢弃。重复轮询同一 `(head, base)` 且事件已记录时直接早退，连确认读都不花。
+2. **准入复核。** 合成事件携带它被构造时的真实状态（不再固定写 `state: 'open'`），已终态时干脆不构造事件；准入侧对合成事件额外检查这份状态，非 open 时以 `pr-not-open` 拒绝，并把 Ticket 修正为对应终态。
+3. **启动前复核。** 合成修复 Run 可能在排队期间被人工合并抢了先机：Run 启动前会再确认一次 PR 仍打开，已终态时不创建 worktree、不创建 Worker Session，Run 以 `cancelled` 结束，`error` 写明原因（`PR #5 is merged; the pr_base_sync repair is skipped`），并修正 Ticket 状态。
+
+读取 PR 失败（网络或平台错误）不等于终态：确认读失败只记日志，不阻止修复工作，避免平台抖动把该做的工作吞掉。仍然打开且确实冲突或落后的 PR 照常派发。
+
 ### 未合并 PR 自动同步最新 base
 
 并行开发时，未合并的内部 PR 会落队。就绪轮询还会报告每个打开的内部 PR 是否落后于 base 分支（`behindBase`）：落后时生成合成的 `pr_base_sync` 事件（id 绑定到 PR 的 head 与 base commit），在 PR 分支上启动一个 work Run，要求 Worker 把最新 `origin/<baseBranch>` 合入 PR 分支、解决冲突、运行检查并推送；推送会让平台重新对该 PR 运行 CI。相同 `(head, base)` 的重复轮询由路由去重，新的 head 或 base 会再次触发；PR 合并或关闭后不再跟踪；仅覆盖插件创建的内部 PR（`source.kind === 'run'`），外部 PR 不会被改写分支（冲突或落后时改为发评论提示作者，见下文「外部 PR 评审」），版本 PR（`release/vX.Y.Z`）豁免。解冲突失败会落到 `pr_conflict_detected` 流程，CI 失败会落到 `pr_check_failed` 流程，通过后等待人工合并。本实现用 Worker Run 而不是平台 update-branch 接口（GitLab 没有等价 REST 接口，GitHub 的接口遇冲突返回 422 仍需 Worker 解冲突）。

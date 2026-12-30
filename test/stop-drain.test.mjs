@@ -230,6 +230,44 @@ test('readiness watcher: a poll after stop() reads nothing', async () => {
   assert.equal(domain.accesses.length, before)
 })
 
+test('readiness watcher: stop() during the confirmation read abandons the repair without a write', async () => {
+  const pr = {
+    ticketId: 'w1|o/r|pr|9', workspaceId: 'w1', objectType: 'pr', number: 9, repository: 'o/r',
+    state: 'tracking', title: 'PR', links: [], source: { kind: 'run', runId: 'r1' },
+    externalState: 'open', headSha: 'head-1', branch: 'feature', createdAt: 't', updatedAt: 't',
+  }
+  const { repo, domain } = await fakeRepo({ tickets: { [pr.ticketId]: pr } })
+  const confirm = deferred()
+  let views = 0
+  const open = {
+    state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass',
+    headRefName: 'feature', headRefOid: 'head-1', baseRefName: 'main', baseRefOid: 'base-1',
+  }
+  const forge = {
+    // The first read sees an open PR behind its base; the confirmation read is
+    // held while stop() begins, then reports the PR merged.
+    async viewPr() { views += 1; return views === 1 ? { ...open, behindBase: true } : await confirm.promise },
+  }
+  const marker = { linkedIssueOf: () => null, notified: () => false, mark: async () => ({ done: true }) }
+  const ingested = []
+  const watcher = createReadinessWatcher({
+    repo, forgeFor: () => forge, marker, log: () => {},
+    ingest: async (b, e) => ingested.push(e),
+  })
+  const escaped = await whileWatchingRejections(async () => {
+    const polling = watcher.poll()
+    await settle()
+    const stopping = watcher.stop()
+    await domain.close()
+    confirm.resolve({ number: 9, state: 'closed', merged: true })
+    await polling
+    await stopping
+  })
+  assert.deepEqual(escaped, [])
+  assert.equal(ingested.length, 0, 'no repair dispatched after stop()')
+  assert.deepEqual(domain.afterClose, [], 'no write against the closed domain')
+})
+
 /**
  * A host context whose `gh` request stays pending until the test releases the
  * gate, so one background round (a poll's Issue list, or a readiness pass's

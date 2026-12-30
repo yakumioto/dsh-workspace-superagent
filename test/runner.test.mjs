@@ -395,6 +395,110 @@ test('runner: the Worker prompt carries the triggering event body stored in the 
   assert.match(h.deliveredPrompts[0], /merge conflicts with main/)
 })
 
+test('runner: a queued synthetic repair Run never starts a Session once the PR is merged', async () => {
+  const h = await harness({
+    purpose: 'work',
+    forgeExtra: { async viewPr() { return { number: 5, state: 'closed', merged: true } } },
+  })
+  const prTicket = {
+    ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+    state: 'waiting_external', externalState: 'open', title: 'PR', labels: [], links: [],
+    branch: 'agent/issue-1', headSha: 'head-1', source: { kind: 'run', runId: 'run-0' },
+    createdAt: 't', updatedAt: 't',
+  }
+  await h.repo.tickets.put(prTicket.ticketId, prTicket)
+  await h.repo.events.put('w1|ev-1', {
+    eventId: 'w1|ev-1', workspaceId: 'w1', providerEventId: 'ev-1', kind: 'pr_base_sync',
+    objectType: 'pr', number: 5, version: 'v1', receivedAt: 't', status: 'pending',
+    payload: { kind: 'pr_base_sync', objectType: 'pr', number: 5, state: 'open', repository: 'o/r', body: 'behind main' },
+  })
+  await h.repo.runs.put(h.run.runId, { ...h.run, ticketId: prTicket.ticketId, triggerEventIds: ['w1|ev-1'] })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'cancelled')
+  assert.equal(h.createCalls.length, 0, 'no Worker Session is created')
+  assert.equal(h.delivered.length, 0, 'no Session is given a prompt')
+  assert.equal(h.worktreeCalls.length, 0, 'no worktree is prepared')
+  const ended = h.repo.runOf(h.run.runId)
+  assert.equal(ended.status, 'cancelled')
+  assert.match(ended.error, /PR #5 .*merged/)
+  const ticket = h.repo.tickets.get(prTicket.ticketId)
+  assert.equal(ticket.state, 'closed')
+  assert.equal(ticket.externalState, 'merged')
+})
+
+test('runner: a synthetic repair Run on an already-terminal Ticket skips without reading the platform', async () => {
+  let reads = 0
+  const h = await harness({
+    purpose: 'work',
+    forgeExtra: { async viewPr() { reads += 1; return { number: 5, state: 'open', merged: false } } },
+  })
+  const prTicket = {
+    ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+    state: 'closed', externalState: 'merged', title: 'PR', labels: [], links: [],
+    branch: 'agent/issue-1', headSha: 'head-1', source: { kind: 'run', runId: 'run-0' },
+    createdAt: 't', updatedAt: 't',
+  }
+  await h.repo.tickets.put(prTicket.ticketId, prTicket)
+  await h.repo.events.put('w1|ev-1', {
+    eventId: 'w1|ev-1', workspaceId: 'w1', providerEventId: 'ev-1', kind: 'pr_conflict_detected',
+    objectType: 'pr', number: 5, version: 'v1', receivedAt: 't', status: 'pending',
+    payload: { kind: 'pr_conflict_detected', objectType: 'pr', number: 5, state: 'open', repository: 'o/r', body: 'conflict' },
+  })
+  await h.repo.runs.put(h.run.runId, { ...h.run, ticketId: prTicket.ticketId, triggerEventIds: ['w1|ev-1'] })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'cancelled')
+  assert.equal(reads, 0, 'a Ticket the poll already repaired needs no platform read')
+  assert.equal(h.createCalls.length, 0)
+  assert.match(h.repo.runOf(h.run.runId).error, /PR #5 is merged; the pr_conflict_detected repair is skipped/)
+})
+
+test('runner: a synthetic repair Run on a PR that is still open starts normally', async () => {
+  const h = await harness({
+    purpose: 'work',
+    forgeExtra: { async viewPr() { return { number: 5, state: 'open', merged: false, hasConflicts: false, behindBase: true } } },
+  })
+  const prTicket = {
+    ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+    state: 'waiting_external', externalState: 'open', title: 'PR', labels: [], links: [],
+    branch: 'agent/issue-1', headSha: 'head-1', source: { kind: 'run', runId: 'run-0' },
+    createdAt: 't', updatedAt: 't',
+  }
+  await h.repo.tickets.put(prTicket.ticketId, prTicket)
+  await h.repo.events.put('w1|ev-1', {
+    eventId: 'w1|ev-1', workspaceId: 'w1', providerEventId: 'ev-1', kind: 'pr_base_sync',
+    objectType: 'pr', number: 5, version: 'v1', receivedAt: 't', status: 'pending',
+    payload: { kind: 'pr_base_sync', objectType: 'pr', number: 5, state: 'open', repository: 'o/r', body: 'behind main' },
+  })
+  await h.repo.runs.put(h.run.runId, { ...h.run, ticketId: prTicket.ticketId, triggerEventIds: ['w1|ev-1'] })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.equal(h.createCalls.length, 1)
+  assert.equal(h.repo.tickets.get(prTicket.ticketId).externalState, 'open')
+})
+
+test('runner: an unreadable PR state never blocks a queued synthetic repair Run', async () => {
+  const h = await harness({
+    purpose: 'work',
+    forgeExtra: { async viewPr() { throw new Error('platform unavailable') } },
+  })
+  const prTicket = {
+    ticketId: 'w1|o/r|pr|5', workspaceId: 'w1', objectType: 'pr', number: 5, repository: 'o/r',
+    state: 'waiting_external', externalState: 'open', title: 'PR', labels: [], links: [],
+    branch: 'agent/issue-1', headSha: 'head-1', source: { kind: 'run', runId: 'run-0' },
+    createdAt: 't', updatedAt: 't',
+  }
+  await h.repo.tickets.put(prTicket.ticketId, prTicket)
+  await h.repo.events.put('w1|ev-1', {
+    eventId: 'w1|ev-1', workspaceId: 'w1', providerEventId: 'ev-1', kind: 'pr_base_sync',
+    objectType: 'pr', number: 5, version: 'v1', receivedAt: 't', status: 'pending',
+    payload: { kind: 'pr_base_sync', objectType: 'pr', number: 5, state: 'open', repository: 'o/r', body: 'behind main' },
+  })
+  await h.repo.runs.put(h.run.runId, { ...h.run, ticketId: prTicket.ticketId, triggerEventIds: ['w1|ev-1'] })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded', 'an unknown state is not a terminal one')
+  assert.equal(h.createCalls.length, 1)
+})
+
 test('runner: a Worker is titled by its ticket and joins its workspace', async () => {
   const h = await harness({ purpose: 'work' })
   await h.runner.execute(h.run.runId)
