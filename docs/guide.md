@@ -250,6 +250,8 @@ Run 是无人值守的：没有用户在另一端，Worker 不等用户回复，
 
 Worker 可以使用 `superagent_push`、`superagent_create_pr`、`superagent_comment`（抑制回显的评论）和 `superagent_report`，命令的使用本身不强制：Worker 同样可以用 `git push`、`gh pr create`（或 `glab mr create` / `tea pulls create`）以及其余 shell。工作是必须落到 PR 上：work Run 报告 `succeeded` 时插件会按该 Run 的分支查询 PR/MR，分支上没有 open 或已合并的 PR/MR（已关闭未合并、其他分支或查询失败都不算）时，Run 记为 `unverified`（error 为 `no PR was created for branch …` 或 `could not verify PR for branch …`），Ticket 进入 `needs_human` 并带同一原因，日志同样记录；该检查按分支匹配，不要求必须经由 `superagent_create_pr`。head 分支是某个 work Run 的分支的 PR 即使没有 CallIntent 也视为内部 PR（`source.kind = 'run'`，关联到该 Issue）。每个 Worker 和 IM 触发的临时 Session 都以 `danger-full-access` 和完整工具集运行，并在本轮被授予 `superagent_*` 插件工具（按 Agent 授权，GUI 会话没有）；`approval` 策略为 `never`，且无人值守的 Run 也不会停在 `ask_user_question` 上等用户（见上），因此不会阻塞。
 
+先自审再发布是 Worker 的首要职责，写在默认提示词里：一轮工作先完成改动，再自审（读自己的 diff，或委派给 subagent 并**等它给出结论**），修复或明确驳回审查发现，之后才提交、推送、开 PR 并报告。委派审查这一半由插件在报告工具上再兜一层：`superagent_report` 报告 `succeeded` 时，只要该 Session 还有 subagent 后代仍处在 turn 中，报告会被拒绝（Worker 用 `wait_agent` 等它结束、读过结论后再报告）；停在两轮之间的 subagent 不阻塞。宿主无法列出后代时跳过该检查，规则退化为仅提示词约束（见 ADR 0040）。
+
 ### Epic 编排
 
 一个 Issue 要改的地方太多时，可以把它当作 Epic：Worker 不独自开发，而是先用 `superagent_epic_plan(subs)` 声明计划。每个计划条目（`key`、`title`、可选 `body` 与可选 `dependsOn`）由插件创建成一条普通 Issue，即**子 Issue**；计划本身持久化在 `epics` 表里，既是状态也是调度表。这里没有标签、标记、新的 Issue 类型，也不依赖平台的子 Issue 功能。重复的 key、未知依赖、自环、环以及超过 50 条的计划会在创建任何 Issue 之前被拒绝；依赖可以指向后面的条目。
@@ -275,7 +277,9 @@ Epic 复用同一个长期 Session（创建 Epic 时建立），每次推进是�
 
 ### 提示词即配置
 
-插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task`、`prompts.release`、`prompts.epic` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。提示词是运行时字段：编辑后立即生效，从下一次构建提示词起使用新文本，不需要重载插件，也不会打断已在进行的那一轮。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务、准备发布版本 PR、推进一轮 Epic），不是会话类型或超时配置。过去由工具限制强制执行的行为（合入主干分支留给人、PR 约定）现在只存在于这些提示词文本中，有两处例外：Epic 子 PR 合入集成分支由插件执行（见「Epic 编排」）；每份 Run 提示词末尾还带有插件追加的固定无人值守规则，替换提示词也删不掉（见「Run / Worker」）。默认的 worker / release / task 提示词都要求每次提交符合 Conventional Commits（给出 type 列表与 `!` / `BREAKING CHANGE:` 用法），并说明 `superagent_create_pr` 的 PR 标题同样要遵循该规范；插件在 `superagent_create_pr` 路径上会拒绝不合规的标题并返回明确错误。
+插件 Config 中的 `prompts.worker`、`prompts.review`、`prompts.triage`、`prompts.im`、`prompts.task`、`prompts.release`、`prompts.epic` 覆盖内置指令文本；配置页显示生效的提示词（未设置时为内置默认值），操作者可以编辑或恢复默认值，留空则回退默认值。与当前默认值相等的值不会被持久化。提示词是运行时字段：编辑后立即生效，从下一次构建提示词起使用新文本，不需要重载插件，也不会打断已在进行的那一轮。这些键是按任务用途配置的指令（完成 Run 的工作、评审 PR、只读分诊外部 Issue、回答 IM 消息、执行一次性任务、准备发布版本 PR、推进一轮 Epic），不是会话类型或超时配置。过去由工具限制强制执行的行为（合入主干分支留给人、PR 约定）现在只存在于这些提示词文本中，有两处例外：Epic 子 PR 合入集成分支由插件执行（见「Epic 编排」）；每份 Run 提示词末尾还带有插件追加的固定规则，替换提示词也删不掉（见下）。默认的 worker / release / task 提示词都要求每次提交符合 Conventional Commits（给出 type 列表与 `!` / `BREAKING CHANGE:` 用法），并说明 `superagent_create_pr` 的 PR 标题同样要遵循该规范；插件在 `superagent_create_pr` 路径上会拒绝不合规的标题并返回明确错误。
+
+此外，插件会在各提示词键的可配置文本之后追加一节「Rules the plugin always appends」（`appendedRulesFor`）：操作者覆盖的只是它上面的指令，删不掉这一节。每份 Run 提示词（`worker`、`review`、`triage`、`task`、`release`、`epic`）都带有无人值守规则（ADR 0038）；`worker` 另带先自审再发布的规则：先完成改动，再自审（读自己的 diff，或委派给 subagent 并等它给出结论），修复或明确驳回审查发现，之后才提交、推送、开 PR 并报告（ADR 0040）。IM 提示词有人在场，不带这些规则。配置页只显示可编辑的提示词，不显示追加规则；报告工具在 subagent 仍在工作时拒收成功报告（见「Worker 插件工具」）。
 
 ### 外部 PR 评审
 

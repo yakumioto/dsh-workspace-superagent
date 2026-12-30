@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildWorkerPrompt, buildImPrompt, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../lib/core/worker-prompt.js'
+import { APPENDED_RULES, buildWorkerPrompt, buildImPrompt, DEFAULT_PROMPTS, promptFor, renderTemplate } from '../lib/core/worker-prompt.js'
 
 const binding = { project: { repository: 'o/r' }, policy: { baseBranch: 'main' } }
 
@@ -39,8 +39,11 @@ test('worker prompt uses the configured template and renders placeholders', () =
   assert.match(prompt, /CUSTOM o\/r@main run=run-1 ticket=1 event=pr_review_submitted path=\/tmp\/repo\/\.worktrees\/issue-1/)
   assert.match(prompt, /## Instructions/)
   // The default rule text is gone once a custom prompt is set, but the fixed
-  // unattended rules below are appended either way (issue #221).
+  // rules below are appended either way (issue #221, issue #223).
   assert.doesNotMatch(prompt, /Do not change project version declarations/)
+  // The plugin's own rules are not configuration and survive the override.
+  assert.match(prompt, /## Rules the plugin always appends/)
+  assert.match(prompt, /A delegated review counts only once it has finished: wait for the subagent/)
 })
 
 test('the default worker prompt tells the Worker it is unattended and must decide itself', () => {
@@ -59,7 +62,7 @@ test('the default worker prompt tells the Worker it is unattended and must decid
 test('the fixed unattended rules are appended even when the operator replaces the prompt', () => {
   const prompt = workerPrompt({ prompts: { worker: 'CUSTOM ONLY' } })
   assert.match(prompt, /CUSTOM ONLY/)
-  assert.match(prompt, /## Unattended Run/)
+  assert.match(prompt, /## Rules the plugin always appends/)
   // The rule about never waiting for a user survives the override...
   assert.match(prompt, /Never wait for a user/)
   assert.match(prompt, /primary sources/)
@@ -83,13 +86,32 @@ test('every unattended Run prompt carries the fixed rules, and the IM prompt doe
     { name: 'epic', extra: { epic: { number: 5, branch: 'agent/issue-5', state: 'open', subs: [] } } },
   ]
   for (const { name, extra } of purposes) {
-    assert.match(workerPrompt({ prompts, ...extra }), /## Unattended Run/, `${name} prompt carries the fixed rules`)
+    assert.match(workerPrompt({ prompts, ...extra }), /## Rules the plugin always appends/, `${name} prompt carries the fixed rules`)
   }
   // An IM conversation is attended: no fixed rules block there.
   assert.doesNotMatch(buildImPrompt({
     platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
     sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
-  }, {}), /## Unattended Run/)
+  }, {}), /## Rules the plugin always appends/)
+})
+
+test('default worker prompt reviews before it publishes', () => {
+  // Issue #223: the round must finish its self-review (including a delegated
+  // one) before a branch is pushed or a pull request exists.
+  const text = DEFAULT_PROMPTS.worker
+  const reviewAt = text.indexOf('self-review it')
+  const pushAt = text.indexOf('push it')
+  assert.ok(reviewAt >= 0 && pushAt > reviewAt, 'the order sends review before push')
+  assert.match(text, /wait for its conclusion/)
+  assert.match(text, /A pull request must never appear on the remote while the review of this round is still running/)
+  assert.doesNotMatch(text, /push it and open a pull request before reporting success/)
+})
+
+test('default prompts forbid reporting success while a started subagent still works', () => {
+  const prompt = workerPrompt()
+  assert.ok(prompt.includes(APPENDED_RULES.worker[0]), 'the default worker prompt carries the appended rule')
+  assert.match(prompt, /wait for the subagent, read its conclusion and handle its findings/)
+  assert.match(prompt, /still working is recorded unverified/)
 })
 
 test('worker prompt includes the latest Issue comments, not only the triggering comment', () => {

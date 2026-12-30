@@ -56,12 +56,15 @@ choosing for the user.
    it) together with the options, the recommendation and the consequences. An
    implementation choice is never a reason to stop.
 3. **The fixed rules are appended, not configured.** `buildWorkerPrompt`
-   appends the `## Unattended Run` section — its heading says the rules are fixed
-   and cannot be configured through `prompts` — to every Run prompt: work,
+   appends a `## Rules the plugin always appends` section, whose text says the
+   rules are not configuration (`prompts.<key>` replaces the instructions above
+   them, never this section), to every Run prompt: work,
    review, triage, task, release, epic. It lands after the operator-editable
    instructions, so editing a prompt in the config page replaces its instructions
-   and cannot remove that section. The IM prompt is built by `buildImPrompt` and
-   never receives it: an IM conversation is attended.
+   and cannot remove that section. It is the one append layer
+   (`appendedRulesFor` in `lib/core/worker-prompt.js`); ADR 0040 adds the
+   worker's self-review rule to the same section. The IM prompt is built by
+   `buildImPrompt` and never receives it: an IM conversation is attended.
 4. **The plugin answers a Run's question itself.** A `user-questions/request`
    listener (registered with `prepend`, so it answers before any host answerer
    that would wait for the GUI) claims a request when the calling Agent is a
