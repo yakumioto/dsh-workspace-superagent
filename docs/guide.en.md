@@ -331,7 +331,7 @@ Issues and pull requests are welcome.
 
 ### Pull requests
 
-- Read [AGENTS.md](../AGENTS.md) first: it contains this project's autonomous-development conventions and domain documentation layout (`GLOSSARY.md`, `docs/adr/`, `docs/design/`). Terminology follows [GLOSSARY.md](../GLOSSARY.md); significant decisions are recorded in `docs/adr/`.
+- Read [AGENTS.md](../AGENTS.md) first: it contains this project's domain documentation layout (`GLOSSARY.md`, `docs/adr/`, `docs/design/`) and its commit and release conventions. Terminology follows [GLOSSARY.md](../GLOSSARY.md); significant decisions are recorded in `docs/adr/`.
 - Every commit message and pull request title must follow Conventional Commits: `type(scope): summary` (scope optional), with type `feat`, `fix`, `docs`, `chore`, `refactor`, `perf`, `test`, `build`, `ci`, `style` or `revert`; mark a breaking change with `!` after the type or scope, or a `BREAKING CHANGE:` footer in the body. CI checks the PR title and every non-merge commit in the PR range and re-runs when the PR title is edited.
 - Run `npm run check` (syntax checks, `client.js` bundle freshness, unit tests and lint) before submitting. CI runs `npm run version:check`, `npm run build:client -- --check`, `npm test` and `npm run lint` on pushes to `main` and on every pull request.
 - Keep changes focused: prefer the smallest correct change, follow existing patterns, and update related docs alongside code.

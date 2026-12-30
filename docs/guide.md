@@ -338,7 +338,7 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定开关）�
 
 ### 提 Pull Request
 
-- 先阅读 [AGENTS.md](../AGENTS.md)，其中包含本项目的自主开发约定与领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）。术语以 [GLOSSARY.md](../GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
+- 先阅读 [AGENTS.md](../AGENTS.md)，其中包含本项目的领域文档布局（`GLOSSARY.md`、`docs/adr/`、`docs/design/`）以及提交与发布约定。术语以 [GLOSSARY.md](../GLOSSARY.md) 为准，重要决策记录在 `docs/adr/`。
 - 每次提交信息与 Pull Request 标题都必须遵循 Conventional Commits：`type(scope): summary`（`scope` 可选），type 取 `feat` / `fix` / `docs` / `chore` / `refactor` / `perf` / `test` / `build` / `ci` / `style` / `revert`；破坏性变更在 type/scope 后加 `!` 或在正文写 `BREAKING CHANGE:` footer。CI 会校验 PR 标题与该 PR 内每个非合并提交，PR 标题被编辑后重新运行校验。
 - 在提交前运行 `npm run check`（语法检查、`client.js` 产物同步校验、单元测试与 lint）。CI 在推送到 `main` 和每个 Pull Request 上运行 `npm run build:client -- --check`、`npm test` 与 `npm run lint`。
 - 保持改动聚焦：优先最小、正确的改动，遵循现有模式，并同步更新相关文档。
