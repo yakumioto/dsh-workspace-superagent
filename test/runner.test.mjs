@@ -39,6 +39,7 @@ async function harness({
   holdTurn = false, cancelEmits = false, disposeOnDeliver = false, baseSync = null,
   archivedSessionId = null, taskRepository = 'o/r', forgeExtra = {},
   report = { status: 'succeeded', summary: 'done' }, reviewHead = 'sha-1',
+  descendants = [],
 } = {}) {
   const repo = createRepo(memoryDomain())
   const bound = {
@@ -99,6 +100,7 @@ async function harness({
 
   const events = []
   const turnEnds = []
+  const reportRefusals = []
   const listeners = new Map()
   const registered = []
   const released = []
@@ -131,6 +133,9 @@ async function harness({
       }
       if (name === 'subagents') {
         return {
+          async listDescendants() {
+            return descendants
+          },
           async drainDescendants(agents) {
             for (const agent of agents) {
               drains.push(String(agent.id))
@@ -213,7 +218,11 @@ async function harness({
       delivered.push(String(agent.id))
       deliveredPrompts.push(String(message ?? ''))
       sessionEntries.push(sessions.get(String(agent.id)))
-      void runner.receiveReport(String(agent.id), reportToSend)
+      // A refused report (the Worker claimed success with a subagent still
+      // working) is an error the model sees, not an unhandled rejection.
+      runner.receiveReport(String(agent.id), reportToSend).catch(error => {
+        reportRefusals.push(String(error?.message ?? error))
+      })
       if (disposeOnDeliver) {
         ctx.emit('session/disposed', agent.session)
         return
@@ -260,7 +269,7 @@ async function harness({
   })
   return {
     runner, repo, run, ticket, sessions, worktreeCalls, sessionEntries, host, ctx, registered, released, events, runCalls, delivered, deliveredPrompts, appended, presetCalls,
-    cancelCauses, turnEnds, comments, forge,
+    cancelCauses, turnEnds, comments, forge, reportRefusals,
     setCommentFails(next) { commentFails = next },
     setReport(next) { reportToSend = next },
     workerTitles, createCalls, memberCalls, adoptCalls, drains, startCalls,
@@ -1185,6 +1194,66 @@ test('runner: createPr refuses a PR title that does not follow Conventional Comm
 })
 
 // ---- issue #189: a work Run must land on a PR/MR ----
+
+test('runner: a report of success while its subagent is still working is refused and the Run ends unverified', async () => {
+  const h = await harness({ purpose: 'work', descendants: [{ kind: 'child', id: 'child-1', path: 'reviewer' }] })
+  h.liveAgents.set('child-1', { id: 'child-1', status: 'running' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'unverified')
+  const saved = h.repo.runOf('run-1')
+  assert.equal(saved.report, undefined, 'the refused report never becomes the Run result')
+  assert.match(saved.error, /reported success while 1 subagent\(s\) it started were still working \(child-1\)/)
+  assert.equal(h.reportRefusals.length, 1)
+  assert.match(h.reportRefusals[0], /Wait for them \(wait_agent\)/)
+})
+
+test('runner: a subagent that already finished its turn does not block a success report', async () => {
+  const h = await harness({ purpose: 'work', descendants: [{ kind: 'child', id: 'child-1', path: 'reviewer' }] })
+  // Parked between turns: the Agent exists but is not inside a turn.
+  h.liveAgents.set('child-1', { id: 'child-1', status: 'idle' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.equal(h.repo.runOf('run-1').report.status, 'succeeded')
+  assert.equal(h.reportRefusals.length, 0)
+})
+
+test('runner: a non-success report is accepted while its subagent is still working', async () => {
+  const h = await harness({ purpose: 'work', descendants: [{ kind: 'child', id: 'child-1' }], report: { status: 'waiting', next: 'waiting on the reviewer' } })
+  h.liveAgents.set('child-1', { id: 'child-1', status: 'running' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'unverified')
+  assert.equal(h.repo.runOf('run-1').report.status, 'waiting')
+  assert.equal(h.reportRefusals.length, 0)
+})
+
+test('runner: a host that cannot list subagent descendants does not block every report', async () => {
+  const h = await harness({ purpose: 'work' })
+  // Drop the listing service: the Worker is prompt-level-protected only.
+  h.ctx.get = ((get) => name => name === 'subagents' ? undefined : get(name))(h.ctx.get)
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+})
+
+test('runner: a descendant listing that fails is logged, not turned into a blocked report', async () => {
+  const logs = []
+  const h = await harness({ purpose: 'work' })
+  h.setLog(message => logs.push(message))
+  h.ctx.get = ((get) => name => name === 'subagents'
+    ? { async listDescendants() { throw new Error('catalog unreadable') } }
+    : get(name))(h.ctx.get)
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+  assert.match(h.repo.runOf('run-1').report.status, /^succeeded$/)
+  assert.ok(logs.some(line => /could not read subagent descendants: catalog unreadable/.test(line)))
+})
+
+test('runner: without a live Agent registry the descendant listing alone blocks nothing', async () => {
+  const h = await harness({ purpose: 'work', descendants: [{ kind: 'child', id: 'child-1' }] })
+  h.ctx.get = ((get) => name => name === 'agents' ? undefined : get(name))(h.ctx.get)
+  h.liveAgents.set('child-1', { id: 'child-1', status: 'running' })
+  const status = await h.runner.execute(h.run.runId)
+  assert.equal(status, 'succeeded')
+})
 
 test('runner: a work Run that reports success without a PR is unverified and parks the ticket in needs_human', async () => {
   const logs = []
