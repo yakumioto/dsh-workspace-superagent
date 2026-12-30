@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createIlinkAdapter, normalizeIlinkMessage, parseIlinkJson } from '../lib/im/ilink.js'
-import { normalizeDraft } from '../lib/admin.js'
+import { createIlinkAdapter, normalizeIlinkMessage, parseIlinkJson } from '../src/host/im/ilink.js'
+import { normalizeDraft } from '../src/host/admin.js'
 
 const tick = async (n = 4) => {
   for (let i = 0; i < n; i += 1) await new Promise(resolve => setTimeout(resolve, 0))

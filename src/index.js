@@ -8,16 +8,16 @@
 //
 // See docs/design/workspace-superagent-design.md §1.3, §10 阶段 1.
 import { Config } from './config.js'
-import { createService } from './core/service.js'
-import { createDingtalkAdapter } from './im/dingtalk.js'
-import { createIlinkAdapter } from './im/ilink.js'
-import { createIlinkQrLogin } from './im/ilink-qr.js'
-import { createAgentToolRegistry, registerTools } from './tools/register.js'
-import { registeredWorkspaces } from './util/workspace-path.js'
-import { redact } from './util/redact.js'
-import { createCommandRunner } from './util/command.js'
-import { ADMIN_CHANNEL, createAdmin, createAdminRpc, registerAdminChannel, revisionOf } from './admin.js'
-import { PACKAGE_NAME, createPluginUpdater, defaultDshCommand, parseSource, profileSource } from './update.js'
+import { createService } from './host/core/service.js'
+import { createDingtalkAdapter } from './host/im/dingtalk.js'
+import { createIlinkAdapter } from './host/im/ilink.js'
+import { createIlinkQrLogin } from './host/im/ilink-qr.js'
+import { createAgentToolRegistry, registerTools } from './host/tools/register.js'
+import { registeredWorkspaces } from './host/util/workspace-path.js'
+import { redact } from './host/util/redact.js'
+import { createCommandRunner } from './host/util/command.js'
+import { ADMIN_CHANNEL, createAdmin, createAdminRpc, registerAdminChannel, revisionOf } from './host/admin.js'
+import { PACKAGE_NAME, createPluginUpdater, defaultDshCommand, parseSource, profileSource } from './host/update.js'
 import { appendFileSync } from 'node:fs'
 function require_append(path, text) { appendFileSync(path, `[${new Date().toISOString()}] ${text}\n`) }
 

@@ -13,7 +13,7 @@ Core flow and capabilities:
 - **End-to-end main flow** — DingTalk Stream bot → an IM-triggered temporary Session creates an Issue → admission → Run → Worker opens a GitHub PR → review events start another Run in the development Session → human merge.
 - **Independent review and anomalies** — external PR review on a detached tree, PR provenance strictly from the CallIntent ledger (receipt-lost merge), event dedupe/stale-version filtering, per-Ticket and per-branch locks with a queued concurrency limit, pending-event merge into one next Run, crash recovery (interrupted + side-effect reconciliation + inbound replay), failure limit and waiting-without-retries, and safe worktree reclamation (never `--force`).
 - **Four Git platforms** — the same core flow on GitHub (`gh`), GitLab (REST v4), Gitea (REST v1) and Gitee (Open API v5), each with its own ForgePort.
-- **Outbound polling only** — the plugin polls each platform's API (`lib/core/poller.js`, `lib/forge/poll-events.js`); there is no inbound webhook route and no webhook secret.
+- **Outbound polling only** — the plugin polls each platform's API (`src/host/core/poller.js`, `src/host/forge/poll-events.js`); there is no inbound webhook route and no webhook secret.
 
 See [docs/design/workspace-superagent-design.md](design/workspace-superagent-design.md) for the full design, [docs/adr/0002-stage2-review-and-recovery.md](adr/0002-stage2-review-and-recovery.md) and [docs/adr/0003-three-git-platforms.md](adr/0003-three-git-platforms.md) for the stage decisions, and [docs/research/stage0-host-experiments.md](research/stage0-host-experiments.md) for the host experiments it rests on. Per-platform endpoints, limits and rationale are in [docs/research/polling-git-platforms.md](research/polling-git-platforms.md) and [docs/adr/0005-poll-git-platforms.md](adr/0005-poll-git-platforms.md).
 
@@ -49,6 +49,8 @@ For local development, install the checkout instead:
 plugin_manager install_bundle({ target: "/path/to/dsh-workspace-superagent" })
 ```
 
+A checkout directory (`file:` or a local path) must be built before you install it: run `npm ci && npm run build` in it, because `lib/` is generated and not committed, so an unbuilt checkout has no `lib/` and the plugin cannot load.
+
 `package.json` declares `dsh.bundle.patch = ./cordis.patch.yml`, which inserts one Host row `workspace-superagent` with an empty `config.workspaces`. Configure workspaces in the profile's `cordis.patch.yml` (or on that Host row) as shown below.
 
 ### Update
@@ -58,7 +60,7 @@ Installing the plugin again is not an update: with the plugin already installed,
 - **DSH plugin manager:** an npm install can use the plugin page's update action directly (registry packages); alternatively `remove_bundle` the package `@yakumioto/dsh-workspace-superagent`, then `install_bundle` the same spec again.
 - **CLI, for the npm install:** `dsh plugin --profile <profile> add @yakumioto/dsh-workspace-superagent@latest --save-exact` updates to the latest npm version, then restart DSH or trigger a profile recomposition.
 - **CLI, for the GitHub install:** `dsh plugin --profile <profile> update @yakumioto/dsh-workspace-superagent` (or `add github:yakumioto/dsh-workspace-superagent`) to re-resolve to the latest default-branch commit, then restart DSH or trigger a profile recomposition. A different spelling of the same GitHub source (the full URL versus the saved `github:owner/repo`) makes pnpm write the saved form back, so DSH cannot tell which package was installed and reports `ambiguous-install` ("无法从依赖变更中确定安装了哪一个包"); nothing was removed, so the plugin keeps working. See [docs/research/dsh-plugin-update.md](research/dsh-plugin-update.md) for the evidence.
-- **Local `link:` install:** update the source checkout; the changed files are picked up at the next profile recomposition (for example `plugin_manager set_plugin` on the bundle row with `enabled: true`), or restart DSH. If the install path moves, remove the bundle and install it again from the new path.
+- **Local `link:` install:** update the source checkout and rebuild it (`npm run build`, plus `npm ci` the first time) so `lib/` reflects the change; the changed files are picked up at the next profile recomposition (for example `plugin_manager set_plugin` on the bundle row with `enabled: true`), or restart DSH. If the install path moves, remove the bundle and install it again from the new path.
 
 DSH's plugin-page update action covers registry packages and commit-pinned Git copies only; a floating `github:` dependency such as this one has no update button.
 
@@ -184,7 +186,7 @@ With `autoArchiveSessions: true` (off by default), the plugin checks once an hou
 
 ### Admission
 
-Admission is made by pure rules in `lib/core/ticket-logic.js`: trigger labels (empty = no gate, so an opened Issue starts a Run), allowed identities, ticket state/lock, branch lock, workspace concurrency and retry limit.
+Admission is made by pure rules in `src/host/core/ticket-logic.js`: trigger labels (empty = no gate, so an opened Issue starts a Run), allowed identities, ticket state/lock, branch lock, workspace concurrency and retry limit.
 
 A new comment on an open Issue admits a Run from `waiting_external`, `processed` or `needs_human`, an edit of a `processed` Issue (`issue_edited`, e.g. `superagent_update_issue`) starts a new development round as well, and reopening the Issue admits it from `needs_human` (other events and labels do not; closed Issues never start automatically; a `needs_human` ticket admits only comments and reopens — edits and labels still wait for a human; a `needs_human` reached by exhausting the retry limit is still refused with `retry-limit` and recovers only through an operator requeue), clearing the wait state and the `processed` marker. The Worker prompt includes the Issue's recent comments (up to 20), so merging several pending events into one Run does not lose intermediate comments.
 
@@ -292,7 +294,7 @@ On start, a Run left `running` becomes `interrupted` (ticket `needs_human`) afte
 
 ### Configuration page
 
-The bundle also ships a browser half (`client.js`, declared as `dsh.client`). It registers the **Workspace SuperAgent** page as a global main panel with a sidebar entry (`main` key + `sidebar.panellist` row, order 15, all under the id `workspace-superagent`), which is its only entry; the DSH Settings page has no duplicate section. The page has a sticky header: the **Overview / Workspaces / Settings** tabs on the left and, on the right, a refresh icon button and an **Add workspace** button (hidden on Settings). All tabs share one draft and the save/discard bar appears only while there are unsaved changes or a save is in flight; selecting the sidebar row opens it without binding a Session. **Overview** opens with a summary row (ready state plus running, queued, follow-up and bound-workspace counts), then a merged **Inbox** list (with a type filter: all / approval / needs a human / waiting for input) and a **Workspace status** table (one row per enabled workspace with its title and repository, its IM bots with state dots, and its running/queued counts; clicking a row jumps to the Workspaces tab with that card expanded). **Workspaces** cards fold their fields into **Network and credentials**, **Triggers and approval**, **Model and execution** and **Cleanup and release** sections; **Settings** orders poll interval, automatic archiving, prompts and plugin update, with prompts collapsible per role and their available placeholders listed.
+The bundle also ships a browser half (`src/client/index.js`, bundled into the single file `lib/client.js`, declared as `dsh.client`). It registers the **Workspace SuperAgent** page as a global main panel with a sidebar entry (`main` key + `sidebar.panellist` row, order 15, all under the id `workspace-superagent`), which is its only entry; the DSH Settings page has no duplicate section. The page has a sticky header: the **Overview / Workspaces / Settings** tabs on the left and, on the right, a refresh icon button and an **Add workspace** button (hidden on Settings). All tabs share one draft and the save/discard bar appears only while there are unsaved changes or a save is in flight; selecting the sidebar row opens it without binding a Session. **Overview** opens with a summary row (ready state plus running, queued, follow-up and bound-workspace counts), then a merged **Inbox** list (with a type filter: all / approval / needs a human / waiting for input) and a **Workspace status** table (one row per enabled workspace with its title and repository, its IM bots with state dots, and its running/queued counts; clicking a row jumps to the Workspaces tab with that card expanded). **Workspaces** cards fold their fields into **Network and credentials**, **Triggers and approval**, **Model and execution** and **Cleanup and release** sections; **Settings** orders poll interval, automatic archiving, prompts and plugin update, with prompts collapsible per role and their available placeholders listed.
 
 The page:
 
@@ -333,23 +335,29 @@ Issues and pull requests are welcome.
 
 - Read [AGENTS.md](../AGENTS.md) first: it contains this project's domain documentation layout (`GLOSSARY.md`, `docs/adr/`, `docs/design/`) and its commit and release conventions. Terminology follows [GLOSSARY.md](../GLOSSARY.md); significant decisions are recorded in `docs/adr/`.
 - Every commit message and pull request title must follow Conventional Commits: `type(scope): summary` (scope optional), with type `feat`, `fix`, `docs`, `chore`, `refactor`, `perf`, `test`, `build`, `ci`, `style` or `revert`; mark a breaking change with `!` after the type or scope, or a `BREAKING CHANGE:` footer in the body. CI checks the PR title and every non-merge commit in the PR range and re-runs when the PR title is edited.
-- Run `npm run check` (syntax checks + unit tests + lint) before submitting. CI runs `npm run version:check`, `npm test` and `npm run lint` on pushes to `main` and on every pull request.
+- Run `npm run check` (typecheck + version check + unit tests + lint) before submitting. CI runs `npm ci` (which builds through `prepare`), `npm run typecheck`, `npm run version:check`, `npm test` and `npm run lint` on pushes to `main` and on every pull request.
 - Keep changes focused: prefer the smallest correct change, follow existing patterns, and update related docs alongside code.
 - Ordinary development does not change the project version; a release is a separate release task (see Release): a user sends `/release` in IM, the plugin computes and locks the target version from the latest tag to the latest base commit, a Worker follows the `AGENTS.md` Release rules to update `package.json`/`package-lock.json` and opens a `release/vX.Y.Z` PR, and after a human merges it and verification passes the plugin creates the tag and Release while the CI `publish` job publishes the same version to npm.
 
 ### Layout
 
 ```
-lib/index.js          plugin entry (apply/inject/Config), surface
-lib/config.js         Config schema
-lib/admin.js          operator RPC (config, grants, requeue, review)
-lib/update.js         plugin self-update (Git remote HEAD / npm registry version vs lockfile, dsh plugin update / add)
-lib/store/            storage domain (zod) + repo access
-lib/im/               IM contract + DingTalk Stream and WeChat iLink adapters
-lib/forge/            GitHub/Gitea/GitLab/Gitee ForgePorts + poll event synthesis
-lib/core/             service, router/admission, runner, worktrees, session host, prompts, release,
+src/index.js          plugin entry (apply/inject), surface, re-exports Config
+src/config.js         Config schema
+src/host/admin.js     operator RPC (config, grants, requeue, review)
+src/host/update.js    plugin self-update (Git remote HEAD / npm registry version vs lockfile, dsh plugin update / add)
+src/host/store/       storage domain (zod) + repo access
+src/host/im/          IM contract + DingTalk Stream and WeChat iLink adapters
+src/host/forge/       GitHub/Gitea/GitLab/Gitee ForgePorts + poll event synthesis
+src/host/core/        service, router/admission, runner, worktrees, session host, prompts, release,
                       provenance (CallIntent matching)
-lib/tools/            plugin tools (per-Agent `superagent_*` tool registration)
+src/host/tools/       plugin tools (per-Agent `superagent_*` tool registration)
+src/host/util/        shared helpers (duration parsing, proxy, commands, redaction, …)
+src/client/index.js   browser half (still one file in this stage)
+scripts/build.mjs     build script: tsc emits the host into lib/, esbuild bundles the browser half
+tsconfig.json         full typecheck (noEmit)
+tsconfig.build.json   host build config (outDir lib/, include whitelist selects the host only)
+lib/                  build output (gitignored, not tracked)
 test/                 unit tests (node --test)
 experiments/stage1/   stage-1 isolated-DSH_HOME harness + fake gh
 experiments/stage2/   stage-2 harness: external review, anomalies, crash recovery (README.md)
@@ -361,14 +369,16 @@ experiments/stage3/   stage-3 harness: real local Gitea e2e, real local GitLab C
 Node 24.22.3 or newer is required (`engines.node` in `package.json`).
 
 ```bash
-npm test        # unit tests (node --test)
-npm run lint    # static checks with oxlint
-npm run check   # syntax checks, unit tests and lint
+npm run build      # build: tsc emits the host into lib/, esbuild bundles the browser half
+npm run typecheck  # full typecheck (noEmit)
+npm test           # unit tests (node --test, run against src/ directly — no build needed)
+npm run lint       # static checks with oxlint (src, scripts, test)
+npm run check      # typecheck, version check, unit tests and lint
 ```
 
-CI runs `npm run version:check`, then `npm test` and `npm run lint` on pushes to `main` and on every pull request (`.github/workflows/ci.yml`). A pull request also runs `npm run commits:check` (`.github/scripts/check-commits.mjs`), which validates the PR title and every non-merge commit in the PR range against Conventional Commits and fails naming the offending text; the job re-runs when the PR title is edited (`edited`). Lint uses the single `.oxlintrc.json` configuration at the repository root; the defaults check `lib/`, `client.js` and `test/`. `version:check` (`.github/scripts/check-version.mjs`) verifies that `package.json` and `package-lock.json` declare the same version; on a `release/vX.Y.Z` pull request it also requires both to equal the version in the branch name (for example `release/v0.38.0` → `0.38.0`), failing with the expected and actual versions. An ordinary PR is not required to raise a version. The check needs no repository history, base branch or tags.
+CI runs `npm ci` (which builds through `prepare`), then `npm run typecheck`, `npm run version:check`, `npm test` and `npm run lint` on pushes to `main` and on every pull request (`.github/workflows/ci.yml`). A pull request also runs `npm run commits:check` (`.github/scripts/check-commits.mjs`), which validates the PR title and every non-merge commit in the PR range against Conventional Commits and fails naming the offending text; the job re-runs when the PR title is edited (`edited`). Lint uses the single `.oxlintrc.json` configuration at the repository root and checks `src`, `scripts` and `test`. `version:check` (`.github/scripts/check-version.mjs`) verifies that `package.json` and `package-lock.json` declare the same version; on a `release/vX.Y.Z` pull request it also requires both to equal the version in the branch name (for example `release/v0.38.0` → `0.38.0`), failing with the expected and actual versions. An ordinary PR is not required to raise a version. The check needs no repository history, base branch or tags.
 
-The same workflow also runs a `dsh-compat` matrix job on `ubuntu-latest` with Node 24 installed through `actions/setup-node`, verifying the plugin against 3 DSH versions: `0.3.0-rc.1`, `0.3.0-rc.5` and `0.4.0-rc.1` — both ends of the 0.3.0 line plus the current development and runtime host. Each matrix job first installs that exact DSH version and the pnpm that `dsh plugin add` needs from npm with `npm install -g @deepseek-ai/dsh@<version> pnpm`, then runs `.github/scripts/dsh-compat.sh` with `DSH_COMPAT_SOURCE` and `DSH_COMPAT_LOGS` selecting the checkout and log directories. The script checks that `dsh --version` matches the matrix version, installs the current checkout with `file:` into a fresh `DSH_HOME` web profile, checks that the composed configuration schema reports `workspace-superagent` as `schema`, starts `dsh web --no-open`, exchanges the launch token from the startup URL for a session cookie, and calls the configuration page's `/workspace-superagent-admin/describe` RPC to confirm the plugin service is `ready` and returns its configuration. Unit tests also verify that `engines.dsh` covers every DSH version in that matrix, including prereleases. On failure the job uploads the install, DSH web and plugin debug logs as an artifact.
+The same workflow also runs a `dsh-compat` matrix job on `ubuntu-latest` with Node 24 installed through `actions/setup-node`, verifying the plugin against 3 DSH versions: `0.3.0-rc.1`, `0.3.0-rc.5` and `0.4.0-rc.1` — both ends of the 0.3.0 line plus the current development and runtime host. Each matrix job first installs that exact DSH version and the pnpm that `dsh plugin add` needs from npm with `npm install -g @deepseek-ai/dsh@<version> pnpm`, then runs `.github/scripts/dsh-compat.sh` with `DSH_COMPAT_SOURCE` and `DSH_COMPAT_LOGS` selecting the checkout and log directories; the job runs `npm ci` and then `npm run build` first, because a fresh clone has no `lib/` and `dsh plugin add` requires a built checkout; keeping the build separate makes a build failure distinguishable from a compatibility failure. The script checks that `dsh --version` matches the matrix version, installs the current checkout with `file:` into a fresh `DSH_HOME` web profile, checks that the composed configuration schema reports `workspace-superagent` as `schema`, starts `dsh web --no-open`, exchanges the launch token from the startup URL for a session cookie, and calls the configuration page's `/workspace-superagent-admin/describe` RPC to confirm the plugin service is `ready` and returns its configuration. Unit tests also verify that `engines.dsh` covers every DSH version in that matrix, including prereleases. On failure the job uploads the install, DSH web and plugin debug logs as an artifact.
 
 A push to `main` only runs the `test` and `dsh-compat` checks and **never publishes npm**. Only an official version tag `vX.Y.Z` (created by the plugin's release task after the version PR merges) makes the same workflow's `publish` job run after both `test` and `dsh-compat` succeed (pull requests never publish). It first runs `npm run version:check`, which requires the tag name (`vX.Y.Z`), the `package.json` version and the `package-lock.json` root package version to agree, and refuses a malformed or mismatching tag; then it checks whether that version is already on npm: an existing version is skipped, otherwise it runs `npm publish --access public --provenance` through npm Trusted Publishing (OIDC, `id-token: write`), keeping the `ci.yml` filename so the Trusted Publisher configuration still matches. The first publish must be done by a maintainer: a package that does not exist on npm yet cannot have a Trusted Publisher, so publish the release version locally with `npm publish --access public`, then register the Trusted Publisher in the package's npmjs.com settings (repository `yakumioto/dsh-workspace-superagent`, workflow filename `ci.yml`). The same version is never published twice. The plugin's own release task flow still creates the `vX.Y.Z` tag and GitHub Release.
 

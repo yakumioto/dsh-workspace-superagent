@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createIlinkQrLogin } from '../lib/im/ilink-qr.js'
-import { createAdmin } from '../lib/admin.js'
+import { createIlinkQrLogin } from '../src/host/im/ilink-qr.js'
+import { createAdmin } from '../src/host/admin.js'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 

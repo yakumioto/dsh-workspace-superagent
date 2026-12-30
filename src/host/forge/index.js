@@ -4,7 +4,7 @@ import { createGithubForge } from './github.js'
 import { createGiteaForge } from './gitea.js'
 import { createGitlabForge } from './gitlab.js'
 import { createGiteeForge } from './gitee.js'
-import { defaultApiUrl } from '../config.js'
+import { defaultApiUrl } from '../../config.js'
 
 /**
  * @param {Function} runCommand host command runner (gh)

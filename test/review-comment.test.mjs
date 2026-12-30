@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reviewCommentText } from '../lib/core/review-comment.js'
+import { reviewCommentText } from '../src/host/core/review-comment.js'
 
 test('review comment text: pass, findings, waiting and stale-commit wording', () => {
   const passed = reviewCommentText({ reviewedHead: 'abc123', report: { status: 'succeeded', summary: 'No issues found.' } })

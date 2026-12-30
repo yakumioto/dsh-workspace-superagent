@@ -2,8 +2,8 @@
 // truth for project, policy and bot bindings; the storage domain keeps the
 // mutable state (tickets, runs, trees, sessions).
 import Schema from '@deepseek-ai/schemastery'
-import { DEFAULT_SESSION_TIMEOUT_MS } from './core/session-lifecycle.js'
-import { hostBaseUrl, normalizeHost } from './util/host.js'
+import { DEFAULT_SESSION_TIMEOUT_MS } from './host/core/session-lifecycle.js'
+import { hostBaseUrl, normalizeHost } from './host/util/host.js'
 
 const modelSchema = Schema.object({
   provider: Schema.string(),

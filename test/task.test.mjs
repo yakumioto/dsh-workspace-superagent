@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   taskBranchFor, taskTicketId, taskTicketFor, taskReportText, taskSummary,
   isTaskBranch, TASK_BRANCH_PREFIX,
-} from '../lib/core/task.js'
+} from '../src/host/core/task.js'
 
 const binding = (overrides = {}) => ({
   workspaceId: 'w1', workspacePath: '/tmp/w1', enabled: true, createdAt: 't',

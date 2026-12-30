@@ -631,8 +631,8 @@ window.__ModuleLoader__.load({
 
     // Duration fields (poll interval, Session timeout) accept
     // `30s`, `5m`, `1h`, `24h`, `1h30m` or a plain number of milliseconds.
-    // The browser bundle cannot import lib/, so this mirrors
-    // lib/util/duration.js; test/duration.test.mjs keeps the two in step.
+    // The browser bundle cannot import the host modules, so this mirrors
+    // src/host/util/duration.js; test/duration.test.mjs keeps the two in step.
     // BEGIN duration helpers
     const DURATION_UNITS = { ms: 1, s: 1000, m: 60 * 1000, h: 60 * 60 * 1000, d: 24 * 60 * 60 * 1000 }
     const DURATION_PARTS = [
@@ -684,8 +684,8 @@ window.__ModuleLoader__.load({
     }
     // END duration helpers
 
-    // The browser bundle cannot import lib/, so this mirrors
-    // lib/util/host.js; test/host.test.mjs keeps the two in step.
+    // The browser bundle cannot import the host modules, so this mirrors
+    // src/host/util/host.js; test/host.test.mjs keeps the two in step.
     // BEGIN host helpers
     const HOST_SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:\/\//i
     const HOST_ANY_SCHEME = /^[a-z][a-z0-9+.-]*:(.*)$/i

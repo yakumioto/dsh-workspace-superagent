@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { defaultApiUrl } from '../lib/config.js'
-import { normalizeHost } from '../lib/util/host.js'
-import { createForgeRegistry } from '../lib/forge/index.js'
+import { defaultApiUrl } from '../src/config.js'
+import { normalizeHost } from '../src/host/util/host.js'
+import { createForgeRegistry } from '../src/host/forge/index.js'
 
 test('normalizeHost accepts bare hosts, schemes, ports, trailing slashes and subpaths', () => {
   assert.equal(normalizeHost('git.example.com'), 'git.example.com')
@@ -80,7 +80,7 @@ function memoryDomain() {
 }
 
 test('service normalizes a host with a scheme when it creates the project binding', async () => {
-  const { createService } = await import('../lib/core/service.js')
+  const { createService } = await import('../src/host/core/service.js')
   const ctx = {
     get: () => undefined,
     on: () => () => {},
@@ -103,10 +103,10 @@ test('service normalizes a host with a scheme when it creates the project bindin
   assert.equal(project.apiUrl, undefined)
 })
 
-test('the browser copy in client.js normalizes hosts exactly like lib/util/host.js', () => {
-  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+test('the browser copy in src/client/index.js normalizes hosts exactly like src/host/util/host.js', () => {
+  const source = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
   const block = source.slice(source.indexOf('// BEGIN host helpers'), source.indexOf('// END host helpers'))
-  assert.ok(block.length > 0, 'client.js holds the marked host helper block')
+  assert.ok(block.length > 0, 'src/client/index.js holds the marked host helper block')
   const exported = new Function(`${block}\nreturn { normalizeHost }`)()
   for (const value of [
     'git.example.com', 'http://10.190.128.13/', 'https://x/', 'git.example.com:8080',

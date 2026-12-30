@@ -17,7 +17,11 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      # `lib/` is build output and is not committed (ADR 0031); `npm ci` runs
+      # the `prepare` script, which builds it. The tests and the lint read the
+      # sources under `src/`, and the typecheck parses them without emitting.
       - run: npm ci
+      - run: npm run typecheck
       # The version check compares package.json/package-lock.json and, on a
       # release/vX.Y.Z PR, requires both to equal the version in the branch name.
       - run: npm run version:check
@@ -45,6 +49,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
+      # A fresh clone has no `lib/` (it is gitignored build output, ADR 0031),
+      # so the checkout has to be built before dsh-compat.sh installs it.
+      # `npm ci` installs the devDependencies the build needs; the explicit
+      # `npm run build` keeps a build failure distinguishable from a
+      # compatibility failure.
+      - run: npm ci
+      - run: npm run build
       - name: Install DSH ${{ matrix.dsh }} and pnpm
         run: npm install --global --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}" pnpm
       - name: Verify plugin with DSH ${{ matrix.dsh }}

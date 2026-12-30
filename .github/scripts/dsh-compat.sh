@@ -23,6 +23,12 @@ fail() {
   exit 1
 }
 
+# `lib/` is build output and is not committed (ADR 0031). The checkout has to
+# be built before this script runs (the CI job runs `npm ci` and
+# `npm run build` first), otherwise `dsh plugin add` fails to install the
+# plugin. Keep the build outside this script so a build failure cannot be
+# mistaken for a compatibility failure.
+
 actual="$(dsh --version | tail -n 1 | tr -d '\r')"
 echo "Installed DSH version: $actual (expected $expected)"
 [ "$actual" = "$expected" ] || fail "installed DSH version $actual does not match $expected"
