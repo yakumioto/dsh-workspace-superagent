@@ -63,6 +63,31 @@ test('parseIlinkJson keeps uint64 ids as strings and normalizeIlinkMessage extra
   assert.equal(normalizeIlinkMessage({ message_id: 1, from_user_id: 'u', message_type: 1, message_state: 1, item_list: [{ type: 1, text_item: { text: 'generating' } }] }), null)
 })
 
+// A malformed or hostile payload must never break the long-poll loop: the loop
+// is detached, so a rejection escaping it reaches the host's process-level
+// handler and exits DSH (issue #217).
+test('an out-of-range create_time_ms is normalized instead of throwing out of the long-poll loop', async () => {
+  const message = normalizeIlinkMessage({
+    message_id: '7', from_user_id: 'u1@im.wechat', message_type: 1, create_time_ms: 1e20,
+    item_list: [{ type: 1, text_item: { text: '你好' } }],
+  })
+  assert.equal(message.key, '7')
+  assert.ok(Number.isFinite(Date.parse(message.receivedAt)), 'receivedAt is still a valid timestamp')
+
+  const inbound = []
+  const { fetchImpl } = pollingFetch({
+    updates: `{"ret":0,"msgs":[{"message_id":"8","from_user_id":"u1@im.wechat","message_type":1,"create_time_ms":1e20,"item_list":[{"type":1,"text_item":{"text":"还在"}}]}],"get_updates_buf":"b1"}`,
+  })
+  const adapter = createIlinkAdapter({
+    loadCredentials: async () => ({ clientId: 'bot@im.bot', clientSecret: 'TOKEN' }),
+    fetchImpl,
+  })
+  await adapter.start({ botId: 'b1', platform: 'ilink', clientId: 'bot@im.bot', clientSecret: 'TOKEN', enabled: true }, message => { inbound.push(message) })
+  await tick()
+  await adapter.stop('b1')
+  assert.deepEqual(inbound.map(m => m.text), ['还在'], 'a bad timestamp drops nothing')
+})
+
 test('adapter long-polls getupdates with bot auth, advances the cursor, and delivers normalized inbound', async () => {
   const { fetchImpl, calls } = pollingFetch({
     updates: `{"ret":0,"msgs":[${USER_MESSAGE('18446744073709551615')}],"get_updates_buf":"cursor-1"}`,
