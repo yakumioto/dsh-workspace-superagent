@@ -1,6 +1,6 @@
 # ADR 0010 — Post-merge version tag and Release creation
 
-> **Superseded (2026-12-28, issue #177):** releases are now IM-confirmed tasks with a Git-tag baseline and a Worker following the project `AGENTS.md`; the `VERSION` file, the release window and the pre-merge version checks are removed. See ADR 0030. This record remains for history.
+> **Superseded (2026-12-28, issue #177):** releases are now IM-confirmed tasks with a Git-tag baseline and a Worker following the project `AGENTS.md`; the `VERSION` file, the release window and the pre-merge version checks are removed. See ADR 0032. This record remains for history.
 
 Date: 2026-12-21 · Status: accepted · Stage: release flow (issue #25)
 Amended: 2026-12-22 (issue #54 — the version source is the top-level `VERSION` file, not

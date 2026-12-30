@@ -1,4 +1,6 @@
-# ADR 0010 — Plugin Sessions follow their Workspace and get a title
+# ADR 0031 — Plugin Sessions follow their Workspace and get a title
+
+> **Renumbered (2026-12-30, issue #233):** this record was filed as ADR 0010, a number already taken by ADR 0010 — Post-merge version tag and Release creation (added 2026-12-21, earlier the same day). It keeps its content; only the number changed.
 
 Date: 2026-12-21 · Status: accepted (Main Session parts superseded by ADR 0014 and ADR 0016) · Stage: Session grouping and naming
 Supersedes: ADR 0008

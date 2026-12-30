@@ -1,4 +1,6 @@
-# ADR 0030 — Releases are IM-confirmed tasks: Git tag is the baseline, a Worker follows AGENTS.md, CI validates the version PR
+# ADR 0032 — Releases are IM-confirmed tasks: Git tag is the baseline, a Worker follows AGENTS.md, CI validates the version PR
+
+> **Renumbered (2026-12-30, issue #233):** this record was filed as ADR 0030, a number already taken by ADR 0030 — Borrow an idle host Agent and defer a held Session for Worker Runs (added 2026-12-28, earlier the same day). It keeps its content; only the number changed.
 
 Date: 2026-12-28 · Status: accepted · Stage: release flow redesign (issue #177)
 Supersedes: ADR 0010 (post-merge release), ADR 0011 (pre-merge version check), ADR 0013 (`VERSION` as version source), ADR 0015 (release window), the version-gate part of ADR 0019
