@@ -66,6 +66,21 @@ test('default worker prompt leaves version changes to release tasks', () => {
   assert.match(prompt, /release task/) // prompts are configuration, not gated on policy
 })
 
+test('default prompts require Conventional Commits for commits and PR titles', () => {
+  for (const key of ['worker', 'release', 'task']) {
+    assert.match(DEFAULT_PROMPTS[key], /Conventional Commit/, key)
+    assert.match(DEFAULT_PROMPTS[key], /feat, fix, docs, chore, refactor, perf, test, build, ci, style, revert/, key)
+    assert.match(DEFAULT_PROMPTS[key], /BREAKING CHANGE:/, key)
+    assert.match(DEFAULT_PROMPTS[key], /superagent_create_pr/, key)
+  }
+  const worker = workerPrompt({})
+  assert.match(worker, /Conventional Commit/)
+  const release = workerPrompt({ release: { taskId: 'r', currentVersion: '0.1.0', targetVersion: '0.2.0', targetTag: 'v0.2.0' } })
+  assert.match(release, /Conventional Commit/)
+  const task = workerPrompt({ task: true, taskInstruction: 'do it' })
+  assert.match(task, /Conventional Commit/)
+})
+
 test('default worker prompt makes a PR on the Run branch mandatory before reporting success', () => {
   assert.match(DEFAULT_PROMPTS.worker, /every work Run MUST end with a pull request\/MR on its branch/i)
   assert.match(DEFAULT_PROMPTS.worker, /unverified/)

@@ -86,6 +86,13 @@ docs alongside code only when warranted. Report verification results,
 skipped checks, and remaining limitations.
 
 
+## Commit messages and PR titles
+
+- Every commit message and pull request title must follow Conventional Commits: `type(scope): summary` (scope optional), with type one of `feat`, `fix`, `docs`, `chore`, `refactor`, `perf`, `test`, `build`, `ci`, `style`, `revert`.
+- Mark a breaking change with `!` after the type or scope (for example `feat(api)!: ...`) or a `BREAKING CHANGE:` / `BREAKING-CHANGE:` footer in the body.
+- The PR title passed to `superagent_create_pr` must follow the same rule; the plugin rejects an invalid title.
+- CI checks the PR title and every non-merge commit in the PR range (`.github/scripts/check-commits.mjs` via `npm run commits:check`) and re-runs when the PR title is edited.
+
 ## Release
 
 - Do not change the project version during ordinary development. Update versions only when preparing a release.

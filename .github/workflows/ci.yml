@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+    # Re-run the title check when the PR title itself changes.
+    types: [opened, synchronize, reopened, edited]
 
 jobs:
   test:
@@ -59,6 +61,26 @@ jobs:
           name: dsh-compat-${{ matrix.dsh }}-logs
           path: ${{ runner.temp }}/dsh-compat-${{ matrix.dsh }}
           if-no-files-found: ignore
+
+  conventional-commits:
+    name: Conventional Commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The check reads every commit in the PR range, so the checkout needs
+          # the base branch history and not just the head commit.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Check PR title and commits
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: npm run commits:check
 
   publish:
     name: Publish to npm

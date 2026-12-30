@@ -942,7 +942,7 @@ test('runner: a release Run that is cancelled while running aborts the turn and 
   await h.repo.releaseTasks.put('release-task-1', { ...h.repo.releaseTasks.get('release-task-1'), state: 'cancelled' })
   // While the Run is still active on the Session, the worker tools re-check the task.
   await assert.rejects(() => h.runner.pushFromWorker(sessionId), /release task was cancelled/)
-  await assert.rejects(() => h.runner.createPrFromWorker(sessionId, { title: 'T', body: 'B', base: 'main' }), /release task was cancelled/)
+  await assert.rejects(() => h.runner.createPrFromWorker(sessionId, { title: 'chore: release v0.15.0', body: 'B', base: 'main' }), /release task was cancelled/)
   assert.equal(h.runCalls.filter(call => call.argv[0] === 'git' && call.argv[1] === 'push').length, 0)
   // A cancellation recorded while the turn is live also aborts the Worker.
   h.ctx.emit('session/event', { id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } })
@@ -970,7 +970,7 @@ test('runner: createPr refuses a same-name branch PR that does not match the Run
   while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
   const sessionId = h.delivered[0]
   // The existing same-name PR has another head: the Run refuses to claim it.
-  await assert.rejects(() => h.runner.createPrFromWorker(sessionId, { title: 'T', body: 'B', base: 'main' }), /does not match this Run's creation intent/)
+  await assert.rejects(() => h.runner.createPrFromWorker(sessionId, { title: 'chore: release v0.15.0', body: 'B', base: 'main' }), /does not match this Run's creation intent/)
   const call = [...h.repo.calls.entries()].map(([, c]) => c).find(c => c.toolName === 'superagent_create_pr')
   assert.equal(call.status, 'unknown')
   assert.equal(call.receipt, undefined)
@@ -994,9 +994,9 @@ test('runner: a created PR receipt carries the repository, branch, base and head
   })
   const started = h.runner.execute(h.run.runId)
   while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
-  const result = await h.runner.createPrFromWorker(h.delivered[0], { title: 'T', body: 'B', base: 'main' })
+  const result = await h.runner.createPrFromWorker(h.delivered[0], { title: 'chore: release v0.15.0', body: 'B', base: 'main' })
   assert.equal(result.number, 78)
-  const call = h.repo.calls.get(`pr:${h.run.runId}:${shortHash('release/v0.15.0' + 'T')}`)
+  const call = h.repo.calls.get(`pr:${h.run.runId}:${shortHash('release/v0.15.0' + 'chore: release v0.15.0')}`)
   assert.equal(call.status, 'confirmed')
   assert.deepEqual(
     { repository: call.receipt.repository, branch: call.receipt.branch, base: call.receipt.base, headSha: call.receipt.headSha },
@@ -1036,7 +1036,7 @@ test('runner: a release Run push records the task-authorized head; a repair Run 
   // A repair Run (the same task's next Run) reuses the existing PR.
   await h.repo.runs.put('run-1', { ...h.repo.runs.get('run-1'), repair: true })
   await h.repo.releaseTasks.put('release-task-1', { ...h.repo.releaseTasks.get('release-task-1'), versionPrNumber: 41, versionPrHeadSha: 'head-41' })
-  const create = await h.runner.createPrFromWorker(sessionId, { title: 'T', body: 'B', base: 'main' })
+  const create = await h.runner.createPrFromWorker(sessionId, { title: 'chore: release v0.15.0', body: 'B', base: 'main' })
   assert.equal(create.number, 41, 'the repair Run returns the existing version PR')
   assert.equal(h.repo.releaseTasks.get('release-task-1').versionPrAuthorizedHead, 'head-42')
   h.ctx.emit('session/event', { id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
@@ -1053,9 +1053,29 @@ test('runner: a repair Run with no open version PR refuses to create one', async
   const started = h.runner.execute(h.run.runId)
   while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
   await assert.rejects(
-    () => h.runner.createPrFromWorker(h.delivered[0], { title: 'T', body: 'B', base: 'main' }),
+    () => h.runner.createPrFromWorker(h.delivered[0], { title: 'chore: release v0.15.0', body: 'B', base: 'main' }),
     /is not open/,
   )
+  h.ctx.emit('session/event', { id: h.delivered[0] }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await started
+})
+
+test('runner: createPr refuses a PR title that does not follow Conventional Commits', async () => {
+  let created = 0
+  const h = await harness({
+    purpose: 'release', holdTurn: true,
+    forgeExtra: {
+      async findPrForBranch() { return [] },
+      async createPr() { created += 1; return { number: 78, url: 'u78' } },
+    },
+  })
+  const started = h.runner.execute(h.run.runId)
+  while (h.delivered.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
+  await assert.rejects(
+    () => h.runner.createPrFromWorker(h.delivered[0], { title: 'Update stuff', body: 'B', base: 'main' }),
+    /PR title must follow Conventional Commits.*does not match/,
+  )
+  assert.equal(created, 0, 'no PR is opened for an invalid title')
   h.ctx.emit('session/event', { id: h.delivered[0] }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
   await started
 })
