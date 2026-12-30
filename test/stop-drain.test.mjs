@@ -401,3 +401,47 @@ test('service: an inbound message still being answered is drained before the dom
   assert.equal(domain.closed, true)
   assert.deepEqual(domain.afterClose, [], 'the receipt is written before the domain closes, never after')
 })
+
+// An inbound message arriving after stop() began is not a timer tick: the
+// platform has already acknowledged it to the sender and will not redeliver
+// it, so dropping it would lose the message. It must still be stored and left
+// pending for the next start.
+test('service: an inbound message arriving while stop() is draining is stored, not dropped', async () => {
+  const gate = deferred()
+  const { ctx, domain, control, bot, adapter } = serviceContext(gate)
+  const service = await createService({
+    ctx,
+    config: { pollIntervalMs: 20, readinessPollMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', bot }] },
+    log: () => {},
+    adapters: new Map([[adapter.platform, adapter]]),
+  })
+  await service.repo.grants.put('grant:u1', {
+    grantId: 'grant:u1', workspaceId: 'w1', type: 'user', targetId: 'u1', createdAt: 't',
+  })
+  const escaped = await whileWatchingRejections(async () => {
+    await service.start()
+    // A held poll round keeps stop() busy after `stopping` is set, which is the
+    // window before the adapters stop.
+    control.hold = true
+    await new Promise(resolve => setTimeout(resolve, 40))
+    const stopping = service.stop()
+    try {
+      await settle()
+      assert.equal(typeof control.onInbound, 'function', 'the adapter is still receiving while the drain runs')
+      control.onInbound({
+        key: 'm1', platform: 'dingtalk', botId: 'b1', conversation: { id: 'dm-c1', type: 'dm' },
+        sender: { platformUserId: 'u1' }, text: '你好', replyTarget: { kind: 'dingtalk' }, receivedAt: 't',
+      })
+      await settle()
+      assert.equal(service.repo.inbound.get('dingtalk|b1|m1')?.state, 'pending', 'the message is stored as pending for the next start')
+    } finally {
+      // Release the held poll round even when an assertion above failed, so a
+      // red test fails instead of hanging in stop().
+      gate.reject(new Error('gh api crashed while reloading'))
+      await stopping
+    }
+  })
+  assert.deepEqual(escaped, [])
+  assert.equal(domain.closed, true)
+  assert.deepEqual(domain.afterClose, [], 'no store access happens after the domain is closed')
+})

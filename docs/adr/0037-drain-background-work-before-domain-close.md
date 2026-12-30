@@ -54,7 +54,11 @@ verdict about the profile, not something a plugin may reach for by failing hard.
    in a `backgroundTasks` set, and `stop()` awaits that set before closing. That
    covers the outbox retry, the inbound replay, the release tick, the epic tick
    and an inbound IM message still being answered — each of them writes business
-   state after an await on a platform.
+   state after an await on a platform. An inbound message that arrives after
+   `stopping` is set is the one task still admitted: the platform has already
+   acknowledged it to the sender and will not redeliver it, so it is stored as
+   pending for the next start (its dispatch returns early) instead of being
+   dropped like a timer tick.
 
 3. **The drain is bounded, and the bound is a parameter.** `DRAIN_TIMEOUT_MS =
    5000`, overridable per instance (`drainTimeoutMs`), races the in-flight work.
