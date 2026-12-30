@@ -12,6 +12,7 @@ function makeHarness({
   hostTimes = {},
   active = new Set(),
   archiveErrors = {},
+  enabled,
 } = {}) {
   const records = new Map()
   const archived = []
@@ -60,6 +61,7 @@ function makeHarness({
   }
   const archive = createSessionArchive({
     ctx, repo, config, now, log: () => {},
+    ...(enabled ? { enabled } : {}),
     setIntervalFn: (fn, ms) => {
       const handle = { fn, ms, unref() { unrefCalled += 1 } }
       timers.push(handle)
@@ -257,4 +259,34 @@ test('an IM conversation Session is protected until its binding is replaced', as
   await h.archive.record({ sessionId: 'new-session' })
   now += 25 * HOUR
   assert.deepEqual(await h.archive.tick(), [])
+})
+
+test('the switch is read live: sync() starts the timer when it turns on and stops it when it turns off', async () => {
+  // A service can flip the option in place (a volatile-only save, issue #218),
+  // so the archive must follow the current value instead of the one it saw when
+  // it was constructed.
+  let enabled = false
+  const harness = makeHarness({ enabled: () => enabled })
+
+  assert.equal(harness.archive.sync(), false)
+  assert.equal(harness.timers.length, 0)
+
+  enabled = true
+  assert.equal(harness.archive.sync(), true)
+  assert.equal(harness.timers.length, 1)
+  assert.equal(harness.archive.sync(), true, 'syncing again keeps the running timer')
+  assert.equal(harness.timers.length, 1)
+  assert.equal(harness.unrefs(), 1)
+
+  enabled = false
+  assert.equal(harness.archive.sync(), false)
+  assert.equal(harness.timers.length, 0, 'turning the option off clears the timer')
+  assert.equal(harness.clears(), 1)
+
+  // Turning it back on starts a fresh timer: the option is not a one-way switch.
+  enabled = true
+  assert.equal(harness.archive.sync(), true)
+  assert.equal(harness.timers.length, 1)
+  harness.archive.stop()
+  assert.equal(harness.timers.length, 0)
 })

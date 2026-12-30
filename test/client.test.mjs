@@ -2940,3 +2940,101 @@ test('Epic and sub state labels exist in both languages', () => {
   assert.equal(en['epic.sub.none'], 'no deps')
   assert.equal(en['epic.state.awaiting_review'], 'Awaiting review')
 })
+
+// --- A save says whether it took effect in place (#218) ---
+
+async function saveAndReadNotice(applied) {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: {
+      pollIntervalMs: 60000,
+      workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', triggerLabels: [] }],
+    },
+    revision: 'rev-1',
+    writable: true,
+    options: {}, credentials: {}, status: { ready: true, bindings: [], activeRuns: 0, queuedRuns: 0, bots: [] },
+  }
+  const ctx = makeCtx(async (_channel, endpoint, payload) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    if (endpoint === 'save') {
+      state.revision = `rev-${(payload?.config?.pollIntervalMs ?? 0) + 2}`
+      return { ok: true, value: { saved: true, applied } }
+    }
+    return { ok: true, value: {} }
+  })
+  mod.apply(ctx)
+  const { tree: loadedTree, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = loadedTree
+  const pollInput = () => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs'))[0]
+  pollInput().props.onChange({ currentTarget: { value: '30000' } })
+  tree = await react.render(element)
+  await button(tree, 'save.save').props.onClick()
+  await settle()
+  await settle()
+  tree = await react.render(element)
+  return findAll(tree, node => node.props?.role === 'status')
+    .map(node => textOf(node.props.children))
+    .filter(text => text.includes('save.saved'))
+}
+
+test('a save that applies in place reports it took effect immediately, not a restart', async () => {
+  const notices = await saveAndReadNotice('runtime')
+  assert.ok(notices.length > 0, 'a notice is shown')
+  assert.ok(notices.some(text => text === 'save.savedLive'), `live notice expected, got ${JSON.stringify(notices)}`)
+  assert.equal(notices.some(text => text === 'save.saved'), false, 'no restart notice')
+})
+
+test('a save that reloads the plugin keeps the restart notice', async () => {
+  const notices = await saveAndReadNotice('reload')
+  assert.ok(notices.some(text => text === 'save.saved'), `restart notice expected, got ${JSON.stringify(notices)}`)
+  assert.equal(notices.some(text => text === 'save.savedLive'), false, 'no immediate notice')
+})
+
+test('the save bar does not promise a restart before the save', async () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const state = {
+    config: { workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r' }] },
+    revision: 'rev-1', writable: true, options: {}, credentials: {}, status: { ready: false },
+  }
+  const ctx = makeCtx(async (_channel, endpoint) => {
+    if (endpoint === 'describe') return { ok: true, value: state }
+    return { ok: true, value: { saved: true, applied: 'runtime' } }
+  })
+  mod.apply(ctx)
+  const { tree: cleanTree, element } = await renderMainPanel(react, ctx, 'settings')
+  let tree = cleanTree
+  const pollInput = () => findAll(tree, node => typeof node.props?.id === 'string' && node.props.id.endsWith('-pollIntervalMs'))[0]
+  pollInput().props.onChange({ currentTarget: { value: '30000' } })
+  tree = await react.render(element)
+  const hints = findAll(tree, node => node.props?.role === 'status').map(node => textOf(node.props.children))
+  // The harness binds `t` to the key, so the rendered hint is the dirty key.
+  assert.ok(hints.includes('save.dirty'), `dirty hint expected, got ${JSON.stringify(hints)}`)
+  assert.equal(button(tree, 'save.save').props.disabled, false)
+})
+
+test('the runtime-settings copy exists in both languages and names the immediate fields', () => {
+  const react = makeReact()
+  const mod = makeModule(react)
+  const ctx = makeCtx(async () => ({ ok: true, value: {} }))
+  mod.apply(ctx)
+  const { zh, en } = ctx.locale.dicts[0].dict
+  for (const dict of [zh, en]) {
+    assert.equal(typeof dict['save.savedLive'], 'string')
+    assert.equal(typeof dict['save.saved'], 'string')
+    assert.notEqual(dict['save.savedLive'], dict['save.saved'], 'the two outcomes read differently')
+    // The hint names the immediate runtime fields and the restart, instead of
+    // claiming a restart is certain.
+    assert.match(dict['general.pathHint'], /concurrency|并发/)
+    assert.match(dict['general.pathHint'], /restart|重启/)
+    assert.match(dict['save.dirty'], /restart|重启/)
+  }
+  assert.match(zh['save.savedLive'], /立即生效/)
+  assert.match(en['save.savedLive'], /immediately/)
+  assert.match(en['save.saved'], /restart/)
+  assert.match(zh['save.saved'], /重启/)
+  // Saving itself is no longer described as a restart.
+  assert.doesNotMatch(zh['save.saving'], /重启/)
+  assert.doesNotMatch(en['save.saving'], /restart/i)
+})
