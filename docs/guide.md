@@ -213,7 +213,7 @@ IM 对话里可以发起一次性、可以做任何事情的任务（改任何�
 
 终态优先：PR 一旦 merged 或 closed，插件就不再为它派发或启动任何合成修复工作（`pr_base_sync` 与 `pr_conflict_detected` 都包括在内）。派发时的 `(head, base)` 去重挡不住这种情况——base 分支在合并后继续前进就会产生新的 id——所以终态是显式压制，并有三道保护：
 
-1. **派发前复核。** 轮询在派发合成事件之前，若取到的 facts 已是终态就跳过；否则再读一次 PR，确认它仍然打开才 `ingest`。跳过时写日志（`readiness: skip base-sync for merged PR #N` / `readiness: skip conflict repair for closed PR #N`），并把本地 Ticket 的 `externalState` / `state` 修正为对应的终态，不会静默丢弃。
+1. **派发前复核。** 轮询在派发合成事件之前，若取到的 facts 已是终态就跳过，并把本地 Ticket 的 `externalState` / `state` 修正为对应的终态；否则再读一次 PR，确认它仍然打开才 `ingest`。跳过时一定写日志（首次读到就是终态时是 `readiness: skip repair for merged PR #N`；确认读翻成终态时是 `readiness: skip base-sync for merged PR #N` / `readiness: skip conflict repair for closed PR #N`），不会静默丢弃。重复轮询同一 `(head, base)` 且事件已记录时直接早退，连确认读都不花。
 2. **准入复核。** 合成事件携带它被构造时的真实状态（不再固定写 `state: 'open'`），已终态时干脆不构造事件；准入侧对合成事件额外检查这份状态，非 open 时以 `pr-not-open` 拒绝，并把 Ticket 修正为对应终态。
 3. **启动前复核。** 合成修复 Run 可能在排队期间被人工合并抢了先机：Run 启动前会再确认一次 PR 仍打开，已终态时不创建 worktree、不创建 Worker Session，Run 以 `cancelled` 结束，`error` 写明原因（`PR #5 is merged; the pr_base_sync repair is skipped`），并修正 Ticket 状态。
 

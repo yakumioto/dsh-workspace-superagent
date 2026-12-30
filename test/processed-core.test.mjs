@@ -388,6 +388,55 @@ test('readiness watcher: a PR merged between the facts read and the dispatch get
   assert.ok(logs.some(l => /skip conflict repair for closed PR #9/.test(l)), `the suppression is logged: ${logs.join(' | ')}`)
 })
 
+test('readiness watcher: a PR already merged on the first read skips repair work and logs it', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const forge = fakeForge({ state: 'closed', merged: true, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' })
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const ingested = []
+  const logs = []
+  const watcher = createReadinessWatcher({
+    repo, forgeFor: () => forge, marker, log: message => logs.push(message),
+    ingest: async (b, e) => ingested.push(e),
+  })
+  await watcher.poll()
+  assert.equal(ingested.length, 0, 'no repair for a PR the first read already reports merged')
+  const ticket = repo.tickets.get(pr.ticketId)
+  assert.equal(ticket.state, 'closed')
+  assert.equal(ticket.externalState, 'merged')
+  assert.ok(logs.some(l => /skip repair for merged PR #9/.test(l)), `the skip is logged: ${logs.join(' | ')}`)
+})
+
+test('readiness watcher: a repeat poll of an already recorded (head, base) costs no confirmation read', async () => {
+  const { baseSyncEvent } = await import('../lib/core/readiness.js')
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.headSha = 'head-1'
+  pr.branch = 'agent/issue-7'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const facts = {
+    number: 9, state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u',
+    headRefOid: 'head-1', headRefName: 'agent/issue-7', baseRefName: 'main', baseRefOid: 'base-2', behindBase: true,
+  }
+  const event = baseSyncEvent({ repository: 'o/r', prTicket: pr, facts })
+  // The router has already recorded this (head, base) as handled.
+  await repo.events.put(`w1|${event.providerEventId}`, {
+    workspaceId: 'w1', providerEventId: event.providerEventId, status: 'handled',
+  })
+  const forge = fakeForge(facts)
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const ingested = []
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, ingest: async (b, e) => ingested.push(e) })
+  await watcher.poll()
+  assert.equal(forge.calls.views.length, 1, 'only the poll read; no confirmation read for a known event')
+  assert.equal(ingested.length, 0)
+})
+
 test('readiness watcher: a new base commit asks for a fresh base sync; a merged/closed PR is never synced', async () => {
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
