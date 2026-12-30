@@ -30,7 +30,7 @@ already the single source of the delivery base. Verified against the code:
   (`src/host/core/runner.js:91`), so a sub-issue PR targets the integration
   branch with no extra instruction to the Worker.
 - A worktree's base commit is the resolved `origin/<baseBranch>`
-  (`src/host/core/worktrees.js:127`), so the development branch is cut from the
+  (`src/host/core/worktrees.js:127-139`), so the development branch is cut from the
   integration branch.
 - CI's `pull_request` trigger has no `branches:` filter
   (`.github/workflows/ci.yml`), so a PR targeting a non-default branch still
@@ -48,14 +48,22 @@ already the single source of the delivery base. Verified against the code:
    being updated during the chain.
 2. **Readiness is base-branch agnostic by design, not by accident.**
    `isReadyForMerge` (`src/host/core/readiness.js:17`) decides an Issue is
-   「已处理」 from three facts alone — no conflict, no draft, and CI `pass` or
-   `none` — and never compares the PR's base ref with `policy.baseBranch`.
-   `merged`/`closed` are terminal and only repair a stale ticket
-   (`src/host/core/processed.js`). A sub-PR that merges into the integration
-   branch therefore keeps its normal lifecycle: it runs CI, it is marked
-   已处理 while it waits for a human, and it is closed once merged. This is
-   also why the chain stays traceable — #206 was marked 已处理 by PR #214 with
-   the integration branch as its base.
+   「已处理」 from the PR's own state alone — open, not merged, not a draft,
+   no conflict, and CI `pass` or `none` — and never compares the PR's base ref
+   with `policy.baseBranch`. `merged`/`closed` are terminal and only repair a
+   stale ticket (`src/host/core/processed.js`). A sub-PR that merges into the
+   integration branch therefore keeps its normal lifecycle: it runs CI, it is
+   marked 已处理 while it waits for a human, and it is merged. This is also why
+   the chain stays traceable — #206 was marked 已处理 by PR #214 with the
+   integration branch as its base.
+
+   **A `Closes #N` in a sub-PR does not close its Issue.** GitHub applies a
+   closing keyword only when the PR merges into the repository's default
+   branch. PR #214 carried `Closes #206` and merged into `agent/issue-205`;
+   #206 is still `OPEN` with zero `closed` events in its timeline. Expect every
+   sub-issue to stay OPEN (and carry 已处理) until the integration branch
+   merges into `main`, and do not read its OPEN state as "the work is not
+   done" or re-open work because of it.
 3. **A sub-PR is merged by a human, as before.** The integration branch changes
    the target of the merge, not who makes it. The plugin still never merges.
 4. **The release step is not a normal sub-issue and must not be run against the
@@ -70,11 +78,19 @@ already the single source of the delivery base. Verified against the code:
    not contain it. #211's release must therefore wait until the integration
    branch has been merged into `main` and `baseBranch` is back to `main`, or be
    run under an explicit decision that publishing ahead of `main` is intended.
+   Related: merge the integration branch into `main` with a merge commit, not
+   a squash — a squash rewrites the commits, and a tag created on the
+   integration branch before that merge would point at a commit that is not in
+   `main`'s history. If the chain is squash-merged, run the release afterwards
+   with `baseBranch: main`.
 5. **The integration branch is temporary and is not a supported product
    configuration.** Nothing guarantees that a PR is based on the default
    branch, so the pattern is available to any operator; it is nonetheless a
    delivery mechanism for this epic, and the workspace returns to
-   `baseBranch: main` when the chain ends.
+   `baseBranch: main` when the chain ends. No prompt change is needed: the
+   Worker prompt renders `{baseBranch}` and `origin/<baseBranch>` from
+   `policy.baseBranch`, so #207–#211 behave correctly without being told the
+   base is not `main`.
 
 ## Consequences
 
