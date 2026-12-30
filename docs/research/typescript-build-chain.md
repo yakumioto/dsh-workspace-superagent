@@ -13,14 +13,16 @@ epic 里每条「已确定的决策」在真实环境里验证一遍，结论写
 | 工具链 Node + tsc + esbuild，不引入 Bun | 成立。Node 24.22 可直接跑 `.ts`，测试不需要打包器 |
 | Host 用 tsc 输出 `lib/`，Client 用 esbuild 打单文件 | 成立。双 tsconfig 的 include 切分能让 `src/client` 完全不进 tsc emit |
 | esbuild 产物仍是 `__ModuleLoader__.load({ id, factory(require) })` | 成立，但**必须**用 banner/footer 把 loader 调用包在产物外面（见 §5），否则 external 的 `require` 会落到浏览器没有的顶层作用域 |
-| 产物不入库、`prepare` 时构建、`files` 带 `lib` | 成立，且比 epic 写的更省事：`prepare` 在 `npm pack` / `npm install <dir>` / `npm link` / 根目录 `install` 与 `ci` 全都会跑（见 §6） |
+| 产物不入库、`prepare` 时构建、`files` 带 `lib` | 成立，且比 epic 写的更省事：`prepare` 在 `npm pack` / `npm install <dir>` / `npm link` / 根目录 `install` 与 `ci` 全都会跑（见 §6）。但 `prepare` 执行时源码目录**未必装过 devDependencies**，CI 里必须先 `npm ci` |
 | `strict` + `nodenext` + `rewriteRelativeImportExtensions` + `erasableSyntaxOnly` + `verbatimModuleSyntax` | 成立，且 `erasableSyntaxOnly` 恰好挡住 Node 跑不了的语法（`enum`、参数属性） |
 | 测试「逐步迁移到 `.ts`」 | 成立，但**只能 `.ts`**：Node 直接拒绝 `.tsx`（`ERR_UNKNOWN_FILE_EXTENSION`） |
 
-epic 没有写到、但 #206 立刻会撞上的两处缺口：
+epic 没有写到、但 #206 立刻会撞上的四处缺口：
 
 1. **`@types/node` 是必需 devDependency**，否则 `node:test`/`node:assert` 在 typecheck 里报 `TS2591`；`src/client` 还需要 `@types/react`、`@types/react-dom`（否则 `TS2307`）。
 2. **`typescript` 的版本要显式钉住**。registry 的 `latest` 已经是 `7.1.2`（原生实现），epic 只写了「5.9+」。7.1.2 支持并实际执行了下面全部设置与 host emit，因此建议钉 `7.1.2` 线；若后续某个设置或 emit 细节回退，改用 5.9 线属于修改 ADR 的决策，不要在 #206 里当绕行处理。
+3. **`dsh-compat` job 没有 `npm ci`**（`.github/workflows/ci.yml` 只 checkout + setup-node + 全局装 DSH）。一旦 `prepare` 变成 `npm run build`，该 job 的 `dsh plugin add file:$src` 会以 `npm error code 127` 失败（见 §6）。
+4. **`lint` 不能直接改成 `src scripts tests`**：`tests/` 到 #211 才存在，而 oxlint 在多路径调用里**静默**丢掉不存在的路径（exit 0、无警告），37 个既有 `test/*.test.mjs` 会悄悄不再被 lint（见 §7）。
 
 ## 1. 仓库基线（实测，与 epic 描述一致）
 
@@ -63,6 +65,10 @@ epic 没有写到、但 #206 立刻会撞上的两处缺口：
 两个 tsconfig 的切法（已验证可行）：`tsconfig.build.json` 用 **include 白名单**而不是 `exclude: src/client`
 ——`"include": ["src/index.ts", "src/host/**/*.ts"]` 比排除法更稳，新增目录时不会意外把 client 拖进 emit。
 
+白名单的代价要记住：只有被这几个入口**引用到**的 host 模块才进入 program、才有产物。运行时才出现的模块
+（懒加载、按配置 require）不会自动 emit。因此 #206 的验收判据应写成「`lib/**/*.js` 的文件集合等于改写前的
+51 个文件」，而不是只看 `npm run build` 是否成功。
+
 两条必须补的 devDependency：
 
 - 缺 `@types/node` 时，类型检查报 `TS2591: Cannot find name 'node:test'. Do you need to install type definitions for node?`；
@@ -88,7 +94,9 @@ DSH 版本的类型面可能不同，`#210` 的类型不应依赖只有 0.4.0-rc
 传入的 `require` 拿 `react` 与 `@deepseek-ai/dsh-client-*`。esbuild 把所有 external 都留成 `require(...)`
 调用，所以**不能**直接打包源码——那些调用会落到文件顶层，而浏览器顶层没有 `require`。
 
-可行写法是把 loader 调用当 banner/footer 包在 bundle body 外面（`scripts/build.mjs` 的 client 段）：
+可行写法是把 loader 调用当 banner/footer 包在 bundle body 外面（`scripts/build.mjs` 的 client 段）。注意
+入口在 #206 阶段仍是 `src/client/index.js`（那时还没拆成 `.tsx`），#210 才切成 `src/client/index.tsx`，
+所以入口应写成脚本里的一个具名常量，由 #210 改一处而不是重写脚本：
 
 ```js
 await build({
@@ -131,23 +139,41 @@ epic 决策 3 把代价写成「`link:` 本地安装前要跑一次 `npm run bui
 2. `lib/` 是产物，改完源码要 `npm run build` 才会同步，`git status` 看不见它过期。
 
 另外 `dsh-compat` 用 `dsh plugin --profile web add "file:$src"` 安装，属于上表第二行，因此兼容性矩阵
-天然跑到构建产物；`#206` 若再加一步显式 `npm run build`，价值在于把「构建失败」和「兼容性失败」区分开。
+天然跑到构建产物——**前提是该 job 先在自己的 checkout 里装好依赖**。上表里的 `prepare` 是在源码目录执行的，
+npm **不会**为被安装的源码目录装它的 devDependencies。实测（npm 11.19.1）：包 C 的 `prepare` 调用自己
+`devDependencies` 里的 `oxlint`，消费端 `npm i ../pkgC` 直接失败：
+
+```
+npm error code 127
+npm error path /tmp/preparse-aRbG/pkgC
+npm error command sh -c oxlint --version > lib-version.txt
+npm error sh: 1: oxlint: not found
+```
+
+先在源码目录 `npm install` 之后，同样的安装才成功。对应结论：`dsh-compat` job 必须在 `dsh plugin add` 之前
+加 `npm ci`；再加一步显式 `npm run build`，价值在于把「构建失败」和「兼容性失败」区分开（否则一个
+`tsc: not found` 会被读成兼容性问题）。
 
 ## 7. oxlint
 
 `oxlint@1.98.0` 直接 lint `.ts`/`.tsx`（7 个文件、96 条规则，正常报出未使用声明），所以 `#206` 只需把
-`lint` 脚本的路径从 `lib client.js test` 改成 `src scripts tests` 即可，不需要为 TS 换 linter。
+`lint` 脚本的路径从 `lib client.js test` 改成 `src scripts test` 即可，不需要为 TS 换 linter。
+
+路径列表里的 `tests` 要等 #211 建好目录再加：**只给一个不存在的路径**时 oxlint 会报
+`No files found to lint` 并 exit 1，但**混在多个路径里**时它静默忽略（`oxlint src tests-not-yet` →
+`Finished … on 7 files`、exit 0、无任何提示）。`#206` 若照着 ADR 写成 `src scripts tests`，37 个既有测试文件
+会在无人察觉的情况下不再被 lint。
 
 ## 8. 对各子 Issue 的具体影响
 
 | Issue | 本次调研带来的调整 |
 |---|---|
-| #206 | devDependencies 补 `@types/node`（必需）、`@types/react`/`@types/react-dom`；`typescript` 钉 `7.1.2`（epic 只写 5.9+）；`tsconfig.build.json` 用 include 白名单；`scripts/build.mjs` 的 client 段用 §5 的 banner/footer 模板；`lint` 覆盖 `src scripts tests` |
+| #206 | devDependencies 补 `@types/node`（必需）、`@types/react`/`@types/react-dom`（`@deepseek-ai/schemastery` 与 `oxlint` 已是 devDependency，不要重复加）；`typescript` 钉 `7.1.2`（epic 只写 5.9+，代价见 ADR 决策 5）；`tsconfig.build.json` 用 include 白名单，验收时比对 emit 集合 = 51 个文件；`scripts/build.mjs` 的 client 段用 §5 的 banner/footer 模板、入口写成具名常量；`lint` 改为 `src scripts test`；`files` 去掉已失效的 `client.js` 条目；`dsh-compat` job 在 `dsh plugin add` 前加 `npm ci` 与 `npm run build` |
 | #207 | 只 typecheck 时就需要 `@deepseek-ai/schemastery` 的 `.d.ts`（devDependency，版本与 `peerDependencies` 同范围） |
 | #208 | 无（类型面由宿主包提供，无 ambient shim） |
 | #209 | 无 |
-| #210 | 类型来自宿主包自带 `.d.ts`，但不要用只有 0.4.0-rc.1 才有的导出（矩阵里还有 0.3.0-rc.1）；打包模板见 §5 |
-| #211 | 测试文件只能是 `.ts`（`.tsx` 无法被 `node --test` 加载）；ADR 编号：现有 `0010` 与 `0030` 各重复两次，本 epic 的构建链 ADR 已占用 `0031`，重复项校正时应从 `0032` 起 |
+| #210 | 类型来自宿主包自带 `.d.ts`，但不要用只有 0.4.0-rc.1 才有的导出（矩阵里还有 0.3.0-rc.1）；把 §5 的入口常量从 `src/client/index.js` 切成 `src/client/index.tsx`；打包模板见 §5 |
+| #211 | 测试文件只能是 `.ts`（`.tsx` 无法被 `node --test` 加载），`npm test` 在此之前保持 `node --test test/*.test.mjs` 不动；建好 `tests/` 后 `lint` 路径再加 `tests`；ADR 编号：现有 `0010` 与 `0030` 各重复两次，本 epic 的构建链 ADR 已占用 `0031`，重复项校正时应从 `0032` 起 |
 
 ## 9. 复现
 
@@ -160,5 +186,7 @@ npx tsc -p tsconfig.json                # §3 typecheck
 npx tsc -p tsconfig.build.json          # §3 host emit（只看 lib/ 下产出的文件集合）
 node scripts/build.mjs                  # §5 client bundle
 node --check lib/client.js              # §5 产物语法
-# §6：另建一个带 prepare 的最小包，分别 pack / install / link / ci
+# §6：另建一个带 prepare 的最小包，分别 pack / install / link / ci；
+#     再建一个 prepare 依赖自身 devDependencies 的包，在**未装依赖**时 npm i <dir> 应失败（code 127）
+# §7：oxlint src tests-not-yet   # 混合路径下不存在的路径被静默跳过（exit 0）
 ```
