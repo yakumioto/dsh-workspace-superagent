@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Turn one poll observation set into normalized Git events. Pure: the
 // platform adapters only fetch and shape API objects; the diff against the
 // previous snapshot (stored by the poller) decides which event kinds a
@@ -6,22 +5,166 @@
 // so re-scanning an overlap window can only duplicate, never re-trigger.
 
 import { canonicalNumber, numberKey, numberSetHas } from '../util/number-id.ts'
+import type { PlatformNumber } from '../util/number-id.ts'
 
-const text = value => (typeof value === 'string' ? value : value == null ? '' : String(value))
+/** One Issue or PR, as the platform calls it. */
+export type PolledObjectType = 'issue' | 'pr'
 
-function labelsOf(value) {
+/**
+ * The fields one snapshot carries: what the adapters shape from a platform
+ * object, and what `normalizeSnapshot` fills in with defaults. A stored
+ * snapshot record adds only its workspace key.
+ */
+export interface SnapshotFields {
+  objectType: PolledObjectType
+  /** Absent only when the platform reported no identifier; `normalizeSnapshot`
+   *  keeps it absent rather than inventing one. */
+  number?: PlatformNumber
+  title?: string
+  body?: string
+  state?: string
+  stateReason?: string
+  labels?: readonly string[]
+  actor?: string
+  trusted?: boolean
+  createdAt?: string
+  updatedAt?: string
+  closedAt?: string
+  mergedAt?: string
+  merged?: boolean
+  mergedBy?: string
+  headSha?: string
+  headRef?: string
+  baseRef?: string
+  approvedBy?: readonly string[]
+}
+
+/** A snapshot after normalization: every comparable field is present. */
+export interface NormalizedSnapshot extends SnapshotFields {
+  title: string
+  body: string
+  state: string
+  stateReason: string
+  labels: readonly string[]
+  actor: string
+  createdAt: string
+  updatedAt: string
+  closedAt: string
+  mergedAt: string
+  merged: boolean
+  mergedBy: string
+  headSha: string
+  headRef: string
+  baseRef: string
+}
+
+/**
+ * One normalized platform event as the poller ingests it. Only the identity of
+ * the event and of its object are always present; the rest describes the kind.
+ */
+export interface PolledEvent {
+  repository: string
+  objectType: PolledObjectType
+  number?: PlatformNumber
+  kind: string
+  providerEventId: string
+  actor?: string
+  creator?: string
+  labels?: readonly string[]
+  title?: string
+  body?: string
+  version?: string
+  state?: string
+  stateReason?: string
+  trusted?: boolean
+  headSha?: string
+  headRef?: string
+  baseRef?: string
+  merged?: boolean
+  mergedBy?: string
+  commentId?: unknown
+  reviewId?: unknown
+  reviewState?: string
+  checkName?: string
+  checkId?: unknown
+  conclusion?: string
+}
+
+/** The observed platform payloads one poll round returned, before diffing. */
+export interface PollObservations {
+  objects?: readonly SnapshotFields[]
+  comments?: readonly PolledComment[]
+  reviews?: readonly PolledReview[]
+  checks?: readonly PolledCheck[]
+  approvals?: readonly PolledApproval[]
+}
+
+/** One comment (or review comment) the platform reported as changed. */
+export interface PolledComment {
+  objectType: PolledObjectType
+  /** Absent when the snapshot it was read from carried no identifier. */
+  number?: PlatformNumber
+  id?: unknown
+  body?: string
+  actor?: string
+  version?: string
+  review?: boolean
+}
+
+/** One submitted review of an internal PR. */
+export interface PolledReview {
+  number?: PlatformNumber
+  reviewId?: unknown
+  id?: unknown
+  reviewState?: string
+  state?: string
+  body?: string
+  actor?: string
+  version?: string
+}
+
+/** One completed CI result of an internal PR's head commit. */
+export interface PolledCheck {
+  number?: PlatformNumber
+  headSha?: string
+  headRef?: string
+  baseRef?: string
+  actor?: string
+  checkId?: unknown
+  checkName?: string
+  conclusion?: string
+  version?: string
+}
+
+/** The approver set of one internal PR (GitLab and Gitee report it in bulk). */
+export interface PolledApproval {
+  number?: PlatformNumber
+  approvedBy?: readonly unknown[]
+}
+
+/** What one poll round produced: the events and the snapshots to persist. */
+export interface PollResult {
+  events: PolledEvent[]
+  snapshots: SnapshotFields[]
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : value == null ? '' : String(value)
+}
+
+function labelsOf(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.map(label => (typeof label === 'string' ? label : label?.name ?? label?.title ?? '')).filter(Boolean)
 }
 
-function sameLabelSet(a, b) {
+function sameLabelSet(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
   const x = new Set(a ?? [])
   const y = new Set(b ?? [])
   return x.size === y.size && [...x].every(item => y.has(item))
 }
 
 /** The durable, comparable snapshot of one Issue or PR. */
-export function normalizeSnapshot(raw) {
+export function normalizeSnapshot(raw: SnapshotFields): NormalizedSnapshot {
   const number = canonicalNumber(raw.number)
   return {
     objectType: raw.objectType === 'pr' ? 'pr' : 'issue',
@@ -46,19 +189,25 @@ export function normalizeSnapshot(raw) {
   }
 }
 
-export const snapshotId = (objectType, number) => `${objectType}:${numberKey(number)}`
+export const snapshotId = (objectType: PolledObjectType, number: PlatformNumber | undefined): string => `${objectType}:${numberKey(number)}`
+
+/** The issue/pr state fields a terminal check reads (a Ticket or a snapshot). */
+export interface TerminalStateFields {
+  state?: string
+  externalState?: string
+}
 
 /** A closed Issue is terminal: it is never polled again until reopened. */
-export function isTerminalIssue(ticket) {
+export function isTerminalIssue(ticket: TerminalStateFields): boolean {
   return ticket.state === 'closed' || ticket.externalState === 'closed'
 }
 
 /** A merged/closed PR is terminal: its reviews, checks and statuses never reopen it. */
-export function isTerminalPr(ticket) {
+export function isTerminalPr(ticket: TerminalStateFields): boolean {
   return ticket.externalState === 'merged' || ticket.externalState === 'closed' || ticket.state === 'closed'
 }
 
-function afterBaseline(createdAt, baselineAt) {
+function afterBaseline(createdAt: string, baselineAt: string): boolean {
   if (!createdAt || !baselineAt) return false
   const created = Date.parse(createdAt)
   const baseline = Date.parse(baselineAt)
@@ -67,14 +216,24 @@ function afterBaseline(createdAt, baselineAt) {
 }
 
 /** Comments/reviews/checks older than the baseline are history, not news. */
-function afterBaselineTime(version, baselineAt) {
+function afterBaselineTime(version: string | undefined, baselineAt: string): boolean {
   if (!baselineAt) return true
   if (!version) return true
   return afterBaseline(version, baselineAt)
 }
 
-function snapshotEvents(forge, repository, next, prev, baselineAt, selfCreatedIssues) {
-  const events = []
+function snapshotEvents(
+  forge: string,
+  repository: string,
+  next: NormalizedSnapshot,
+  // The stored snapshot of the previous round, as the domain kept it: every
+  // field optional, because an older release may have written fewer of them.
+  // Comparing an absent field with a reported one is what the baseline did.
+  prev: SnapshotFields | null,
+  baselineAt: string,
+  selfCreatedIssues: ReadonlySet<unknown>,
+): PolledEvent[] {
+  const events: PolledEvent[] = []
   const version = next.updatedAt || next.headSha || ''
   const base = {
     repository,
@@ -96,7 +255,7 @@ function snapshotEvents(forge, repository, next, prev, baselineAt, selfCreatedIs
     ...(next.merged ? { merged: true } : {}),
     ...(next.mergedBy ? { mergedBy: next.mergedBy } : {}),
   }
-  const push = (kind, actor) => {
+  const push = (kind: string, actor?: string): void => {
     events.push({
       ...base,
       kind,
@@ -105,7 +264,7 @@ function snapshotEvents(forge, repository, next, prev, baselineAt, selfCreatedIs
     })
   }
   const isPr = next.objectType === 'pr'
-  const labelAdded = (removed, added) => added.some(label => !removed.includes(label))
+  const labelAdded = (removed: readonly string[], added: readonly string[]): boolean => added.some(label => !removed.includes(label))
   const selfCreated = !isPr && numberSetHas(selfCreatedIssues, next.number) && next.state !== 'closed'
 
   if (!prev) {
@@ -144,21 +303,32 @@ function snapshotEvents(forge, repository, next, prev, baselineAt, selfCreatedIs
   return events
 }
 
-/**
- * @param {object} input
- * @param {'github'|'gitlab'|'gitea'|'gitee'} input.forge
- * @param {string} input.repository
- * @param {object} input.observations { objects, comments, reviews, checks, approvals }
- * @param {Map<string, object>} input.previous snapshots keyed by snapshotId()
- * @param {string} input.baselineAt first poll time; anything created after is new
- * @param {Set<string|number>} [input.selfCreatedIssues] Issue numbers (lossless keys) this workspace created itself; they open regardless of the baseline
- * @returns {{events: object[], snapshots: object[]}}
- */
-export function buildPollEvents({ forge, repository, observations = {}, previous = new Map(), baselineAt = '', selfCreatedIssues = new Set() }) {
-  const events = []
-  const next = new Map(previous)
-  const dirty = new Set()
-  const current = snapshot => next.get(snapshotId(snapshot.objectType, snapshot.number))
+/** One poll round's inputs. */
+export interface BuildPollEventsInput {
+  forge: string
+  repository: string
+  observations?: PollObservations
+  /** Snapshots keyed by `snapshotId()`. */
+  previous?: ReadonlyMap<string, SnapshotFields>
+  /** First poll time; anything created after is new. */
+  baselineAt?: string
+  /** Issue numbers (lossless keys) this workspace created itself; they open regardless of the baseline. */
+  selfCreatedIssues?: ReadonlySet<unknown>
+}
+
+export function buildPollEvents({
+  forge,
+  repository,
+  observations = {},
+  previous = new Map(),
+  baselineAt = '',
+  selfCreatedIssues = new Set(),
+}: BuildPollEventsInput): PollResult {
+  const events: PolledEvent[] = []
+  const next = new Map<string, SnapshotFields>(previous)
+  const dirty = new Set<string>()
+  const current = (snapshot: { objectType: PolledObjectType; number?: PlatformNumber }): SnapshotFields | undefined =>
+    next.get(snapshotId(snapshot.objectType, snapshot.number))
 
   for (const raw of observations.objects ?? []) {
     const snapshot = normalizeSnapshot(raw)
@@ -187,13 +357,13 @@ export function buildPollEvents({ forge, repository, observations = {}, previous
     // No recorded approver set means this PR's approvals were never observed
     // yet: approvals that already existed at the baseline are not replayed,
     // while a PR created after the baseline reports its approvers right away.
-    const known = Array.isArray(before) ? before : (afterBaseline(snapshot.createdAt, baselineAt) ? [] : after)
+    const known = Array.isArray(before) ? before : (afterBaseline(String(snapshot.createdAt ?? ''), baselineAt) ? [] : after)
     for (const actor of after) {
       if (known.includes(actor)) continue
       events.push({
         repository, objectType: 'pr', number: snapshot.number,
         kind: 'pr_review_submitted', reviewState: 'approved', reviewId: `approval:${actor}`,
-        actor, body: '', labels: snapshot.labels, title: snapshot.title,
+        actor, body: '', labels: snapshot.labels as string[], title: snapshot.title,
         version: snapshot.updatedAt, state: snapshot.state,
         ...(snapshot.headSha ? { headSha: snapshot.headSha } : {}),
         ...(snapshot.headRef ? { headRef: snapshot.headRef } : {}),
@@ -203,12 +373,12 @@ export function buildPollEvents({ forge, repository, observations = {}, previous
     }
   }
 
-  const fieldsOf = (objectType, number) => {
-    const snapshot = next.get(snapshotId(objectType, number)) ?? current({ objectType, number }) ?? {}
+  const fieldsOf = (objectType: PolledObjectType, number: PlatformNumber | undefined): Partial<PolledEvent> => {
+    const snapshot: Partial<SnapshotFields> = next.get(snapshotId(objectType, number)) ?? {}
     return {
       ...(snapshot.actor ? { creator: snapshot.actor } : {}),
       ...(typeof snapshot.trusted === 'boolean' ? { trusted: snapshot.trusted } : {}),
-      labels: snapshot.labels ?? [],
+      labels: (snapshot.labels ?? []) as string[],
       title: snapshot.title,
       state: snapshot.state,
       ...(snapshot.headSha ? { headSha: snapshot.headSha } : {}),
@@ -219,7 +389,7 @@ export function buildPollEvents({ forge, repository, observations = {}, previous
 
   for (const comment of observations.comments ?? []) {
     if (!afterBaselineTime(comment.version, baselineAt)) continue
-    const objectType = comment.objectType === 'pr' ? 'pr' : 'issue'
+    const objectType: PolledObjectType = comment.objectType === 'pr' ? 'pr' : 'issue'
     const number = canonicalNumber(comment.number)
     const kind = objectType === 'issue' ? 'issue_commented' : (comment.review ? 'pr_review_comment' : 'pr_comment')
     events.push({
@@ -269,7 +439,7 @@ export function buildPollEvents({ forge, repository, observations = {}, previous
     })
   }
 
-  const snapshots = []
+  const snapshots: SnapshotFields[] = []
   for (const [key, snapshot] of next) {
     if (dirty.has(key) && snapshot && snapshot.objectType) snapshots.push(snapshot)
   }

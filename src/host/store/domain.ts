@@ -1,9 +1,11 @@
-// @ts-nocheck
 // Storage domain for all SuperAgent business state: bindings, tickets, runs,
 // events, worktrees, outbox and call intents. Everything that decides what a
 // Worker may do or what already happened lives here, independent of the
 // Session log (Session logs are not a business record; see docs/design §4).
 import { z } from 'zod'
+import type { PlatformNumber } from '../util/number-id.ts'
+
+export type { PlatformNumber }
 
 const policy = z.object({
   triggerLabels: z.array(z.string()),
@@ -434,6 +436,61 @@ const epic = z.object({
   updatedAt: z.string(),
 })
 
+/**
+ * Record types of every table, inferred from the zod schemas above: the same
+ * schema validates a stored record and types it, so a record and its schema
+ * can never drift apart.
+ */
+export type WorkspaceBinding = z.infer<typeof workspaceBinding>
+export type BotBinding = z.infer<typeof botBinding>
+export type Grant = z.infer<typeof grant>
+export type AuthCode = z.infer<typeof authCode>
+export type Ticket = z.infer<typeof ticket>
+export type TicketLink = Ticket['links'][number]
+export type Run = z.infer<typeof run>
+export type RunReport = z.infer<typeof report>
+export type Event = z.infer<typeof event>
+export type Worktree = z.infer<typeof worktree>
+export type OutboxItem = z.infer<typeof outboxItem>
+export type CallIntent = z.infer<typeof callIntent>
+export type Inbound = z.infer<typeof inbound>
+export type ImConversation = z.infer<typeof imConversation>
+export type ManagedSession = z.infer<typeof managedSession>
+export type PollState = z.infer<typeof pollState>
+export type PollSnapshot = z.infer<typeof pollSnapshot>
+export type ReleaseTask = z.infer<typeof releaseTask>
+export type Task = z.infer<typeof task>
+export type Epic = z.infer<typeof epic>
+export type EpicSub = Epic['subs'][number]
+
+/** One Issue or PR is either of these; see `Ticket['objectType']`. */
+export type ObjectType = Ticket['objectType']
+
+/** Every table of the domain, by table name. */
+export interface StorageRecords {
+  bindings: WorkspaceBinding
+  bots: BotBinding
+  grants: Grant
+  auth_codes: AuthCode
+  tickets: Ticket
+  runs: Run
+  events: Event
+  worktrees: Worktree
+  outbox: OutboxItem
+  calls: CallIntent
+  inbound: Inbound
+  im_conversations: ImConversation
+  managed_sessions: ManagedSession
+  poll_state: PollState
+  poll_snapshots: PollSnapshot
+  release_tasks: ReleaseTask
+  tasks: Task
+  epics: Epic
+}
+
+/** A declared table name. */
+export type TableName = keyof StorageRecords
+
 export const superagentDomain = {
   name: 'workspace_superagent',
   version: 1,
@@ -457,14 +514,19 @@ export const superagentDomain = {
     tasks: { valueSchema: task },
     epics: { valueSchema: epic },
   },
+} satisfies {
+  name: string
+  version: number
+  tables: { [N in TableName]: { valueSchema: { parse(input: unknown): StorageRecords[N] } } }
 }
 
-export const ticketKey = (workspaceId, repository, objectType, number) =>
+/** The natural key of one Issue or PR ticket. */
+export const ticketKey = (workspaceId: string, repository: string, objectType: ObjectType, number: PlatformNumber): string =>
   [workspaceId, repository, objectType, String(number)].join('|')
 
 /** One Epic per Epic Issue ticket, so the ticket is the natural key. */
-export const epicKey = (workspaceId, ticketId) => `${workspaceId}|${ticketId}`
+export const epicKey = (workspaceId: string, ticketId: string): string => `${workspaceId}|${ticketId}`
 
-export const eventKey = (workspaceId, providerEventId) => `${workspaceId}|${providerEventId}`
-export const worktreeKey = (workspaceId, branch) => `${workspaceId}|${branch}`
-export const pollSnapshotKey = (workspaceId, objectType, number) => `${workspaceId}|${objectType}:${number}`
+export const eventKey = (workspaceId: string, providerEventId: string): string => `${workspaceId}|${providerEventId}`
+export const worktreeKey = (workspaceId: string, branch: string): string => `${workspaceId}|${branch}`
+export const pollSnapshotKey = (workspaceId: string, objectType: ObjectType, number: PlatformNumber): string => `${workspaceId}|${objectType}:${number}`

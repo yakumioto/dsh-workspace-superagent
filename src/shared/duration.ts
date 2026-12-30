@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Human-readable duration strings for operator-configured timeouts.
 //
 // The control panel edits `pollIntervalMs`, `sessionTimeoutMs` and
@@ -11,8 +10,12 @@
 // imports it directly. It therefore uses pure ES only and imports no Node
 // built-in module.
 
+/** The duration units an operator may write, smallest first in the parse regex. */
+export type DurationUnit = 'ms' | 's' | 'm' | 'h' | 'd'
+
 // BEGIN duration helpers
-const UNIT_MS = {
+/** Milliseconds in one of each unit. */
+const UNIT_MS: Record<DurationUnit, number> = {
   ms: 1,
   s: 1000,
   m: 60 * 1000,
@@ -21,7 +24,7 @@ const UNIT_MS = {
 }
 
 // Largest display unit is the hour: 86400000 is shown as `24h`, not `1d`.
-const FORMAT_UNITS = [
+const FORMAT_UNITS: ReadonlyArray<readonly [DurationUnit, number]> = [
   ['h', UNIT_MS.h],
   ['m', UNIT_MS.m],
   ['s', UNIT_MS.s],
@@ -38,7 +41,7 @@ const PART = /^(\d+)(ms|s|m|h|d)/
  * units, case-insensitive and combinable (`1h30m`). Returns `null` for
  * anything else: empty, negative, decimal, unknown unit, or unsafe integer.
  */
-export function parseDuration(value) {
+export function parseDuration(value: unknown): number | null {
   if (typeof value === 'number') {
     return Number.isSafeInteger(value) && value >= 0 ? value : null
   }
@@ -54,7 +57,7 @@ export function parseDuration(value) {
   while (rest !== '') {
     const match = PART.exec(rest)
     if (match === null) return null
-    const ms = Number(match[1]) * UNIT_MS[match[2]]
+    const ms = Number(match[1]) * UNIT_MS[match[2] as DurationUnit]
     if (!Number.isSafeInteger(ms) || !Number.isSafeInteger(total + ms)) return null
     total += ms
     rest = rest.slice(match[0].length)
@@ -67,7 +70,7 @@ export function parseDuration(value) {
  * `1m30s`, `0`). A value that is not a non-negative safe integer is returned
  * as text so callers never show a silently mangled number.
  */
-export function formatDuration(ms) {
+export function formatDuration(ms: number): string {
   if (!Number.isSafeInteger(ms) || ms < 0) return String(ms)
   if (ms === 0) return '0'
   let rest = ms
