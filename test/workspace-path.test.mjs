@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { registeredWorkspaces, workspaceDirectory } from '../lib/util/workspace-path.js'
+import { registeredWorkspaces, workspaceDirectory } from '../src/host/util/workspace-path.ts'
 
 test('a DSH 0.4 workspace directory is read from its default environment', () => {
   const workspace = { id: 'w1', title: 'dsh-workspace-superagent', defaultEnvironmentId: 'env-1' }

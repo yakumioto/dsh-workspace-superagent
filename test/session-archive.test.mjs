@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createSessionArchive, SESSION_ARCHIVE_IDLE_MS, SESSION_ARCHIVE_INTERVAL_MS,
-} from '../lib/core/session-archive.js'
+} from '../src/host/core/session-archive.ts'
 
 const HOUR = 60 * 60 * 1000
 

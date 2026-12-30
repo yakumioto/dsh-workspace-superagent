@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createService } from '../lib/core/service.js'
+import { createService } from '../src/host/core/service.ts'
 
 function memoryDomain() {
   const tables = new Map()

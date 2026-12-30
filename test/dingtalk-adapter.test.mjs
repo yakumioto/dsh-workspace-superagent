@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createDingtalkAdapter } from '../lib/im/dingtalk.js'
+import { createDingtalkAdapter } from '../src/host/im/dingtalk.ts'
 
 function fakeClientFactory() {
   const calls = { ack: [], listeners: [], connects: 0 }

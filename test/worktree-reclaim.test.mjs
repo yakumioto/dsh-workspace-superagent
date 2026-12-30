@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createService } from '../lib/core/service.js'
+import { createService } from '../src/host/core/service.ts'
 
 function memoryDomain() {
   const tables = new Map()

@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRepo } from '../lib/store/repo.js'
-import { createEpicOrchestrator } from '../lib/core/epic-service.js'
-import { ticketKey } from '../lib/store/domain.js'
-import { subByKey } from '../lib/core/epic.js'
+import { createRepo } from '../src/host/store/repo.ts'
+import { createEpicOrchestrator } from '../src/host/core/epic-service.ts'
+import { ticketKey } from '../src/host/store/domain.ts'
+import { subByKey } from '../src/host/core/epic.ts'
 
 function memoryDomain() {
   const tables = new Map()

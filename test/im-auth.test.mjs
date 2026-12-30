@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createService } from '../lib/core/service.js'
-import { createAdmin, createAdminRpc } from '../lib/admin.js'
-import { normalizeDraft } from '../lib/admin.js'
-import { authorizationTarget, isAuthorizedByGrants } from '../lib/im/types.js'
-import { authPromptText, generateAuthCode, normalizeAuthCode, reusableCode } from '../lib/im/auth.js'
+import { createService } from '../src/host/core/service.ts'
+import { createAdmin, createAdminRpc } from '../src/host/admin.ts'
+import { normalizeDraft } from '../src/host/admin.ts'
+import { authorizationTarget, isAuthorizedByGrants } from '../src/host/im/types.ts'
+import { authPromptText, generateAuthCode, normalizeAuthCode, reusableCode } from '../src/host/im/auth.ts'
 
 async function waitFor(predicate, timeoutMs = 1000) {
   const started = Date.now()

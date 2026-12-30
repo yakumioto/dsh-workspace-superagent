@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { imConversationKey, imSessionTitle, isImCommand, isImReset, parseReleaseCommand } from '../lib/core/im-conversation.js'
+import { imConversationKey, imSessionTitle, isImCommand, isImReset, parseReleaseCommand } from '../src/host/core/im-conversation.ts'
 
 test('conversation key isolates by workspace, platform, bot, type and conversation', () => {
   const base = {

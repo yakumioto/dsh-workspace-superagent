@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createGithubForge } from '../lib/forge/github.js'
-import { createGitlabForge } from '../lib/forge/gitlab.js'
-import { createGiteaForge } from '../lib/forge/gitea.js'
-import { createGiteeForge } from '../lib/forge/gitee.js'
+import { createGithubForge } from '../src/host/forge/github.ts'
+import { createGitlabForge } from '../src/host/forge/gitlab.ts'
+import { createGiteaForge } from '../src/host/forge/gitea.ts'
+import { createGiteeForge } from '../src/host/forge/gitee.ts'
 
 // ---- mergePr: one port method, four platform APIs --------------------------
 // The contract every adapter must honor: a real merge resolves

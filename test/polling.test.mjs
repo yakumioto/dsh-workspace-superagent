@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPollEvents, snapshotId } from '../lib/forge/poll-events.js'
-import { createEventPoller, POLL_OVERLAP_MS } from '../lib/core/poller.js'
-import { createRouter } from '../lib/core/router.js'
-import { createRepo } from '../lib/store/repo.js'
+import { buildPollEvents, snapshotId } from '../src/host/forge/poll-events.ts'
+import { createEventPoller, POLL_OVERLAP_MS } from '../src/host/core/poller.ts'
+import { createRouter } from '../src/host/core/router.ts'
+import { createRepo } from '../src/host/store/repo.ts'
 
 const BASE = '2026-12-19T00:00:00.000Z'
 
@@ -534,7 +534,7 @@ test('poll events: history older than the baseline is not replayed as a comment/
 })
 
 test('storage domain: every table name satisfies the backend naming rule', async () => {
-  const { superagentDomain } = await import('../lib/store/domain.js')
+  const { superagentDomain } = await import('../src/host/store/domain.ts')
   for (const name of Object.keys(superagentDomain.tables)) {
     assert.match(name, /^[a-z][a-z0-9_]*$/, `table ${name} must match the storage backend UNIT_NAME_RE`)
   }

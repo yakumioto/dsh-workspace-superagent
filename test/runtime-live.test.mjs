@@ -5,9 +5,9 @@
 // state and the timers follow, without a reload.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createService } from '../lib/core/service.js'
-import { createRuntimeConfig } from '../lib/core/runtime-config.js'
-import { createPluginUpdater } from '../lib/update.js'
+import { createService } from '../src/host/core/service.ts'
+import { createRuntimeConfig } from '../src/host/core/runtime-config.ts'
+import { createPluginUpdater } from '../src/host/update.ts'
 
 const WRITE = Symbol.for('cosmokit.volatile.write')
 
