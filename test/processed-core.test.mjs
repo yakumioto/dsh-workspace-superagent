@@ -121,15 +121,17 @@ test('readiness watcher: polls open internal PRs and marks the linked Issue only
     { state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pending', url: 'u' },
     { state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u' },
   ]
-  let views = 0
-  const forge = { ...fakeForge(), async viewPr() { const next = states[Math.min(views, states.length - 1)]; views += 1; return { number: 9, ...next } } }
+  let current = states[0]
+  const forge = { ...fakeForge(), async viewPr() { return { number: 9, ...current } } }
   const replies = []
   const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async (k, t) => { replies.push(t); return { ok: true } } })
-  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, log: () => {} })
+  const watcher = createReadinessWatcher({ repo, forgeFor: () => forge, marker, log: () => {}, ingest: async () => {} })
   await watcher.poll()
   assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external')
+  current = states[1]
   await watcher.poll()
   assert.equal(repo.tickets.get(issue.ticketId).state, 'waiting_external')
+  current = states[2]
   await watcher.poll()
   assert.equal(repo.tickets.get(issue.ticketId).state, 'processed')
   assert.equal(forge.calls.labels.length, 1)
@@ -317,6 +319,73 @@ test('readiness watcher: a PR behind the base branch starts one base-sync work R
   assert.match(ingested[0].body, /Commit|commit/)
   // Not marked processed while the base sync is pending.
   assert.notEqual(repo.tickets.get(issue.ticketId).state, 'processed')
+})
+
+test('readiness watcher: a PR merged between the facts read and the dispatch gets no base sync', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.headSha = 'head-1'
+  pr.branch = 'agent/issue-7'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const open = {
+    number: 9, state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass', url: 'u',
+    headRefOid: 'head-1', headRefName: 'agent/issue-7', baseRefName: 'main', baseRefOid: 'base-2', behindBase: true,
+  }
+  let views = 0
+  const forge = {
+    ...fakeForge(open),
+    // The poll reads open + behind; the confirmation read sees the merge the
+    // user performed in between (issue #219).
+    async viewPr() { views += 1; return views === 1 ? { ...open } : { number: 9, state: 'closed', merged: true } },
+  }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const ingested = []
+  const logs = []
+  const watcher = createReadinessWatcher({
+    repo, forgeFor: () => forge, marker, log: message => logs.push(message),
+    ingest: async (b, e) => ingested.push(e),
+  })
+  await watcher.poll()
+  assert.equal(ingested.length, 0, 'no base-sync event for a merged PR')
+  const ticket = repo.tickets.get(pr.ticketId)
+  assert.equal(ticket.externalState, 'merged')
+  assert.equal(ticket.state, 'closed')
+  assert.ok(logs.some(l => /skip base-sync for merged PR #9/.test(l)), `the suppression is logged: ${logs.join(' | ')}`)
+})
+
+test('readiness watcher: a PR merged between the facts read and the dispatch gets no conflict repair', async () => {
+  const repo = createRepo(memoryDomain())
+  await repo.bindings.put('w1', binding)
+  const { issue, pr } = seedTickets(repo)
+  pr.headSha = 'head-1'
+  pr.branch = 'agent/issue-7'
+  await repo.tickets.put(issue.ticketId, issue)
+  await repo.tickets.put(pr.ticketId, pr)
+  const open = {
+    number: 9, state: 'open', merged: false, draft: false, hasConflicts: true, ciState: 'pass', url: 'u',
+    headRefOid: 'head-1', headRefName: 'agent/issue-7', baseRefName: 'main', baseRefOid: 'base-2',
+  }
+  let views = 0
+  // A closed (not merged) PR is terminal too: the confirmation read catches it.
+  const forge = {
+    ...fakeForge(open),
+    async viewPr() { views += 1; return views === 1 ? { ...open } : { number: 9, state: 'closed', merged: false } },
+  }
+  const marker = createProcessedMarker({ repo, forgeFor: () => forge, sendReply: async () => ({ ok: true }) })
+  const ingested = []
+  const logs = []
+  const watcher = createReadinessWatcher({
+    repo, forgeFor: () => forge, marker, log: message => logs.push(message),
+    ingest: async (b, e) => ingested.push(e),
+  })
+  await watcher.poll()
+  assert.equal(ingested.length, 0, 'no conflict-repair event for a closed PR')
+  const ticket = repo.tickets.get(pr.ticketId)
+  assert.equal(ticket.externalState, 'closed')
+  assert.equal(ticket.state, 'closed')
+  assert.ok(logs.some(l => /skip conflict repair for closed PR #9/.test(l)), `the suppression is logged: ${logs.join(' | ')}`)
 })
 
 test('readiness watcher: a new base commit asks for a fresh base sync; a merged/closed PR is never synced', async () => {

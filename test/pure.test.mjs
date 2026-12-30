@@ -120,6 +120,27 @@ test('PR own comment does not self-trigger', () => {
   assert.equal(evaluateAdmission({ ticket: internal, event: ev, policy, externalIds: new Set(['comment:77']) }).reason, 'self-event')
 })
 
+test('a synthetic repair event that reports a terminal PR is refused and closes the Ticket', () => {
+  const internal = {
+    ticketId: 'p1', objectType: 'pr', number: 5, repository: 'o/r', state: 'tracking',
+    externalState: 'open', source: { kind: 'run', runId: 'r1' },
+  }
+  for (const [reported, expected] of [['merged', 'merged'], ['closed', 'closed']]) {
+    for (const kind of ['pr_base_sync', 'pr_conflict_detected']) {
+      const event = { kind, objectType: 'pr', number: 5, repository: 'o/r', state: reported }
+      assert.equal(evaluateAdmission({ ticket: internal, event, policy }).reason, 'pr-not-open', `${kind} ${reported}`)
+      const next = stateAfterEvent(internal, event)
+      assert.equal(next.state, 'closed', `${kind} ${reported}`)
+      assert.equal(next.externalState, expected, `${kind} ${reported}`)
+      assert.equal(next.clearWait, true, `${kind} ${reported}`)
+    }
+  }
+  // Still open and behind: a synthetic repair keeps its normal path.
+  const open = { kind: 'pr_base_sync', objectType: 'pr', number: 5, repository: 'o/r', state: 'open' }
+  assert.equal(evaluateAdmission({ ticket: internal, event: open, policy }).admit, true)
+  assert.equal(stateAfterEvent(internal, open).externalState, 'open')
+})
+
 test('state transitions: issue closed/reopened, PR merged/closed', () => {
   const t = { ...issueTicket }
   assert.equal(stateAfterEvent(t, { kind: 'issue_closed', objectType: 'issue' }).state, 'closed')
