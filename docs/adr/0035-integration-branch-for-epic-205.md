@@ -114,3 +114,15 @@ already the single source of the delivery base. Verified against the code:
   because that PR's head *is* the integration branch and GitHub refuses to set a
   PR's base to its own head. Its three doc commits are already ancestors of the
   integration branch, so it is closed as superseded rather than retargeted.
+- Two consequences follow from the epic ticket's own branch being the
+  integration branch, and both were observed while writing this record:
+  1. **Epic-level edits land without a PR review.** A run for epic #205 checks
+     out `agent/issue-205`, so its commit is pushed straight onto the
+     integration branch — there is no head separate from the base to open a PR
+     from. Sub-issue edits are unaffected: they still arrive as PRs.
+  2. **Pushes to the integration branch do not run CI.** The workflow's `push`
+     trigger covers only `main` and `v*` tags (`.github/workflows/ci.yml`), so
+     a direct commit on `agent/issue-205` has no run of its own; CI for the
+     chain comes from the sub-issue PRs, which do run every job. Run
+     `npm run check` locally for such a commit, and remember the integration
+     branch is only CI-checked as a whole when it is merged into `main`.
