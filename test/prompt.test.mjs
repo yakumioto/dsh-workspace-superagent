@@ -38,8 +38,58 @@ test('worker prompt uses the configured template and renders placeholders', () =
   const prompt = workerPrompt({ prompts: { worker: 'CUSTOM {repository}@{baseBranch} run={runId} ticket={ticketNumber} event={eventKind} path={worktreePath}' } })
   assert.match(prompt, /CUSTOM o\/r@main run=run-1 ticket=1 event=pr_review_submitted path=\/tmp\/repo\/\.worktrees\/issue-1/)
   assert.match(prompt, /## Instructions/)
-  // The default rule text is gone once a custom prompt is set.
-  assert.doesNotMatch(prompt, /superagent_report/)
+  // The default rule text is gone once a custom prompt is set, but the fixed
+  // unattended rules below are appended either way (issue #221).
+  assert.doesNotMatch(prompt, /Do not change project version declarations/)
+})
+
+test('the default worker prompt tells the Worker it is unattended and must decide itself', () => {
+  const prompt = DEFAULT_PROMPTS.worker
+  assert.match(prompt, /unattended/i)
+  assert.match(prompt, /`ask_user_question`/)
+  assert.match(prompt, /AGENTS\.md/)
+  assert.match(prompt, /docs\/adr/)
+  assert.match(prompt, /smallest/i)
+  assert.match(prompt, /needs_human/)
+  // The former blanket "stop whenever information is missing" line is gone:
+  // only what the user alone can supply stops the Run.
+  assert.doesNotMatch(prompt, /If information is missing, call `superagent_report` with status "waiting" and describe/)
+})
+
+test('the fixed unattended rules are appended even when the operator replaces the prompt', () => {
+  const prompt = workerPrompt({ prompts: { worker: 'CUSTOM ONLY' } })
+  assert.match(prompt, /CUSTOM ONLY/)
+  assert.match(prompt, /## Unattended Run/)
+  // The rule about never waiting for a user survives the override...
+  assert.match(prompt, /Never wait for a user/)
+  assert.match(prompt, /primary sources/)
+  assert.match(prompt, /superagent_report/)
+  // ...while the editable default lines are really replaced.
+  assert.doesNotMatch(prompt, /Commit your changes on the current branch/)
+})
+
+test('every unattended Run prompt carries the fixed rules, and the IM prompt does not', () => {
+  // Every purpose a Run can have, each with its prompt replaced, so only the
+  // fixed section can carry the rules (issue #221).
+  const prompts = Object.fromEntries(
+    ['worker', 'review', 'triage', 'task', 'release', 'epic'].map(key => [key, `CUSTOM ${key}`]),
+  )
+  const purposes = [
+    { name: 'work', extra: {} },
+    { name: 'review', extra: { review: true } },
+    { name: 'triage', extra: { triage: true } },
+    { name: 'task', extra: { task: true, taskInstruction: 'do it' } },
+    { name: 'release', extra: { release: { taskId: 'r1', currentVersion: '1.0.0', targetVersion: '1.1.0', targetTag: 'v1.1.0' } } },
+    { name: 'epic', extra: { epic: { number: 5, branch: 'agent/issue-5', state: 'open', subs: [] } } },
+  ]
+  for (const { name, extra } of purposes) {
+    assert.match(workerPrompt({ prompts, ...extra }), /## Unattended Run/, `${name} prompt carries the fixed rules`)
+  }
+  // An IM conversation is attended: no fixed rules block there.
+  assert.doesNotMatch(buildImPrompt({
+    platform: 'dingtalk', conversation: { type: 'dm', id: 'cid' },
+    sender: { platformUserId: 'u1' }, text: 'hi', ref: 'r1',
+  }, {}), /## Unattended Run/)
 })
 
 test('worker prompt includes the latest Issue comments, not only the triggering comment', () => {
