@@ -811,6 +811,36 @@ test('router: a base-sync event on a merged PR is never scheduled', async () => 
   assert.equal(runs, 0)
 })
 
+test('router: a synthetic event reporting a terminal PR is refused and repairs the local Ticket', async () => {
+  const { baseSyncEvent, conflictFixEvent } = await import('../lib/core/readiness.js')
+  for (const [kind, facts, expected] of [
+    ['base-sync', { state: 'open', merged: false, headRefOid: 'head-1', baseRefOid: 'base-1', baseRefName: 'main' }, 'merged'],
+    ['conflict', { state: 'open', merged: false, headRefOid: 'head-1', baseRefOid: 'base-1', baseRefName: 'main' }, 'closed'],
+  ]) {
+    const repo = createRepo(memoryDomain())
+    await repo.bindings.put('w1', binding)
+    const { issue, pr } = seedTickets(repo)
+    pr.branch = 'agent/issue-7'
+    pr.headSha = 'head-1'
+    await repo.tickets.put(issue.ticketId, issue)
+    await repo.tickets.put(pr.ticketId, pr)
+    let runs = 0
+    const router = createRouter({ repo, createRun: async () => { runs += 1; return { runId: 'r' } } })
+    const build = kind === 'base-sync' ? baseSyncEvent : conflictFixEvent
+    const event = build({ repository: 'o/r', prTicket: pr, facts })
+    // The local Ticket still says open; the event itself carries the terminal
+    // state the poller observed (issue #219).
+    await repo.tickets.put(pr.ticketId, { ...repo.tickets.get(pr.ticketId), lastObservedVersion: event.version })
+    const result = await router.handleEvent(binding, { ...event, state: expected })
+    assert.equal(result.admit, false, kind)
+    assert.equal(result.reason, 'pr-not-open', kind)
+    assert.equal(runs, 0, kind)
+    const ticket = repo.tickets.get(pr.ticketId)
+    assert.equal(ticket.externalState, expected, kind)
+    assert.equal(ticket.state, 'closed', kind)
+  }
+})
+
 test('router: a base-sync Run on a branch shared by two tickets waits (branch-busy) instead of racing', async () => {
   const { baseSyncEvent } = await import('../lib/core/readiness.js')
   const repo = createRepo(memoryDomain())
