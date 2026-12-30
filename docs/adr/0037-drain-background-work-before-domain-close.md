@@ -4,14 +4,14 @@ Date: 2026-12-30 · Status: accepted · Stage: Plugin reload must not crash the 
 
 Amends: ADR 0025 (a configuration save still takes the HMR path; what changes is
 what that path guarantees to the process)
-Amended in part by ADR 0038: a save that changes only volatile runtime fields
+Amended in part by ADR 0039: a save that changes only volatile runtime fields
 takes effect in place and does not reload the plugin; the reload path below
 applies to a binding-field change.
 
 ## Context
 
 Saving a binding field on the configuration page reloads the plugin through DSH's HMR
-recomposition (a runtime-only save takes effect in place, see ADR 0038). The host stops the old plugin entry, its disposer awaits
+recomposition (a runtime-only save takes effect in place, see ADR 0039). The host stops the old plugin entry, its disposer awaits
 `service.stop()`, and only then does the service close the storage domain. The
 old `stop()` cleared the five timers and closed the domain, but the background
 work those timers had started was fire-and-forget: `void poller.poll()`,

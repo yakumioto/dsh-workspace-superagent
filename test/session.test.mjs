@@ -60,7 +60,7 @@ async function makeService({
   for (const id of liveSessionIds) live.set(id, { id, status: 'running', session: { id } })
   const sent = []
   const listeners = new Map()
-  const emit = (type, ...args) => { for (const fn of [...(listeners.get(type) ?? [])]) fn(...args) }
+  const emit = (type, ...args) => [...(listeners.get(type) ?? [])].map(fn => fn(...args))
   let minted = 0
   let failCreate = false
   let failResume = false
@@ -326,6 +326,53 @@ test('a message that interrupts the running turn gets its own acknowledgement', 
   assert.equal(service.repo.inbound.get('dingtalk|b1|m1').state, 'interrupted')
   assert.equal(service.repo.inbound.get('dingtalk|b1|m2').state, 'pending')
   assert.equal(sent.filter(item => /已收到/.test(item.text)).length, 2)
+})
+
+test('a question asked by an IM conversation still goes to a human answerer', async () => {
+  const { emit, send, created } = await makeService()
+  await send('m1', '你好')
+  const session = created[0]
+  const delegated = []
+  // An IM conversation is attended: the plugin's unattended answerer (issue
+  // #221) must not claim its questions, so the restate-and-confirm flow of
+  // #196 keeps waiting for the user.
+  const [answer] = emit('user-questions/request', { agent: { id: session.id }, questions: [{ id: 'q1', question: '这样理解对吗？' }] },
+    (...args) => { delegated.push(args); return Promise.resolve({ answers: [{ id: 'q1', selected: ['对'] }] }) })
+  assert.ok(await waitFor(() => delegated.length === 1))
+  // The host's human answer is what the question returns: the plugin passed it
+  // through instead of answering itself.
+  assert.deepEqual(await answer, { answers: [{ id: 'q1', selected: ['对'] }] })
+})
+
+test('a question asked by an unattended Run is answered by the plugin instead of waiting', async () => {
+  const { service, created, send, turnStart, emit } = await makeService()
+  await send('m1', '请改一下另一个仓库的文档')
+  const imSession = created[0]
+  turnStart(imSession)
+  stubTaskWorktrees(service)
+  // A task Run is a plugin-owned unattended Run: the real service registers its
+  // answerer, and the real Run registration is what the answerer must recognise
+  // (issue #221).
+  const started = await service.tool.startTask(
+    { repository: 'awesome/plugins', instruction: 'Update the entry.' },
+    { agent: { id: imSession.id } },
+  )
+  assert.ok(await waitFor(() => created.length === 2))
+  const runSession = created[1]
+  assert.equal(service.workspaceOfSession(runSession.id)?.run?.runId, service.repo.taskOf(started.taskId).runId)
+
+  const delegated = []
+  const [answer] = emit('user-questions/request',
+    { agent: { id: runSession.id }, questions: [{ id: 'q1', question: '这个配置项放在哪个文件？' }] },
+    (...args) => { delegated.push(args); return Promise.resolve({ answers: [{ id: 'q1', selected: ['用户选了'] }] }) })
+  const settled = await answer
+  // The human answerer after it is never consulted, and the reply grants nothing.
+  assert.equal(delegated.length, 0)
+  assert.equal(settled.answers.length, 1)
+  assert.equal(settled.answers[0].id, 'q1')
+  assert.deepEqual(settled.answers[0].selected, [])
+  assert.match(settled.answers[0].custom, /No user is present/)
+  assert.match(settled.answers[0].custom, /superagent_report/)
 })
 
 test('an answered IM Session is not archived and stays in the workspace list', async () => {
