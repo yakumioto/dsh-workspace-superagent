@@ -47,9 +47,6 @@ const TRIAGE_TIMEOUT_CAP_MS = 10 * 60 * 1000
 const SESSION_DEFER_MS = 15 * 1000
 const SESSION_DEFER_MAX_MS = 5 * 60 * 1000
 
-/** The write the pump makes to the runs table: the stored row, no nulls kept. */
-type RunWrite = Run
-
 /** The host services one Run's Session setup reads, as the host exposes them. */
 interface PermissionPresetsService {
   set?(session: unknown, preset: string): void
@@ -69,11 +66,13 @@ function liveSessionOf(agent: AgentHandle): LiveSession {
 }
 
 /**
- * The Run row as the pump writes it: `baseCommit` and `reviewedHead` may stay
- * null where the cut resolved none, which the stored record keeps as absent.
+ * The Run row as the pump writes it: a worktree cut that resolved no commit
+ * records `baseCommit: null` and the cut's fetch outcome rides along as
+ * `baseSync`, neither of which the storage schema names. The store persists the
+ * schema's fields, so the extra ones are dropped at the write.
  */
-function runRow(row: RunnerRunRow): RunWrite {
-  return row as RunWrite
+function runRow(row: RunnerRunRow): Run {
+  return row as Run
 }
 
 /**
@@ -93,10 +92,13 @@ export async function execute(scope: RunnerScope, runId: string): Promise<RunSta
   const { ctx, repo, worktrees, log, finishRun, state } = scope
   const run = repo.runOf(runId)
   if (!run) return 'missing'
+  // The Run row as the pump last wrote it: every write below builds on the
+  // current record, not on the snapshot this call started from.
+  const latestRun = (): Run => repo.runOf(runId) ?? run
   const binding = repo.bindingOf(run.workspaceId)
   const release = run.purpose === 'release' && run.releaseTaskId ? repo.releaseTasks.get(run.releaseTaskId) : null
   if (release?.state === 'cancelled') {
-    const ended = { ...run, status: 'cancelled', error: 'release task was cancelled', endedAt: new Date().toISOString() } as Run
+    const ended: Run = { ...run, status: 'cancelled', error: 'release task was cancelled', endedAt: new Date().toISOString() }
     await repo.runs.put(runId, ended)
     if (run.worktreeId) await worktrees.retain(run.worktreeId, 'retained')
     if (finishRun) await finishRun(runId, ended)
@@ -378,14 +380,14 @@ export async function execute(scope: RunnerScope, runId: string): Promise<RunSta
     state.toolCalls.delete(runId)
     state.reportRefusals.delete(runId)
     if (triage) worktrees.releaseSnapshot(binding.workspaceId, runId)
-    const current = repo.runOf(runId) ?? run
+    const current = latestRun()
     const deferrals = current.deferrals ?? 0
     await repo.runs.put(runId, {
       ...current, status: 'queued', sessionId,
       deferrals: deferrals + 1,
       deferredUntil: new Date(Date.now() + Math.min(SESSION_DEFER_MAX_MS, SESSION_DEFER_MS * 2 ** deferrals)).toISOString(),
       error: redact(deferredReason),
-    } as Run)
+    })
     log(`run ${runId}: session ${sessionId} is in use, deferred: ${redact(deferredReason)}`)
     return 'queued'
   }
@@ -395,14 +397,14 @@ export async function execute(scope: RunnerScope, runId: string): Promise<RunSta
     && !state.shuttingDown && !sessionIsHeld(scope, previousId as string)) {
     log(`run ${runId}: could not resume ${previousId}, starting fresh: ${redact(outcome.error)}`)
     sessionId = `session-${randomUUID()}`
-    await repo.runs.put(runId, { ...(repo.runOf(runId) as Run), sessionId })
+    await repo.runs.put(runId, { ...latestRun(), sessionId })
     outcome = await start().done
   }
   state.toolCalls.delete(runId)
   if (!outcome.ok && outcome.aborted) {
     const endedAt = new Date().toISOString()
     const interrupted: Run = {
-      ...(repo.runOf(runId) as Run), status: 'interrupted', endedAt, interruptedBy: 'shutdown',
+      ...latestRun(), status: 'interrupted', endedAt, interruptedBy: 'shutdown',
       error: 'host shut down before the worker session started',
     }
     await repo.runs.put(runId, interrupted)
@@ -480,7 +482,7 @@ export async function execute(scope: RunnerScope, runId: string): Promise<RunSta
   const evidence = { toolCalls: runCounter.calls, turnEnd: turnKind ?? 'none', errors: runCounter.errors.length || undefined }
   const endedAt = new Date().toISOString()
   const finalRun: Run = {
-    ...(repo.runOf(runId) as Run), status, endedAt, report, evidence,
+    ...latestRun(), status, endedAt, report, evidence,
     ...(error ? { error } : {}),
   }
   delete finalRun.deferrals

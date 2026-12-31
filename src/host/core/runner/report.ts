@@ -286,7 +286,7 @@ export async function commentReviewConclusion(
   const callId = `review-comment:${ticket.ticketId}:${reviewedHead}:${digest}`
   const calls = ledgerOf(repo)
   const existing = calls.get(callId)
-  if (existing) return existing.receipt as CommentReceipt
+  if (existing) return existing.receipt
   const intent: CallIntent = {
     callId, workspaceId: binding.workspaceId, runId: run.runId, toolName: 'superagent_review_comment',
     argumentsDigest: digest,
@@ -332,7 +332,7 @@ export async function commentTriageConclusion(
   const calls = ledgerOf(repo)
   const existing = calls.get(callId)
   if (existing) {
-    if (existing.status === 'confirmed') return existing.receipt as CommentReceipt
+    if (existing.status === 'confirmed') return existing.receipt
     return undefined
   }
   const intent: CallIntent = {

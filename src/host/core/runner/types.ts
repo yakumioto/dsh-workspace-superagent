@@ -130,14 +130,13 @@ export interface PushOutcome {
 export type RunnerBinding = WorktreeBinding
 
 /**
- * The platform seam as the Run pump uses it: `ForgePort` as the adapters
- * implement it in `forge/index.ts`, which is what `createForgeRegistry` returns.
- * `ports.ForgePort` is the narrower shape the storage-agnostic domain modules
- * speak; the pump opens pull requests, so it needs `createPr`.
+ * The platform seam the Run pump opens pull requests through: `forge.ForgePort`
+ * as `createForgeRegistry` builds it, not the narrower `ports.ForgePort` the
+ * storage-only domain modules speak (the pump needs `createPr`).
  */
 export type RunnerForge = ForgePort
 
-/** Resolve the `RunnerForge` for one workspace's binding. */
+/** Resolve the platform seam for one workspace's binding. */
 export type RunnerForgeResolver = (binding: RunnerBinding) => RunnerForge
 
 /** What `linkPrForRun` merges into the PR Ticket. */
