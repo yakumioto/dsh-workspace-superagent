@@ -14,7 +14,7 @@ import type { ReplyOutcome } from '../processed.ts'
 import type { AssemblyApi } from '../assembly.ts'
 
 /** The immediate receipt sent on receiving an authorized IM message (issue #191). */
-export const IM_RECEIVED_ACK = '已收到，正在交由会话中处理。'
+export const IM_RECEIVED_ACK = '已收到，正在交由会话处理中。'
 
 /**
  * The IM adapters one service runs, keyed by the platform name each adapter

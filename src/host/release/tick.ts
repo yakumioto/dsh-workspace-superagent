@@ -1,7 +1,9 @@
 // The release tick: waking the release manager while a task still has external work
 // (version PR, merge verification, tag or Release) to finish.
 import { CANCEL_CAUSE } from '../core/cancel-cause.ts'
-import { isReleaseTaskInFlight, sameReleaseProject } from './release.ts'
+// The two pure predicates live in `./state.ts`; importing them through the
+// `./release.ts` entry would make this module depend on the whole release set.
+import { isReleaseTaskInFlight, sameReleaseProject } from './state.ts'
 import { newId } from '../util/ids.ts'
 import { redact } from '../util/redact.ts'
 import { errorText } from '../core/session-host.ts'

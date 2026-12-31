@@ -9,6 +9,7 @@
 import { newId, shortHash } from '../util/ids.ts'
 import { epicKey, ticketKey } from '../store/domain.ts'
 import { isReadyForMerge } from './readiness.ts'
+import { errorText } from './session-host.ts'
 import type { Binding, CallIntent, Epic, Run, Ticket } from './records.ts'
 import type { CommentReceipt, ForgeResolver, PrFacts, RepoPort } from './ports.ts'
 import {
@@ -118,11 +119,6 @@ function reviewCommentText({ sub, verdict, summary, headSha }: {
   ].join('\n')
 }
 
-/** A thrown value's message, read the way the untyped code read `error?.message`. */
-function errorText(error: unknown): string {
-  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return String(error)
-  return String('message' in error ? error.message ?? error : error)
-}
 
 export function createEpicOrchestrator({
   repo, log = () => {}, forgeFor, scheduleEpicRun, scheduleSubRun,

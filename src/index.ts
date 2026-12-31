@@ -37,11 +37,6 @@ function stackText(error: unknown): string {
   return typeof stack === 'string' && stack !== '' ? stack : errorText(error)
 }
 
-/** Whether a host answer is an object this plugin's admin types can read. */
-function isAdminObject(value: unknown): value is AdminCredentialInfo {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 /**
  * The updater, as the admin surface declares it. The plugin's own updater
  * answers the same three verbs with richer result types; the port names only
@@ -80,15 +75,27 @@ export function apply(ctx: PluginContext, config: unknown): void {
   const liveConfig = (config ?? {}) as RuntimeConfigInput
   const runtime = createRuntimeConfig(liveConfig)
 
+  /**
+   * The live service, for the two adapters that are built before it exists.
+   * Their callbacks only ever run once `start()` has assigned it, so asking for
+   * credentials without a service is a programming error: it fails loudly here
+   * rather than answering with an empty credential set that would look like a
+   * misconfigured bot.
+   */
+  const startedService = (): ServiceHandle => {
+    if (service === undefined) throw new Error('workspace-superagent: the service is not running yet')
+    return service
+  }
+
   const ready = (async () => {
     const adapters = new Map<string, ImAdapter>()
     const dingtalk = createDingtalkAdapter({
-      loadCredentials: bot => service?.loadCredentials(bot) ?? {},
+      loadCredentials: bot => startedService().loadCredentials(bot),
       log,
     })
     adapters.set('dingtalk', dingtalk)
     const ilink = createIlinkAdapter({
-      loadCredentials: bot => service?.loadCredentials(bot) ?? {},
+      loadCredentials: bot => startedService().loadCredentials(bot),
       log,
     })
     adapters.set('ilink', ilink)
@@ -136,7 +143,7 @@ export function apply(ctx: PluginContext, config: unknown): void {
     // checked against the remote HEAD, and an npm install against the registry's
     // latest version, periodically; either can be updated from the configuration
     // page. A linked or commit-pinned install is unsupported.
-    const profile = ctx.get('profileContext')
+    const profile = typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined
     if (profile?.dir) {
       const profileDir = profile.dir
       const profileName = profile.name ?? 'web'
@@ -218,8 +225,9 @@ export function apply(ctx: PluginContext, config: unknown): void {
           const credentials = ctx.get('credentials')
           if (!credentials?.describe) return undefined
           try {
-            const info = await credentials.describe(ref)
-            return isAdminObject(info) ? info : undefined
+            // The host owns this shape; the plugin only forwards it to the page,
+            // so whatever `describe` answers is what the page receives.
+            return await credentials.describe(ref) as AdminCredentialInfo | undefined
           } catch { return undefined }
         },
         updater: (): AdminUpdaterPort | undefined => updaterOf(updater),

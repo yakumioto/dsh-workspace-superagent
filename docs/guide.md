@@ -411,14 +411,18 @@ src/host/admin/       操作者 RPC（config、grants、requeue、review）；�
 src/host/update.ts    插件自更新的兼容入口（re-export ./update/index.ts）
 src/host/update/      插件自更新（Git 远程 HEAD / npm registry 版本与 lockfile 比较，dsh plugin update / add）：
                       sources、lockfile、git、registry、describe、command、updater
-src/host/release/     发布任务（release.ts）
+src/host/release/     发布任务；按阶段拆分：index 汇总、state（纯状态机：版本解析/推进、
+                      状态判定）、manager、version-pr、publish、pr-identity、tick（发布定时器）、
+                      notes、shared，src/host/release/release.ts 为兼容再导出
 src/host/store/       存储域（zod）+ 仓库访问
 src/host/im/          IM 契约 + DingTalk Stream 与微信 iLink 适配器
 src/host/forge/       GitHub/Gitea/GitLab/Gitee ForgePort + 轮询事件合成
-src/host/core/        service（唯一装配根）、router/准入、runner、worktrees、session host、prompts、
-                      provenance（CallIntent 匹配）；service 的职责按域拆在
-                      core/grants、core/inbound/{queue,handle,session}、core/tasks、
-                      core/scheduler、core/recovery、core/bindings、core/lifecycle
+src/host/core/        service（唯一装配根，装配契约见 core/assembly.ts）、router/准入、runner/、
+                      worktrees、session host、prompts、provenance（CallIntent 匹配）；
+                      service 的职责按域拆在 core/grants、core/inbound/{queue,handle,session}、
+                      core/tasks、core/scheduler、core/recovery、core/bindings、core/lifecycle，
+                      外加 core/service-{types,ops,surface,state}（对外契约、装配自身的读、
+                      状态快照与工具表面、每个 service 实例一份的共享状态）
 src/host/tools/       插件工具（register 负责注册，handlers 实现 superagent_* 工具）
 src/host/util/        共享辅助函数（duration、host 经 re-export 均取自 src/shared/）
 src/shared/           host 与浏览器 bundle 共用的纯函数（不得 import Node 内置模块）

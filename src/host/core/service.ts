@@ -4,7 +4,7 @@
 // router, the runner and the release/epic orchestrators) and hands each module
 // exactly what it needs.
 //
-// The modules are disjoint closures over the collaborators they are given:
+// The modules are closures over the collaborators they are given:
 //   - `grants.ts`             pairing codes and the durable authorization grants
 //   - `im/commands.ts`        the `/new` and `/release` replies the plugin owns
 //   - `inbound/{queue,handle,session}.ts`  the inbound record, its queue and the
@@ -19,10 +19,13 @@
 //   - `service-ops.ts`        the small reads that belong to the assembly itself
 //   - `service-surface.ts`    the outward status snapshot and the tool surface
 //
-// Cross-module calls go through the `api` object this root fills in once every
-// module exists (each module receives it before its own functions are called),
-// so no module imports another and the import graph stays a tree. `assembly.ts`
-// names that object.
+// Every call *between concerns* goes through the `api` object this root fills in
+// once every module exists (each module receives it before its own functions are
+// called), so no split module calls a sibling's verbs directly. What a module may
+// still import from a sibling is a pure leaf — a constant or a type — never one
+// of its verbs: `inbound/handle.ts` takes `MAX_INBOUND_ATTEMPTS` from
+// `inbound/session.ts`, and a few modules take a collaborator's interface.
+// `assembly.ts` names the `api` object.
 import { createCommandRunner } from '../util/command.ts'
 import { createRepo } from '../store/repo.ts'
 import { superagentDomain } from '../store/domain.ts'
@@ -236,8 +239,9 @@ export async function createService({
   // start them, so concurrency, the Ticket lock and the branch lock apply
   // unchanged (ADR 0036 §7).
   const epicOrchestrator = createEpicOrchestrator({
-    repo: narrow<Parameters<typeof createEpicOrchestrator>[0]['repo']>(repo),
-    log, forgeFor: narrow<Parameters<typeof createEpicOrchestrator>[0]['forgeFor']>(forgeFor), scheduleEpicRun: ops.scheduleEpicRun, scheduleSubRun: ops.scheduleSubRun,
+    // No narrowing here: the Epic orchestrator declares the plain `RepoPort`,
+    // which the concrete store satisfies as it stands.
+    repo, log, forgeFor: narrow<Parameters<typeof createEpicOrchestrator>[0]['forgeFor']>(forgeFor), scheduleEpicRun: ops.scheduleEpicRun, scheduleSubRun: ops.scheduleSubRun,
   })
 
   const router = createRouter({
