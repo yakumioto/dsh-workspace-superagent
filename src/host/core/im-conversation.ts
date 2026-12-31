@@ -1,11 +1,25 @@
-// @ts-nocheck
 // IM conversation identity and title rules. One Workspace x Bot x
 // Conversation owns one long-lived Session (see ADR 0023); the same key
 // serializes its messages and names its durable binding.
 import { formatSessionTitle } from './session-host.ts'
 
+/** The release command an IM message may carry. */
+export type ReleaseCommand = 'confirm' | 'status' | 'cancel' | 'retry'
+
+/**
+ * The fields an IM conversation key is derived from: the identity of an
+ * inbound message. `conversationType` is optional and defaults to `dm`.
+ */
+export interface ImConversationIdentity {
+  workspaceId: string
+  platform: string
+  botId: string
+  conversationType?: 'dm' | 'group' | undefined
+  conversationId: string
+}
+
 /** The exact message that starts a fresh conversation. */
-export function isImReset(text) {
+export function isImReset(text: unknown): boolean {
   return String(text ?? '').trim().toLowerCase() === '/new'
 }
 
@@ -15,7 +29,7 @@ export function isImReset(text) {
  * when the message is not a release command. The command is handled by the
  * plugin itself, not by the conversation Session.
  */
-export function parseReleaseCommand(text) {
+export function parseReleaseCommand(text: unknown): ReleaseCommand | null {
   const raw = String(text ?? '').trim()
   if (!/^\/release$/i.test(raw) && !/^\/release\s+/i.test(raw)) return null
   const rest = raw.replace(/^\/release\s*/i, '').trim().toLowerCase()
@@ -31,12 +45,12 @@ export function parseReleaseCommand(text) {
  * directly (`/new` or `/release`), never a message for the conversation
  * Session. Such a message gets no "received" receipt.
  */
-export function isImCommand(text) {
+export function isImCommand(text: unknown): boolean {
   return isImReset(text) || parseReleaseCommand(text) !== null
 }
 
 /** One conversation's durable identity: workspace, platform, bot, type and id. */
-export function imConversationKey(record) {
+export function imConversationKey(record: ImConversationIdentity): string {
   return [
     record.workspaceId, record.platform, record.botId,
     record.conversationType ?? 'dm', record.conversationId,
@@ -55,7 +69,7 @@ const CONTINUATION_WORDS = new Set([
 ])
 
 /** Whether a message only acknowledges or continues without naming a topic. */
-export function isContinuationMessage(text) {
+export function isContinuationMessage(text: unknown): boolean {
   const segments = String(text ?? '').toLowerCase()
     .split(/[\s，。！？、,.!?;；:：~～…]+/u)
     .filter(Boolean)
@@ -67,7 +81,7 @@ export function isContinuationMessage(text) {
  * without a topic of its own keeps the previous title; there is no short id and
  * no project name.
  */
-export function imSessionTitle(text, previousTitle = null) {
+export function imSessionTitle(text: unknown, previousTitle: string | null = null): string | null {
   if (previousTitle && isContinuationMessage(text)) return previousTitle
   const summary = String(text ?? '').trim()
   if (!summary) return previousTitle ?? null
