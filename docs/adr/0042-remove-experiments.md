@@ -30,7 +30,7 @@ plugin still rests on. But by now they are dead weight in the working tree:
   `docs/research/stage0-host-experiments.md`,
   `docs/research/stage3-git-platforms.md` and
   `docs/design/workspace-superagent-design.md`, and the behaviour those probes
-  justified is now covered by the unit and integration tests under `test/`.
+  justified is now covered by the unit and integration tests under `tests/`.
 - **They cost the reader.** A directory of one-off harnesses next to `lib/`
   suggests an entry point that does not exist, and it is the first place a
   newcomer looks when trying to reproduce a result.

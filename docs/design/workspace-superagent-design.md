@@ -433,7 +433,7 @@ RunRunner：
 
 外部 PR 只读审查；事件去重/乱序、并发锁、重启恢复、回执丢失、失败上限、目录回收。对应 AT-04/06/07/08/10/11/12/13/14/16。
 
-> **状态（2026-12-19）**：**已实现并通过隔离集成验证**。决策见 `docs/adr/0002-stage2-review-and-recovery.md`；证据见 `test/stage2.test.mjs`（当时的 stage-2 harness 用 mock LLM + 假 `gh` + 本地签名 webhook 在隔离 `DSH_HOME` 下跑通；harness 脚本已从版本库移除，见 ADR 0042）：
+> **状态（2026-12-19）**：**已实现并通过隔离集成验证**。决策见 `docs/adr/0002-stage2-review-and-recovery.md`；证据见 `tests/host/stage2.test.mjs`（当时的 stage-2 harness 用 mock LLM + 假 `gh` + 本地签名 webhook 在隔离 `DSH_HOME` 下跑通；harness 脚本已从版本库移除，见 ADR 0042）：
 > - 外部 PR 审查：detached `.worktrees/pr-<n>` 固定待审提交；2026-12-20 起与 work Run 一样以 `danger-full-access` 运行、工具集完整，审查行为由 `prompts.review` 配置文本说明（ADR 0006）。评审 Run 结束时插件依据 Run 报告自动在 PR 上发布一条评审结论评论（被评审 commit、结论、摘要与发现；`superagent_review_comment` CallIntent 去重并抑制回显），不依赖 Worker 自行调用 `superagent_comment`。
 > - 来源判定：已确认的 `superagent_create_pr` CallIntent 回执，**或** PR `headRef` 等于本工作区某个 work Run 的 `branch`（Worker 直接用 `gh pr create` 开 PR 的情形），使 PR Ticket `source.kind='run'`；事件先到、回执未落时标 `provenance-unknown` 挂起而不误开审查；回执到达后归并同一 Ticket；正文 Issue 引用只建上下文链接。
 > - 事件：delivery 重放为 duplicate；ISO 时间戳按同类比较，旧提交的 CI 失败与同 head 的 synchronize 被识别为过时；自身评论按 CallIntent `commentId` 抑制。
@@ -447,7 +447,7 @@ RunRunner：
 
 GitHub、GitLab、Gitea 分别跑核心场景，记录版本、通过项、限制与缺口（AT 全部；AT-15 合并与关闭）。
 
-> **状态（2026-12-19）**：**已实现**。新增 GitLab / Gitea 的 ForgePort（REST API）与 webhook 验签/归一化，按平台路由（`/superagent/github`、`/superagent/gitea`、`/superagent/gitlab`）；`WorkspaceBinding.project` 支持 `forge/host/apiUrl/tokenRef`。证据与限制见 `docs/research/stage3-git-platforms.md` 与 `test/platforms.test.mjs`（当时的 stage-3 harness 脚本已从版本库移除，见 ADR 0042）：
+> **状态（2026-12-19）**：**已实现**。新增 GitLab / Gitea 的 ForgePort（REST API）与 webhook 验签/归一化，按平台路由（`/superagent/github`、`/superagent/gitea`、`/superagent/gitlab`）；`WorkspaceBinding.project` 支持 `forge/host/apiUrl/tokenRef`。证据与限制见 `docs/research/stage3-git-platforms.md` 与 `tests/host/platforms.test.mjs`（当时的 stage-3 harness 脚本已从版本库移除，见 ADR 0042）：
 > - Gitea：本地真实 Gitea 1.22.6 跑通 Issue 标签准入 → Run → Worker 开 PR → 外部 PR 只读审查 → Review 修复 → 人工合并 → 票据更新/目录回收；审查提交拉取 `refs/pull/<n>/head`。**限制**：Gitea 1.22 无 CI 状态 webhook，CI 失败不自动触发修复。
 > - GitLab：本地真实 GitLab CE 17.10.0 跑通同一核心流程（真实 REST 与 Issue/MR/Note Hook，`X-Gitlab-Token` 校验）：标签准入 → Run → MR !1（来源 `run`）→ reviewer note 触发修复 → 外部 MR !2 只读审查 → 未合并关闭保留现场 → 人工合并 → 回收；审查提交拉取 `refs/merge-requests/<n>/head`。另有 REST v4 stub 版 harness 用于离线回归。
 > - GitHub：沿用阶段 1/2（假 `gh` + 本地签名 webhook），本次未回归到真实 API。
@@ -455,7 +455,7 @@ GitHub、GitLab、Gitea 分别跑核心场景，记录版本、通过项、限�
 
 ### 阶段 4 · 主动轮询（取代 webhook）
 
-> **状态（2026-12-19）**：**已实现**。移除入站 webhook 路由与 webhook 密钥字段；插件按 `pollIntervalMs` 主动调用各平台 API（GitHub `gh api`、GitLab REST v4、Gitea REST v1），以快照 diff 产出与原 webhook 相同的事件，事件 id 稳定可去重。首次轮询只记录开放 Issue/PR 基线、不补发旧事件；失败保留游标并退避。决策与端点清单见 `docs/adr/0005-poll-git-platforms.md` 与 `docs/research/polling-git-platforms.md`；测试见 `test/polling.test.mjs` 与 `test/platforms.test.mjs`（各平台 poll 拉取）。Gitea 的 CI 状态改为每次轮询读取 commit status，失败 CI 可触发修复 Run。
+> **状态（2026-12-19）**：**已实现**。移除入站 webhook 路由与 webhook 密钥字段；插件按 `pollIntervalMs` 主动调用各平台 API（GitHub `gh api`、GitLab REST v4、Gitea REST v1），以快照 diff 产出与原 webhook 相同的事件，事件 id 稳定可去重。首次轮询只记录开放 Issue/PR 基线、不补发旧事件；失败保留游标并退避。决策与端点清单见 `docs/adr/0005-poll-git-platforms.md` 与 `docs/research/polling-git-platforms.md`；测试见 `tests/host/polling.test.mjs` 与 `tests/host/platforms.test.mjs`（各平台 poll 拉取）。Gitea 的 CI 状态改为每次轮询读取 commit status，失败 CI 可触发修复 Run。
 
 ### 首版范围之外
 
