@@ -397,7 +397,9 @@ Issues and pull requests are welcome.
 ```
 src/index.ts          plugin entry (apply/inject/Config), surface
 src/config.ts         Config schema
-src/host/admin.ts     operator RPC (config, grants, requeue, review)
+src/host/admin/       operator RPC (config, grants, requeue, review), split by domain:
+                      errors/normalize/status/describe/update/ilink/mutations/resolve,
+                      re-exported by index.ts and by a compatibility src/host/admin.ts
 src/host/update.ts    plugin self-update (Git remote HEAD / npm registry version vs lockfile, dsh plugin update / add)
 src/host/release/     release tasks (release.ts)
 src/host/store/       storage domain (zod) + repo access

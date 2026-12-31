@@ -405,7 +405,9 @@ IM 机器人区块有明确的**移除机器人**按钮（以及绑定开关）�
 ```
 src/index.ts          插件入口（apply/inject/Config）、surface
 src/config.ts         Config schema
-src/host/admin.ts     操作者 RPC（config、grants、requeue、review）
+src/host/admin/       操作者 RPC（config、grants、requeue、review）；按域拆分为
+                      errors/normalize/status/describe/update/ilink/mutations/resolve，
+                      index.ts 汇总，src/host/admin.ts 为兼容再导出
 src/host/update.ts    插件自更新（Git 远程 HEAD / npm registry 版本与 lockfile 比较，dsh plugin update / add）
 src/host/release/     发布任务（release.ts）
 src/host/store/       存储域（zod）+ 仓库访问
