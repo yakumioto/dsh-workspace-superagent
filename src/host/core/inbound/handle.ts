@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Accepting one IM message: authorization, the durable inbound record, the immediate receipt
 // and the terminal states a failed or superseded message ends in.
 import { authPromptText } from '../../im/auth.ts'
@@ -6,16 +5,35 @@ import { authorizationTarget, isAuthorizedByGrants } from '../../im/types.ts'
 import { shortHash } from '../../util/ids.ts'
 import { redact } from '../../util/redact.ts'
 import { MAX_INBOUND_ATTEMPTS } from './session.ts'
+import type { ImInboundMessage } from '../../im/types.ts'
+import type { InboundMessage, OutboxItem } from '../records.ts'
+import type { ReplyOutcome } from '../processed.ts'
+import type { InboundStore } from '../ports.ts'
+import type { AssemblyApi } from '../assembly.ts'
+import type { AdapterLookup } from './session.ts'
 
 /** The immediate receipt sent on receiving an authorized IM message (issue #191). */
 export const IM_RECEIVED_ACK = '已收到，正在交由会话中处理。'
 
 /** What the assembly root hands this module. */
 export interface InboundHandleDeps {
-  adapters: any
-  log: any
-  repo: any
-  api: any
+  adapters: AdapterLookup
+  log: (message: string) => void
+  repo: InboundStore
+  api: Pick<AssemblyApi,
+    'acknowledgedEligible' | 'dispatchInbound' | 'failInbound' | 'issueAuthCode'
+    | 'markInboundDead' | 'markInboundInterrupted' | 'markInboundReplied'>
+}
+
+/** The reply verbs one inbound module exposes (see `assembly.ts`). */
+export interface InboundHandle {
+  ackInbound(record: InboundMessage): Promise<void>
+  failInbound(record: InboundMessage, reason: string): Promise<void>
+  handleInbound(message: ImInboundMessage): Promise<void>
+  markInboundDead(record: InboundMessage, reason: string): Promise<void>
+  markInboundInterrupted(key: string, reason: string): Promise<void>
+  markInboundReplied(inboundKey: string, record: InboundMessage): Promise<void>
+  sendReply(inboundKey: string, text: string, options?: { scope?: string }): Promise<ReplyOutcome>
 }
 
 export function createInboundHandle({ adapters, log, repo, api }: InboundHandleDeps) {
