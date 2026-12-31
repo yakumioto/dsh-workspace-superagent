@@ -1,24 +1,137 @@
-// @ts-nocheck
 // Config to durable bindings: the operator's workspace rows become the bindings, bots and
 // policies the rest of the service reads.
 import { normalizeHost } from '../util/host.ts'
 import { normalizeProxy } from '../util/proxy.ts'
 import { redact } from '../util/redact.ts'
+import { errorText } from './session-host.ts'
+import type { ForgePort } from '../forge/index.ts'
+import type { ImAdapter } from '../im/types.ts'
+import type { Binding, BotBinding, ImConversation } from './records.ts'
+import type { PolicyOverride, RuntimeConfig } from './runtime-config.ts'
+import type { ServiceState } from './service-state.ts'
+import type { WorkspaceProxy } from './worktrees.ts'
+import type { AssemblyApi } from './assembly.ts'
 
 /** What the assembly root hands this module. */
 export interface BindingsDeps {
-  adapters: any
-  ctx: any
-  forge: any
-  log: any
-  repo: any
-  runtime: any
-  state: any
-  api: any
+  /** The IM adapters of this process, keyed by platform. */
+  adapters: AdapterLookup
+  ctx: BindingsContext
+  forge: ForgePort
+  log: (message: string) => void
+  repo: BindingsStore
+  runtime: Pick<RuntimeConfig, 'policyFor' | 'workspaces'>
+  state: Pick<ServiceState, 'imByBot'>
+  api: Pick<AssemblyApi, 'purgeAuthorization'>
 }
 
-export function createBindings({ adapters, ctx, forge, log, repo, runtime, state, api }: BindingsDeps) {
-  const firstText = (...values) => {
+/**
+ * The adapters a bot is served by: a platform with no adapter installed answers
+ * `undefined`, and `stopBot` then has nothing to stop. `undefined` is accepted
+ * because `stop()` looks an adapter up by the platform of a bot record that may
+ * be gone, which a `Map` answers with `undefined` rather than throwing.
+ */
+export interface AdapterLookup {
+  get(platform: string | undefined): ImAdapter | undefined
+}
+
+/**
+ * The host Context this module reads. A configured workspace path may not be
+ * registered with the host yet, so `create` is what makes the Workspace this
+ * module's bindings are keyed by.
+ *
+ * The assembly root hands this module its Context narrowed to the one service
+ * verb below: `workspaceRegistry` is a host service carrying far more than the
+ * plugin needs, and `util/workspace-path.ts` names only its read side for the
+ * configuration page, so the write this module makes is declared here rather
+ * than repeated in a shared port (`ports.ts` stays the place for what several
+ * modules call).
+ */
+export interface BindingsContext {
+  workspaceRegistry: WorkspaceRegistration
+}
+
+/** The one workspace-registry verb this module calls. */
+export interface WorkspaceRegistration {
+  create(path: string): Promise<{ id: string | number }>
+}
+
+/**
+ * The storage this module writes: the bindings and bots the config rows become,
+ * plus the conversation bindings a removed bot leaves behind.
+ */
+export interface BindingsStore {
+  bindings: {
+    put(key: string, value: Binding): Promise<void>
+  }
+  bots: {
+    entries(): IterableIterator<[string, BotBinding]>
+    put(key: string, value: BotBinding): Promise<void>
+    delete(key: string): Promise<boolean>
+  }
+  imConversations: {
+    delete(key: string): Promise<boolean>
+  }
+  bindingOf(workspaceId: string): Binding | undefined
+  allBindings(): Binding[]
+  botsOfWorkspace(workspaceId: string): BotBinding[]
+  imConversationsOfBot(workspaceId: string, platform: string, botId: string): ImConversation[]
+}
+
+/**
+ * One config row as this module reads it. `RuntimeConfig.workspaces()` answers
+ * the runtime vocabulary (`WorkspaceRow`), whose fields are `unknown` because a
+ * hand-written config may carry anything; `src/config.ts` is what types these
+ * binding fields (a required `workspacePath` and `repository`, string lists for
+ * the labels, a string for each directory) and the admin normalizer is what
+ * writes them, so the row is read through the shape the schema guarantees.
+ */
+export interface BindingRow extends PolicyOverride {
+  workspacePath: string
+  repository: string
+  forge?: string
+  host?: string
+  apiUrl?: string
+  tokenRef?: string
+  triggerLabels?: string[]
+  allowedIdentities?: string[]
+  worktreeDir?: string
+  baseBranch?: string
+  ghCommand?: string
+  proxy?: unknown
+  bot?: BindingRowBot
+}
+
+/** The bot half of one config row, as `src/config.ts` declares it. */
+export interface BindingRowBot {
+  botId?: string
+  platform?: string
+  clientId?: string
+  clientSecret?: string
+  clientIdRef?: string
+  clientSecretRef?: string
+  enabled?: boolean
+}
+
+/**
+ * The policy a binding stores. It is the schema's policy plus the row's
+ * `proxy`, which the schema deliberately does not name (see `WorktreeBinding` in
+ * `worktrees.ts`, which declares the same extra field at the read side, and
+ * `admin/normalize.ts`, which writes it on the config row).
+ */
+export type BindingPolicyRecord = Binding['policy'] & { proxy?: WorkspaceProxy }
+
+/** The binding verbs the service exposes to the root, the lifecycle and the tools. */
+export interface Bindings {
+  firstText(...values: unknown[]): string
+  policyForRow(row: BindingRow): BindingPolicyRecord
+  syncBindings(): Promise<void>
+  stopBot(bot: BotBinding): Promise<void>
+  forgetBotConversations(bot: BotBinding): Promise<void>
+}
+
+export function createBindings({ adapters, ctx, forge, log, repo, runtime, state, api }: BindingsDeps): Bindings {
+  const firstText = (...values: unknown[]): string => {
     for (const value of values) {
       if (typeof value === 'string' && value.trim() !== '') return value.trim()
     }
@@ -31,12 +144,12 @@ export function createBindings({ adapters, ctx, forge, log, repo, runtime, state
    * workspace, plus the row's binding fields that the runtime reads from the
    * policy (`worktreeDir`, `baseBranch`, `ghCommand`, `proxy`).
    */
-  function policyForRow(row) {
-    let proxy
+  function policyForRow(row: BindingRow): BindingPolicyRecord {
+    let proxy: WorkspaceProxy | undefined
     try {
       proxy = normalizeProxy(row.proxy)
     } catch (error) {
-      log(`workspace ${row.workspacePath}: ignoring invalid proxy: ${redact(String(error?.message ?? error))}`)
+      log(`workspace ${row.workspacePath}: ignoring invalid proxy: ${redact(errorText(error))}`)
     }
     return {
       triggerLabels: row.triggerLabels ?? [],
@@ -49,33 +162,35 @@ export function createBindings({ adapters, ctx, forge, log, repo, runtime, state
     }
   }
 
-  async function syncBindings() {
+  async function syncBindings(): Promise<void> {
     // The config rows are the operator's source of truth: a binding that is
     // no longer configured is disabled (kept for its tickets and history,
     // never dispatched, never started). A bot that is no longer configured is
     // deleted, together with its workspace's authorization grants and codes;
     // a renamed bot replaces the old record and keeps them.
-    const configuredWorkspaces = new Set()
-    const wantedBots = new Map() // workspaceId -> bot
-    const seenBotKeys = new Map() // platform|botId -> workspaceId
-    for (const row of runtime.workspaces()) {
+    const configuredWorkspaces = new Set<string>()
+    const wantedBots = new Map<string, BotBinding>() // workspaceId -> bot
+    const seenBotKeys = new Map<string, string>() // platform|botId -> workspaceId
+    // `WorkspaceRow` types every field beyond the runtime vocabulary as
+    // `unknown`; the config schema is what types the binding fields.
+    for (const row of runtime.workspaces() as readonly BindingRow[]) {
       const ws = await ctx.workspaceRegistry.create(row.workspacePath)
       const workspaceId = String(ws.id)
       const existing = repo.bindingOf(workspaceId)
       const policy = policyForRow(row)
-      const forgeName = row.forge ?? 'github'
+      const forgeName = (row.forge ?? 'github') as Binding['project']['forge']
       const rawHost = row.host || (forgeName === 'github' ? 'github.com' : forgeName === 'gitlab' ? 'gitlab.com' : '')
       const host = normalizeHost(rawHost)
       if (host === null) throw new Error(`workspace ${row.workspacePath}: invalid host "${rawHost}" (use host[:port][/path] with an optional http:// or https:// scheme)`)
       if (!host) throw new Error(`workspace ${row.workspacePath}: forge "${forgeName}" requires a host (e.g. git.example.com)`)
-      const project = {
+      const project: Binding['project'] = {
         forge: forgeName,
         host,
         repository: row.repository,
         ...(row.apiUrl ? { apiUrl: row.apiUrl } : {}),
         ...(row.tokenRef ? { tokenRef: row.tokenRef } : {}),
       }
-      const binding = {
+      const binding: Binding = {
         workspaceId,
         workspacePath: row.workspacePath,
         project,
@@ -86,7 +201,7 @@ export function createBindings({ adapters, ctx, forge, log, repo, runtime, state
       await repo.bindings.put(workspaceId, binding)
       configuredWorkspaces.add(workspaceId)
       if (row.bot && row.bot.botId) {
-        const bot = {
+        const bot: BotBinding = {
           botId: row.bot.botId,
           platform: row.bot.platform ?? 'dingtalk',
           workspaceId,
@@ -143,12 +258,12 @@ export function createBindings({ adapters, ctx, forge, log, repo, runtime, state
     }
   }
 
-  async function stopBot(bot) {
+  async function stopBot(bot: BotBinding): Promise<void> {
     try { await adapters.get(bot.platform)?.stop(bot.botId) } catch {}
   }
 
   /** A removed or renamed bot no longer protects its old conversation Sessions from auto-archive. */
-  async function forgetBotConversations(bot) {
+  async function forgetBotConversations(bot: BotBinding): Promise<void> {
     for (const item of repo.imConversationsOfBot(bot.workspaceId, bot.platform, bot.botId)) {
       await repo.imConversations.delete(item.conversationKey)
     }

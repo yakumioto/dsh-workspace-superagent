@@ -1,29 +1,77 @@
-// @ts-nocheck
 // The IM commands the plugin answers itself, without involving the conversation Session:
 // `/new` resets the conversation binding, `/release` drives the release task.
 import { imConversationKey } from '../core/im-conversation.ts'
+import { errorText } from '../core/session-host.ts'
 import { redact } from '../util/redact.ts'
+import type { ReleaseCommand } from '../core/im-conversation.ts'
+import type { ReplyOutcome } from '../core/processed.ts'
+import type { ReleaseManager } from '../release/manager.ts'
+import type { ReleaseReply, ReleaseTaskSummary } from '../release/shared.ts'
+import type { Binding, ImConversation, InboundMessage, ReleaseTask } from '../core/records.ts'
+import type { AssemblyApi, InboundRecord } from '../core/assembly.ts'
 
 /** The reset command's reply; the next message starts a fresh Session. */
 export const IM_RESET_REPLY = '已开启新对话，下一条消息将在一个全新的会话中处理。'
 
-/** What the assembly root hands this module. */
-export interface ImCommandsDeps {
-  log: any
-  releases: any
-  repo: any
-  api: any
+/**
+ * What one release command produced: the manager's own reply, or the status
+ * read the `/release status` command answers with instead of an action.
+ */
+export type ReleaseCommandResult = ReleaseReply | { ok: true, task: ReleaseTaskSummary | null }
+
+/**
+ * The task facts a reply text quotes back: the manager's summary in every case,
+ * and the whole stored record when the command reports one.
+ */
+type ReplyTask = Partial<ReleaseTaskSummary> & Partial<ReleaseTask>
+
+/**
+ * The reply one command writes back, narrowed to the two facts the command
+ * reads: whether it was confirmed (`ok`) and, for a duplicate, whether the
+ * message went out this time.
+ */
+export type DeliveryOutcome = Pick<ReplyOutcome, 'ok' | 'status' | 'error' | 'duplicate'>
+
+/**
+ * The storage this module reads and writes: the inbound message it answers and
+ * the conversation binding `/new` drops.
+ */
+export interface ImCommandStore {
+  inbound: {
+    get(key: string): InboundMessage | undefined
+    put(key: string, value: InboundMessage): Promise<void>
+  }
+  imConversations: {
+    get(key: string): ImConversation | undefined
+    delete(key: string): Promise<boolean>
+  }
 }
 
-export function createImCommands({ log, releases, repo, api }: ImCommandsDeps) {
+/** What the assembly root hands this module. */
+export interface ImCommandsDeps {
+  log: (message: string) => void
+  releases: ReleaseManager
+  repo: ImCommandStore
+  api: Pick<AssemblyApi, 'sendReply' | 'failInbound' | 'scheduleReleaseTick'>
+}
+
+/** The IM command verbs the service exposes to inbound dispatch. */
+export interface ImCommands {
+  IM_RESET_REPLY: string
+  resetImConversation(record: InboundRecord): Promise<null>
+  releaseReplyText(action: ReleaseCommand, result: ReleaseCommandResult | null | undefined): string
+  handleReleaseCommand(record: InboundRecord, binding: Binding, action: ReleaseCommand): Promise<null>
+}
+
+export function createImCommands({ log, releases, repo, api }: ImCommandsDeps): ImCommands {
   /** `/new`: drop the conversation binding and reply; the next message starts fresh. */
-  async function resetImConversation(record) {
+  async function resetImConversation(record: InboundRecord): Promise<null> {
     const current = repo.inbound.get(record.key)
     if (!current || current.state !== 'pending') return null
-    const dispatched = { ...current, state: 'dispatched', attempts: (current.attempts ?? 0) + 1 }
+    const dispatched: InboundMessage = { ...current, state: 'dispatched', attempts: (current.attempts ?? 0) + 1 }
     await repo.inbound.put(record.key, dispatched)
     try {
-      const result = await api.sendReply(record.key, IM_RESET_REPLY)
+      const result: DeliveryOutcome = await api.sendReply(record.key, IM_RESET_REPLY)
       if (!result.ok || (result.duplicate && result.status !== 'sent')) {
         // Only a confirmed reply drops the old binding: a failed confirmation
         // is retried (sendReply is idempotent per inboundKey), not lost.
@@ -31,7 +79,7 @@ export function createImCommands({ log, releases, repo, api }: ImCommandsDeps) {
         return null
       }
     } catch (error) {
-      await api.failInbound(dispatched, `reset reply failed: ${String(error?.message ?? error)}`)
+      await api.failInbound(dispatched, `reset reply failed: ${errorText(error)}`)
       return null
     }
     const conversationKey = imConversationKey(record)
@@ -40,7 +88,7 @@ export function createImCommands({ log, releases, repo, api }: ImCommandsDeps) {
   }
 
   /** The reply text for one release command outcome. */
-  function releaseReplyText(action, result) {
+  function releaseReplyText(action: ReleaseCommand, result: ReleaseCommandResult | null | undefined): string {
     if (action === 'status') {
       const task = result?.task
       if (!task) return '当前没有发布任务。'
@@ -64,7 +112,10 @@ export function createImCommands({ log, releases, repo, api }: ImCommandsDeps) {
       if (result?.error) return `发布操作失败：${result.error}`
       return '发布操作未完成。'
     }
-    const task = result.task ?? result.record ?? {}
+    // The status branch above answers with the summary alone; every other
+    // outcome is the manager's own reply, which may carry the whole record.
+    const reply = result as ReleaseReply
+    const task: ReplyTask = reply.task ?? reply.record ?? {}
     if (action === 'confirm') return `已确认发布 ${task.targetTag}（从 ${task.currentVersion} 计算为 ${task.targetVersion}），正在准备版本 PR（分支 ${task.versionPrBranch}）。人工合并版本 PR 且校验通过后由插件打 tag 并创建 Release。`
     if (action === 'cancel') return `已取消发布任务 ${task.taskId}。`
     if (action === 'retry') return task.state === 'paused'
@@ -79,12 +130,12 @@ export function createImCommands({ log, releases, repo, api }: ImCommandsDeps) {
    * cancel or retry the project's release task. Handled by the plugin itself
    * and answered directly; the conversation Session is not involved.
    */
-  async function handleReleaseCommand(record, binding, action) {
+  async function handleReleaseCommand(record: InboundRecord, binding: Binding, action: ReleaseCommand): Promise<null> {
     const current = repo.inbound.get(record.key)
     if (!current || current.state !== 'pending') return null
-    const dispatched = { ...current, state: 'dispatched', attempts: (current.attempts ?? 0) + 1 }
+    const dispatched: InboundMessage = { ...current, state: 'dispatched', attempts: (current.attempts ?? 0) + 1 }
     await repo.inbound.put(record.key, dispatched)
-    let result
+    let result: ReleaseCommandResult
     try {
       if (action === 'confirm') result = await releases.request(binding)
       else if (action === 'status') result = { ok: true, task: releases.status(binding) }
@@ -92,17 +143,17 @@ export function createImCommands({ log, releases, repo, api }: ImCommandsDeps) {
       else result = await releases.retry(binding)
       if (result?.ok && action !== 'status') api.scheduleReleaseTick()
     } catch (error) {
-      log(`release command ${action} failed: ${redact(String(error?.message ?? error))}`)
-      result = { ok: false, error: redact(String(error?.message ?? error)) }
+      log(`release command ${action} failed: ${redact(errorText(error))}`)
+      result = { ok: false, error: redact(errorText(error)) }
     }
     try {
-      const reply = await api.sendReply(record.key, releaseReplyText(action, result))
+      const reply: DeliveryOutcome = await api.sendReply(record.key, releaseReplyText(action, result))
       if (!reply.ok || (reply.duplicate && reply.status !== 'sent')) {
         await api.failInbound(dispatched, `release reply failed: ${reply.error ?? reply.status ?? 'unknown error'}`)
         return null
       }
     } catch (error) {
-      await api.failInbound(dispatched, `release reply failed: ${String(error?.message ?? error)}`)
+      await api.failInbound(dispatched, `release reply failed: ${errorText(error)}`)
       return null
     }
     return null

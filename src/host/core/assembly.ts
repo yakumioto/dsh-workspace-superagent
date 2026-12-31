@@ -19,6 +19,7 @@ import type { ReleaseCommand } from './im-conversation.ts'
 import type { ReleaseReply, ReleaseTaskSummary } from '../release/shared.ts'
 import type { EpicPlanOutcome, EpicReviewOutcome, EpicMergeOutcome, EpicDecision, ScheduledRun, EndedRun, RunEndOutcome } from './epic-service.ts'
 import type { SessionOutcome, SessionLifecycle } from './session-lifecycle.ts'
+import type { PrCreation, PushOutcome } from './runner/types.ts'
 import type { WorkspaceRow } from './runtime-config.ts'
 import type { ImCredentials } from '../im/types.ts'
 
@@ -87,8 +88,10 @@ export interface AssemblyApi {
   toolUpdateIssue(args: ToolArgs, exec: ToolExec): Promise<Record<string, unknown>>
   toolGetTicket(number: unknown, objectType: unknown, exec: ToolExec): Promise<Record<string, unknown>>
   toolReport(args: ToolArgs, exec: ToolExec): Promise<Record<string, unknown>>
-  toolPush(exec: ToolExec): Promise<Record<string, unknown>>
-  toolCreatePr(args: ToolArgs, exec: ToolExec): Promise<Record<string, unknown>>
+  /** Push the worker branch and answer the commit it reached. */
+  toolPush(exec: ToolExec): Promise<PushOutcome>
+  /** Open the worker's pull request through the creation ledger. */
+  toolCreatePr(args: ToolArgs, exec: ToolExec): Promise<PrCreation>
   toolComment(args: ToolArgs, exec: ToolExec): Promise<CommentReceipt | Record<string, unknown>>
   toolEpicPlan(args: ToolArgs, exec: ToolExec): Promise<EpicPlanOutcome>
   toolEpicReview(args: ToolArgs, exec: ToolExec): Promise<EpicReviewOutcome>
@@ -307,6 +310,7 @@ export type {
   CommentReceipt, ForgeComment, ForgeReview, ForgeObject, MergeReceipt, PrFacts,
   HandleResult, ReplyOutcome, RouterEvent, RouterResult,
   EndedRun, EpicDecision, EpicMergeOutcome, EpicPlanOutcome, EpicReviewOutcome, RunEndOutcome,
+  PrCreation, PushOutcome,
   ReleaseReply, ReleaseTaskSummary, ServiceFlags, ServiceState, SessionLifecycle, SessionOutcome,
   WorkspaceRow,
 }

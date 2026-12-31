@@ -10,6 +10,7 @@ import type { HostContext } from './core/ports.ts'
 import type { WorkspaceRegistry } from './util/workspace-path.ts'
 import type { StorageDomain } from './store/repo.ts'
 import type { ConfigEditorPort, CredentialServicePort, HmrPort, ProfileContextPort } from './plugin-services.ts'
+import type { PluginToolsService } from './tools/register.ts'
 
 /** The storage-domain service the plugin opens its domain from. */
 export interface StorageDomainService {
@@ -38,6 +39,13 @@ export interface PluginContext extends HostContext {
   agents: { list?(): unknown[] }
   workspaceRegistry?: WorkspaceRegistry
   agentPresets: AgentPresetListService
+  /**
+   * The host's tool registry service, as `registerTools` reads it: it includes
+   * one tool source and hands back the disposer that drops it. A Cordis Context
+   * always has it, so it is required here; only a unit-test stub omits it, and
+   * no test applies this entry point.
+   */
+  tools: PluginToolsService
   /**
    * The members below are required, not optional as in `HostContext`: a Cordis
    * Context always has them, and only a unit-test stub can omit them.

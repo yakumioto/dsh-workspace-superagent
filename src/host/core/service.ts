@@ -294,7 +294,10 @@ export async function createService({
   // Every collaborator above only holds late-bound callbacks into `api`, so the
   // modules can be built now and the object filled in afterwards; nothing here
   // runs before `start()`.
-  const bindings = createBindings({ adapters, ctx, forge, log, repo, runtime, state, api })
+  const bindings = createBindings({
+    adapters, ctx: narrow<Parameters<typeof createBindings>[0]['ctx']>(ctx),
+    forge, log, repo, runtime, state, api,
+  })
   const grants = createGrants({ repo })
   const commands = createImCommands({ log, releases, repo, api })
   const inboundQueue = createInboundQueue({ log, repo, state, flags, api })
@@ -308,13 +311,14 @@ export async function createService({
   })
   const releaseTick = createReleaseTick({ log, releases, repo, router, sessions, state, flags, api })
   const handlers = createToolHandlers({
-    ctx, epicOrchestrator, forgeFor, log, releases, repo, router, runner, sessions, flags, api,
+    ctx: narrow<Parameters<typeof createToolHandlers>[0]['ctx']>(ctx), epicOrchestrator, forgeFor, log, releases, repo, router, runner, sessions, flags, api,
   })
   const recovery = createRecovery({
     adapters, ctx, epicOrchestrator, forgeFor, host, log, repo, router, runner, sessions, worktrees, flags, api,
   })
   const lifecycle = createLifecycle({
-    adapters, clearIntervalFn, domain, log, poller, readiness, repo, runner, runtime,
+    adapters, clearIntervalFn, domain: narrow<Parameters<typeof createLifecycle>[0]['domain']>(domain),
+    log, poller, readiness, repo, runner, runtime,
     sessionArchive, sessions, setIntervalFn, state, flags, api,
   })
 

@@ -1,30 +1,104 @@
-// @ts-nocheck
 // The service lifecycle: start, stop and the config-driven timers, including the drain that
 // must finish before the storage domain closes (ADR 0037).
 import { CANCEL_CAUSE } from './cancel-cause.ts'
 import { sameValue } from './runtime-config.ts'
 import { redact } from '../util/redact.ts'
+import { errorText } from './session-host.ts'
+import type { AssemblyApi } from './assembly.ts'
+import type { AdapterLookup } from './bindings.ts'
+import type { EventPoller } from './poller.ts'
+import type { ReadinessWatcher } from './processed.ts'
+import type { Binding, BotBinding, Run } from './records.ts'
+import type { RuntimeConfig, WorkspaceRow } from './runtime-config.ts'
+import type { Runner } from './runner/types.ts'
+import type { SessionArchive } from './session-archive.ts'
+import type { SessionRegistry } from './session-registry.ts'
+import type { ServiceFlags, ServiceState, TimerHandle } from './service-state.ts'
+import type { StorageDomain } from '../store/repo.ts'
 
 /** What the assembly root hands this module. */
 export interface LifecycleDeps {
-  adapters: any
-  clearIntervalFn: any
-  domain: any
-  log: any
-  poller: any
-  readiness: any
-  repo: any
-  runner: any
-  runtime: any
-  sessionArchive: any
-  sessions: any
-  setIntervalFn: any
-  state: any
-  flags: any
-  api: any
+  /** The IM adapters of this process, keyed by platform. */
+  adapters: AdapterLookup
+  clearIntervalFn: ServiceClearInterval
+  /** The opened storage domain `stop()` closes last, after every drain. */
+  domain: ClosableStorageDomain
+  log: (message: string) => void
+  poller: Pick<EventPoller, 'poll' | 'stop'>
+  readiness: Pick<ReadinessWatcher, 'poll' | 'stop'>
+  repo: LifecycleStore
+  runner: Pick<Runner, 'beginShutdown'>
+  runtime: Pick<RuntimeConfig, 'pollIntervalMs' | 'readinessPollMs' | 'workspaces'>
+  sessionArchive: Pick<SessionArchive, 'stop' | 'sync'>
+  sessions: SessionRegistry
+  setIntervalFn: ServiceSetInterval
+  state: ServiceState
+  flags: ServiceFlags
+  api: Pick<
+    AssemblyApi,
+    | 'deliverFinishedTasks'
+    | 'drainBackgroundTasks'
+    | 'handleInbound'
+    | 'policyForRow'
+    | 'pump'
+    | 'recoverInterrupted'
+    | 'replayPendingInbound'
+    | 'resumeInterruptedByShutdown'
+    | 'resumeTasksAfterShutdown'
+    | 'retryOutbox'
+    | 'runInBackground'
+    | 'scheduleReclaim'
+    | 'syncBindings'
+    | 'tickEpics'
+    | 'tickReleases'
+  >
 }
 
-export function createLifecycle({ adapters, clearIntervalFn, domain, log, poller, readiness, repo, runner, runtime, sessionArchive, sessions, setIntervalFn, state, flags, api }: LifecycleDeps) {
+/** The clock seam a test injects in place of `setInterval`/`clearInterval`. */
+export type ServiceSetInterval = (callback: () => void, ms: number) => TimerHandle
+export type ServiceClearInterval = (handle: TimerHandle) => void
+
+/**
+ * The storage this module touches: the bindings and bots the timers walk, and
+ * the Runs `stop()` marks as interrupted by the planned stop.
+ */
+export interface LifecycleStore {
+  bindings: {
+    put(key: string, value: Binding): Promise<void>
+  }
+  runs: {
+    put(key: string, value: Run): Promise<void>
+  }
+  bots: {
+    entries(): IterableIterator<[string, BotBinding]>
+  }
+  allBindings(): Binding[]
+  botOf(botId: string): BotBinding | undefined
+  queuedRuns(workspaceId: string): Run[]
+  runOf(runId: string): Run | undefined
+}
+
+/** The lifecycle verbs the service exposes to the root and the event listeners. */
+export interface Lifecycle {
+  applyRuntimeConfig(): Promise<void>
+  refreshBindingPolicies(): Promise<void>
+  schedulePollTimers(): { readinessPollMs: number, pollIntervalMs: number, releasePollMs: number }
+  start(): Promise<void>
+  stop(): Promise<void>
+}
+
+/**
+ * The storage domain as this module releases it. `StorageDomain` in
+ * `store/repo.ts` names only the tables a reader opens, while the host's opened
+ * domain also closes; `stop()` is the one place that close happens, so the verb
+ * is declared here instead of widening that read-only view for every reader.
+ */
+export type ClosableStorageDomain = StorageDomain & { close(): Promise<void> }
+
+export function createLifecycle({
+  adapters, clearIntervalFn, domain, log, poller, readiness, repo, runner, runtime,
+  sessionArchive, sessions, setIntervalFn, state, flags, api,
+}: LifecycleDeps): Lifecycle {
   /**
    * Recreate the three config-driven timers from the current intervals.
    *
@@ -33,7 +107,7 @@ export function createLifecycle({ adapters, clearIntervalFn, domain, log, poller
    * fixed-rate retry timer and the release timer are not config-driven and stay
    * untouched.
    */
-  function schedulePollTimers() {
+  function schedulePollTimers(): { readinessPollMs: number, pollIntervalMs: number, releasePollMs: number } {
     const readinessPollMs = runtime.readinessPollMs()
     if (state.readinessTimer) { clearIntervalFn(state.readinessTimer); state.readinessTimer = null }
     if (readinessPollMs > 0) {
@@ -66,8 +140,8 @@ export function createLifecycle({ adapters, clearIntervalFn, domain, log, poller
    * Running code reads `binding.policy.X` on its next use, so an in-flight Run
    * is never interrupted and the new value applies to the next decision.
    */
-  async function refreshBindingPolicies() {
-    const rows = new Map()
+  async function refreshBindingPolicies(): Promise<void> {
+    const rows = new Map<string, WorkspaceRow>()
     for (const row of runtime.workspaces()) {
       if (typeof row?.workspacePath === 'string') rows.set(row.workspacePath, row)
     }
@@ -86,7 +160,7 @@ export function createLifecycle({ adapters, clearIntervalFn, domain, log, poller
    * reload nothing, interrupt nothing. The Loader calls this through
    * `loader/volatile-update` when it committed such a save.
    */
-  async function applyRuntimeConfig() {
+  async function applyRuntimeConfig(): Promise<void> {
     await refreshBindingPolicies()
     // Timers only exist once the service started; before that `start()` is what
     // arms them, from the same current values.
@@ -101,12 +175,12 @@ export function createLifecycle({ adapters, clearIntervalFn, domain, log, poller
     }
   }
 
-  async function start() {
+  async function start(): Promise<void> {
     await api.syncBindings()
     await api.recoverInterrupted()
     await api.resumeInterruptedByShutdown()
     await api.resumeTasksAfterShutdown()
-    try { await readiness.poll() } catch (error) { log(`readiness poll failed: ${redact(String(error?.message ?? error))}`) }
+    try { await readiness.poll() } catch (error) { log(`readiness poll failed: ${redact(errorText(error))}`) }
     state.retryTimer = setIntervalFn(() => {
       api.runInBackground('outbox retry', api.retryOutbox)
       api.runInBackground('inbound replay', api.replayPendingInbound)
@@ -149,7 +223,7 @@ export function createLifecycle({ adapters, clearIntervalFn, domain, log, poller
     }
   }
 
-  async function stop() {
+  async function stop(): Promise<void> {
     flags.stopping = true
     flags.started = false
     // No further reload should wait on this stopping instance's idle window.
@@ -193,7 +267,7 @@ export function createLifecycle({ adapters, clearIntervalFn, domain, log, poller
         await repo.runs.put(run.runId, { ...run, interruptedBy: 'shutdown' })
       }
     }
-    const sessionDones = []
+    const sessionDones: Promise<unknown>[] = []
     for (const entry of sessions.values()) {
       if (entry.done) sessionDones.push(entry.done)
       try { entry.agent?.cancel?.(CANCEL_CAUSE.shutdown()) } catch {}
@@ -201,7 +275,7 @@ export function createLifecycle({ adapters, clearIntervalFn, domain, log, poller
     if (state.inFlight.size > 0 || sessionDones.length > 0) {
       await Promise.race([
         Promise.allSettled([...state.inFlight.values(), ...sessionDones]),
-        new Promise(r => setTimeout(r, 5000)),
+        new Promise(resolve => setTimeout(resolve, 5000)),
       ])
     }
     // Session turns end by abandoning, but a round they started can still be

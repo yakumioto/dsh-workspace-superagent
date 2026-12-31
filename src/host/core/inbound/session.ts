@@ -1,14 +1,26 @@
-// @ts-nocheck
 // Answering one inbound message in its conversation's long-lived Session, and replaying (or
 // recovering) the messages a restart left pending.
 import { imConversationKey, imSessionTitle, isImReset, parseReleaseCommand } from '../im-conversation.ts'
-import { SESSION_SOURCE_KIND, idleHostAgent, sessionInUse, sessionIsArchived, sessionIsLive } from '../session-host.ts'
+import {
+  SESSION_SOURCE_KIND, errorText, idleHostAgent, sessionInUse, sessionIsArchived, sessionIsLive,
+} from '../session-host.ts'
 import { DEFAULT_SESSION_TIMEOUT_MS } from '../session-lifecycle.ts'
 import { buildImPrompt } from '../worker-prompt.ts'
 import { newId } from '../../util/ids.ts'
 import { redact } from '../../util/redact.ts'
 import { workspaceDirectory } from '../../util/workspace-path.ts'
 import { SUPERSEDED_REASON } from './queue.ts'
+import type { ImMessage as PromptImMessage, PromptBaseContext } from '../worker-prompt.ts'
+import type { InboundMessage, Binding, ImConversation } from '../records.ts'
+import type { ConversationQueue, ServiceFlags } from '../service-state.ts'
+import type { HostContext } from '../ports.ts'
+import type { RuntimeConfig } from '../runtime-config.ts'
+import type { SessionHost } from '../session-host.ts'
+import type { SessionRegistry } from '../session-registry.ts'
+import type { SessionLifecycle, SessionOutcome, StartSessionOptions } from '../session-lifecycle.ts'
+import type { BaseSnapshotResult, WorktreeBinding } from '../worktrees.ts'
+import type { WorkspaceRegistry } from '../../util/workspace-path.ts'
+import type { AssemblyApi, InboundSessionStart } from '../assembly.ts'
 
 /**
  * How many times one inbound message may be dispatched before it is marked
@@ -16,23 +28,109 @@ import { SUPERSEDED_REASON } from './queue.ts'
  */
 export const MAX_INBOUND_ATTEMPTS = 3
 
-/** What the assembly root hands this module. */
-export interface InboundSessionDeps {
-  ctx: any
-  host: any
-  launcher: any
-  log: any
-  repo: any
-  runtime: any
-  sessions: any
-  worktrees: any
-  flags: any
-  api: any
+/** The one launcher verb this module calls (see `runner/types.ts`). */
+export interface InboundLauncher {
+  start(options: StartSessionOptions): SessionLifecycle
 }
 
-export function createInboundSession({ ctx, host, launcher, log, repo, runtime, sessions, worktrees, flags, api }: InboundSessionDeps) {
+/** What the assembly root hands this module. */
+export interface InboundSessionDeps {
+  ctx: HostContext
+  /**
+   * The Session host. This module never calls it: the launcher owns the host's
+   * handle, and every verb a start needs is the launcher's. It stays in the
+   * bag so the module is handed the same collaborators as its siblings.
+   */
+  host: SessionHost
+  launcher: InboundLauncher
+  log: (message: string) => void
+  repo: InboundSessionStore
+  runtime: Pick<RuntimeConfig, 'prompts'>
+  sessions: SessionRegistry
+  worktrees: InboundWorktrees
+  flags: ServiceFlags
+  api: Pick<AssemblyApi,
+    'ackInbound' | 'acknowledgedEligible' | 'dispatchInbound' | 'failInbound' | 'handleReleaseCommand'
+    | 'markInboundDead' | 'markInboundInterrupted' | 'resetImConversation' | 'scheduleReclaim'>
+}
+
+/**
+ * The `workspaceRegistry` service as this module reads it: the narrowed
+ * registry's own `list`/`environments` (`util/workspace-path.ts`) plus the
+ * per-Workspace record lookup it answers here.
+ */
+export interface InboundWorkspaceRegistry extends WorkspaceRegistry {
+  get?(workspaceId: string): InboundWorkspaceRecord | undefined
+}
+
+/** One registered Workspace record, in whichever shape the host exposes it. */
+export interface InboundWorkspaceRecord {
+  id?: unknown
+  path?: unknown
+  title?: unknown
+  defaultEnvironmentId?: unknown
+}
+
+/**
+ * The storage this module reads and writes: the inbound records it answers,
+ * the per-conversation Session binding, and the listings the replay and the
+ * startup recovery scan.
+ */
+export interface InboundSessionStore {
+  inbound: {
+    get(key: string): InboundMessage | undefined
+    put(key: string, value: InboundMessage): Promise<void>
+  }
+  imConversations: {
+    get(key: string): ImConversation | undefined
+    put(key: string, value: ImConversation): Promise<void>
+  }
+  pendingInbound(): InboundMessage[]
+  allInbound(): InboundMessage[]
+}
+
+/**
+ * The worktree manager as this module reads it: the base snapshot an IM
+ * Session reads code from, and its release. A `WorktreeManager` over stored
+ * bindings satisfies it.
+ */
+export interface InboundWorktrees {
+  ensureBaseSnapshot(
+    binding: WorktreeBinding,
+    options?: { throttleMs?: number, holder?: string | null },
+  ): Promise<BaseSnapshotResult>
+  releaseSnapshot(workspaceId: string, holder: string | null | undefined): void
+}
+
+/** The Session verbs this module exposes to the queue and to startup. */
+export interface InboundSession {
+  readonly MAX_INBOUND_ATTEMPTS: number
+  bindImConversation(record: InboundMessage, sessionId: string, title?: string | null): Promise<void>
+  recoverOrphanedInbound(): Promise<void>
+  replayPendingInbound(): Promise<void>
+  startInboundSession(
+    record: InboundMessage,
+    binding: Binding,
+    active?: ConversationQueue['active'],
+  ): Promise<InboundSessionStart | null>
+}
+
+/**
+ * What one IM prompt is handed as its base facts: the snapshot the Session
+ * reads code from, or the failure that stopped one being taken, either way
+ * with the workspace checkout the Session runs in.
+ */
+type InboundPromptBase =
+  | (BaseSnapshotResult & { workspacePath: string })
+  | { ok: false, baseBranch: string, error: string, workspacePath: string }
+
+export function createInboundSession({
+  ctx, host, launcher, log, repo, runtime, sessions, worktrees, flags, api,
+}: InboundSessionDeps): InboundSession {
   /** Persist which Session currently represents one IM conversation. */
-  async function bindImConversation(record, sessionId, title) {
+  async function bindImConversation(
+    record: InboundMessage, sessionId: string, title?: string | null,
+  ): Promise<void> {
     const conversationKey = imConversationKey(record)
     const existing = repo.imConversations.get(conversationKey)
     if (existing && existing.sessionId === sessionId && existing.title === title) return
@@ -53,7 +151,11 @@ export function createInboundSession({ ctx, host, launcher, log, repo, runtime, 
    * message, then dispose the Agent after the turn. Returns `{ finished }`, a
    * promise that settles when the turn ends and the Session is disposed.
    */
-  async function startInboundSession(record, binding, active = null) {
+  async function startInboundSession(
+    record: InboundMessage,
+    binding: Binding,
+    active: ConversationQueue['active'] = null,
+  ): Promise<InboundSessionStart | null> {
     if (flags.stopping) return null
     const current = repo.inbound.get(record.key)
     if (!current || current.state !== 'pending') return null
@@ -78,7 +180,7 @@ export function createInboundSession({ ctx, host, launcher, log, repo, runtime, 
       return null
     }
     if (active?.superseded) return null
-    const dispatched = { ...current, state: 'dispatched', attempts }
+    const dispatched: InboundMessage = { ...current, state: 'dispatched', attempts }
     await repo.inbound.put(record.key, dispatched)
     if (active?.superseded) {
       // A newer message arrived while this one was being marked dispatched:
@@ -88,33 +190,39 @@ export function createInboundSession({ ctx, host, launcher, log, repo, runtime, 
     }
     let sessionId = bound && !archived ? bound.sessionId : null
     let resuming = Boolean(sessionId)
-    if (archived) log(`inbound ${record.key}: conversation session ${bound.sessionId} is archived; starting a new one`)
-    const workspacePath = workspaceDirectory(ctx.get('workspaceRegistry'), ctx.get('workspaceRegistry')?.get?.(binding.workspaceId)) ?? binding.workspacePath
+    if (archived) log(`inbound ${record.key}: conversation session ${bound?.sessionId} is archived; starting a new one`)
+    // `HostContext.get` answers `unknown`; the registry is read through the
+    // same narrow shape the Session modules narrow their host services to.
+    const workspaceRegistry = ctx.get?.('workspaceRegistry') as InboundWorkspaceRegistry | undefined
+    const workspacePath = workspaceDirectory(workspaceRegistry, workspaceRegistry?.get?.(binding.workspaceId)) ?? binding.workspacePath
     const holder = record.key
-    let prompt
+    let prompt: string
     try {
       // A plugin-internal task result reads no code: it needs no base snapshot.
-      let base = null
+      let base: InboundPromptBase | null = null
       if (!record.synthetic) {
         try {
           base = { ...(await worktrees.ensureBaseSnapshot(binding, { holder })), workspacePath }
         } catch (error) {
-          const message = redact(String(error?.message ?? error))
+          const message = redact(errorText(error))
           log(`inbound ${record.key}: base sync failed: ${message}`)
           base = { ok: false, baseBranch: binding.policy.baseBranch, error: message, workspacePath }
         }
       }
-      prompt = buildImPrompt({
+      const imMessage: PromptImMessage = {
         platform: record.platform,
         conversation: { id: record.conversationId, type: record.conversationType ?? 'dm' },
         sender: { platformUserId: record.senderId, displayName: record.senderDisplayName },
         text: record.text, ref: record.key,
-      }, runtime.prompts(), {
-        base,
+      }
+      // The prompt's base block reads only the facts above; a base snapshot's
+      // own nullable commit/path are not part of that view (`worker-prompt.ts`).
+      prompt = buildImPrompt(imMessage, runtime.prompts(), {
+        base: base as PromptBaseContext | null,
       })
     } catch (error) {
       worktrees.releaseSnapshot(binding.workspaceId, holder)
-      await api.failInbound(dispatched, `deliver failed: ${String(error?.message ?? error)}`)
+      await api.failInbound(dispatched, `deliver failed: ${errorText(error)}`)
       return null
     }
     const previousTitle = bound?.title ?? null
@@ -126,7 +234,7 @@ export function createInboundSession({ ctx, host, launcher, log, repo, runtime, 
       worktrees.releaseSnapshot(binding.workspaceId, holder)
       return null
     }
-    const launch = (id, resume) => launcher.start({
+    const launch = (id: string, resume: boolean): SessionLifecycle => launcher.start({
       sessionId: id,
       resume,
       adoptedAgent: id === adoptedAgent?.id ? adoptedAgent : undefined,
@@ -155,7 +263,7 @@ export function createInboundSession({ ctx, host, launcher, log, repo, runtime, 
           else if (kind === 'disposed') await api.failInbound(latest, 'session disposed before a reply')
           else await api.markInboundDead(latest, 'turn ended without superagent_reply')
         } catch (error) {
-          log(`inbound ${record.key}: settle failed: ${redact(String(error?.message ?? error))}`)
+          log(`inbound ${record.key}: settle failed: ${redact(errorText(error))}`)
         }
       },
     })
@@ -194,7 +302,7 @@ export function createInboundSession({ ctx, host, launcher, log, repo, runtime, 
     // A newer message that arrived while this Session was still being resumed
     // cancels the turn just delivered instead of letting it run.
     if (active?.superseded) active.interrupt()
-    const finished = lifecycle.done.then(async (outcome) => {
+    const finished: Promise<void> = lifecycle.done.then(async (outcome: SessionOutcome) => {
       // The Session is disposed: release its hold on the base snapshot and
       // re-evaluate so the snapshot is reclaimed (if clean and unread by any
       // other IM Session) without waiting for the periodic sweep.
@@ -207,7 +315,7 @@ export function createInboundSession({ ctx, host, launcher, log, repo, runtime, 
   }
 
   /** Re-deliver pending inbound messages (new arrival, retry timer or restart). */
-  async function replayPendingInbound() {
+  async function replayPendingInbound(): Promise<void> {
     for (const record of repo.pendingInbound()) {
       // Stopping abandons the replay: these messages are still pending in the
       // store, so the next process delivers them instead of this one writing
@@ -226,7 +334,7 @@ export function createInboundSession({ ctx, host, launcher, log, repo, runtime, 
    * live temporary Session, so return it to pending for a bounded retry or
    * mark it dead when its attempts are spent.
    */
-  async function recoverOrphanedInbound() {
+  async function recoverOrphanedInbound(): Promise<void> {
     const activeKeys = new Set(sessions.values()
       .filter(entry => entry.inboundKey)
       .map(entry => entry.inboundKey))
