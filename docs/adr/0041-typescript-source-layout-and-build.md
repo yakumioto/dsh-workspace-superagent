@@ -9,6 +9,9 @@ sources live and how they become loadable code; until it, `lib/` and the root
 Related: ADR 0027 set the `engines.dsh` host floor — the language change does
 not move it, and `engines.node` stays `>=24.22.3`.
 
+Amended: 2026-12-31 (issue #233 — the suppression is gone and the suite lives
+under `tests/`; see item 10 and the Update note below)
+
 ## Context
 
 The plugin is a Node package the DSH host loads as a bundle: `main` and
@@ -35,11 +38,9 @@ left.
    graph the plugin already has. `esbuild` produces the single browser bundle
    the client entry needs. Neither tool becomes a runtime dependency: the
    toolchain is `devDependencies` only (`typescript`, `esbuild`, `@types/node`,
-   `@types/react`, `@types/ws`, `@types/semver`, and
-   `@deepseek-ai/dsh-client-ui-primitives` for the client's component types,
-   see item 9), and no dependency is added to the shipped package. Bun was
-   rejected because it would add a second runtime and a second way to build a
-   package that runs on Node.
+   `@types/react`, `@types/ws`, `@types/semver`), and no dependency is added to
+   the shipped package. Bun was rejected because it would add a second runtime
+   and a second way to build a package that runs on Node.
 
 2. **The host is emitted file-per-file into `lib/`; the client stays one
    bundle.** `tsconfig.build.json` extends the typecheck config with
@@ -155,13 +156,14 @@ left.
       types-only entry. It stays a module the host page injects at runtime and
       never a shipped dependency, which is why item 1's rule — no runtime
       dependency is added — still holds. The range `>=0.3.0-rc.1 <0.5.0-0`
-      matches the DSH versions CI verifies, so the client types resolve on every
-      matrix entry rather than only on the development host.
+      is the same range as `engines.dsh`, so the entry does not narrow the hosts
+      the plugin accepts; the types themselves resolve against the
+      lockfile-pinned version the `test` job installs.
     - The suite moves from the flat `test/` to `tests/{host,client,shared}/`,
       classified by what each file exercises, and the package scripts follow:
       `test` becomes `node --test tests/*/*.test.mjs`, `pretest` keeps
       rebuilding the client artifact, and `lint` becomes
-      `oxlint src tests scripts` (item 8 and item 9's `oxlint src test scripts`
+      `oxlint src tests scripts` (item 7 and item 9's `oxlint src test scripts`
       are the earlier spellings of the same list). `test/` no longer exists, and
       the four tests that derive the repository root from their own path
       (`conventional-commit`, `issue-labels`, `manifest`, `version-check`) gain
@@ -176,13 +178,23 @@ left.
 
 ## Consequences
 
-- `@ts-nocheck` hid real type errors until the typing steps removed it — steps
-  02–05 from the host files, step 06 from `src/client/` too (items 9 and 10) —
-  and it hid more than types: with the directive in place the compiler proved
-  syntax only, not the import graph. That is how the untyped
-  `@deepseek-ai/dsh-client-ui-primitives` import survived a green typecheck; no
-  file carries the directive now, and `grep -rn "@ts-nocheck" src` is the check
-  that keeps it that way.
+> **Update (2026-12-31, issue #233):** step 06 removed the suppression, so the
+> first bullet below is settled: no file carries `// @ts-nocheck`, `typecheck`
+> covers the client's import graph, and `grep -rn "@ts-nocheck" src` is the
+> check that keeps it that way. Removing the directive exposed the untyped
+> `@deepseek-ai/dsh-client-ui-primitives` import the suppression had been
+> hiding, so that package joins the `devDependencies` list in item 1 as a
+> types-only entry — the shipped package still gains no dependency. The
+> suppression-list half of the last bullet also goes away with the directive,
+> leaving the two tsconfigs; the rule it adds is that a new browser dependency
+> needs a types entry. These bullets keep their recorded wording, and item 10
+> records the step itself.
+
+- `@ts-nocheck` hides real type errors until the typing steps remove it — steps
+  02–05 from the host files, step 06 from `src/client/` too (item 9) — and it hides
+  more than types: with the directive in place the compiler proves syntax only,
+  not the import graph. The typecheck is green in a sense that is honest only
+  until step 06.
 - The repository now needs a build step before the plugin can be loaded from a
   checkout. Installing from npm is unaffected (the tarball carries `lib/`), but
   a `link:` / `file:` / git-source install, and every local development
@@ -192,13 +204,13 @@ left.
   path existed but skipped until step 05 rewrote it into `src/client/`, so the
   client source sat outside `src/`, hence outside `include`, and
   `tsconfig.json` was configured for the client (DOM libs, `react-jsx`) without
-  type-checking it. Step 05 closed that gap for the build and step 06 for the
-  types: the sources are inside `src/`, and nothing carries `// @ts-nocheck`
-  anymore, so `include` reaches every file with its types checked.
+  type-checking it. Step 05 closed that gap for the build but not for the
+  types: the sources are inside `src/` now while `// @ts-nocheck` keeps the
+  compiler at syntax level until the typing step.
 - The source tree moved, so every external reference to a `lib/...` path — an
   issue, a bookmark, a stale comment in an older document — is stale. Paths of
   build output (`lib/index.js` in `main`, `exports` and `files`) deliberately
   keep their old spelling.
-- Two configs remain maintenance surface: adding a new source directory means
-  deciding whether it is host, client or shared, and a new browser dependency
-  needs a types entry on every DSH version CI verifies.
+- Two configs and a suppression list are maintenance surface: a file may only
+  drop `// @ts-nocheck` in the step that types it, and adding a new source
+  directory means deciding whether it is host, client or shared.
