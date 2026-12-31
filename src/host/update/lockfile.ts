@@ -50,6 +50,6 @@ export function versionFromLock(lockText: string, packageName: string): string |
 
 /** The strict X.Y.Z version recorded in a `package.json` text, or null. */
 export function versionFromPackageJson(text: unknown): string | null {
-  const version = field(parseJson(String(text ?? '')), 'version')
+  const version = field(parseJson(text), 'version')
   return typeof version === 'string' ? normalizeVersion(version) : null
 }
