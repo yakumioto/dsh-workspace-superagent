@@ -314,7 +314,9 @@ export async function createService({
     ctx: narrow<Parameters<typeof createToolHandlers>[0]['ctx']>(ctx), epicOrchestrator, forgeFor, log, releases, repo, router, runner, sessions, flags, api,
   })
   const recovery = createRecovery({
-    adapters, ctx, epicOrchestrator, forgeFor, host, log, repo, router, runner, sessions, worktrees, flags, api,
+    adapters, ctx, epicOrchestrator, forgeFor, host, log,
+    repo: narrow<Parameters<typeof createRecovery>[0]['repo']>(repo),
+    router, runner, sessions, worktrees, flags, api,
   })
   const lifecycle = createLifecycle({
     adapters, clearIntervalFn, domain: narrow<Parameters<typeof createLifecycle>[0]['domain']>(domain),
