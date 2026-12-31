@@ -398,7 +398,9 @@ Issues and pull requests are welcome.
 src/index.ts          plugin entry (apply/inject/Config), surface
 src/config.ts         Config schema
 src/host/admin.ts     operator RPC (config, grants, requeue, review)
-src/host/update.ts    plugin self-update (Git remote HEAD / npm registry version vs lockfile, dsh plugin update / add)
+src/host/update.ts    compatibility entry of plugin self-update (re-exports ./update/index.ts)
+src/host/update/      plugin self-update (Git remote HEAD / npm registry version vs lockfile, dsh plugin update / add):
+                      sources, lockfile, git, registry, describe, command, updater
 src/host/release/     release tasks (release.ts)
 src/host/store/       storage domain (zod) + repo access
 src/host/im/          IM contract + DingTalk Stream and WeChat iLink adapters
