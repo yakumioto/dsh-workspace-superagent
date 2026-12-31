@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Browser half of the workspace superagent plugin: the operator configuration
  * page. It edits the plugin's own Config (workspace rows, poll interval) as one
@@ -25,8 +24,9 @@ import { css } from './styles.ts'
 
 import { makePage } from './page.tsx'
 import { NavIcon } from './components/nav-icon.tsx'
+import type { ClientContext, PanelProps } from './types.ts'
 
-function apply(ctx) {
+function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'workspace-superagent: dictionaries')
   const t = ctx.locale.bind(NS)
   ctx.effect(() => {
@@ -39,7 +39,7 @@ function apply(ctx) {
   const Page = makePage(ctx)
   // The sidebar row is the only entry: it selects the main panel by the
   // same id. No Session is bound to a workspace configuration page.
-  const MainPage = function WorkspaceSuperagentMainPage(props) {
+  const MainPage = function WorkspaceSuperagentMainPage(props: PanelProps) {
     return h('div', { className: 'wsa-main' }, h(Page, props))
   }
   ctx.slots.inject('main', () => ctx.slots.register({

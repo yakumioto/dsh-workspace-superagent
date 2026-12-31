@@ -1,31 +1,54 @@
-// @ts-nocheck
 /**
  * Approval authorization section: lists grants for one workspace and adds or revokes them through the Host channel.
  */
 
-import { createElement as h, useState } from 'react'
+import { createElement as h, useState, type RefObject } from 'react'
 import { Button, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 
 import { makeId, messageOf } from '../util.ts'
+import type { GrantView, RpcCall, Translator } from '../types.ts'
 
 import { textInput } from './field.tsx'
 
-export function AuthorizationSection({ id, workspaceId, state, authState, call, t, alive, expanded, onToggle, panelId }) {
+/** The props one authorization section takes. */
+export interface AuthorizationSectionProps {
+  id: string
+  workspaceId: string
+  /** The page's current describe state: whether it is writable here. */
+  state: { writable?: boolean }
+  /** The grants this workspace's binding carries right now. */
+  authState: GrantView[]
+  call: RpcCall
+  t: Translator
+  /** Whether the page is still mounted; a late reply is dropped. */
+  alive: RefObject<boolean>
+  expanded: boolean
+  onToggle: () => void
+  panelId: string
+}
+
+/** The grant list shown, plus the key it was derived from. */
+interface LocalGrants {
+  key: string
+  grants: GrantView[]
+}
+
+export function AuthorizationSection({ id, workspaceId, state, authState, call, t, alive, expanded, onToggle, panelId }: AuthorizationSectionProps) {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
-  const [notice, setNotice] = useState(null)
-  const authKey = authState.map(g => g.grantId).join('|')
-  const [local, setLocal] = useState({ key: authKey, grants: authState })
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const authKey = authState.map(grant => grant.grantId).join('|')
+  const [local, setLocal] = useState<LocalGrants>({ key: authKey, grants: authState })
   // Derive from the fresh describe result unless local edits match its key.
   const grants = local.key === authKey ? local.grants : authState
-  const update = (next) => setLocal({ key: authKey, grants: next })
+  const update = (next: GrantView[]) => setLocal({ key: authKey, grants: next })
 
   const add = async () => {
     if (busy || code.trim() === '') return
     setBusy(true); setError(null); setNotice(null)
     try {
-      const value = await call('authorize', { code: code.trim(), workspaceId })
+      const value = await call('authorize', { code: code.trim(), workspaceId }) as { grant?: GrantView } | undefined
       if (!alive.current) return
       const grant = value?.grant
       if (grant) update([...grants.filter(g => g.grantId !== grant.grantId), grant])
@@ -38,7 +61,7 @@ export function AuthorizationSection({ id, workspaceId, state, authState, call, 
       if (alive.current) setBusy(false)
     }
   }
-  const remove = async (grantId) => {
+  const remove = async (grantId: string) => {
     setError(null); setNotice(null)
     try {
       await call('revokeGrant', { grantId, workspaceId })

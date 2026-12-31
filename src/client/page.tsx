@@ -1,15 +1,35 @@
-// @ts-nocheck
 /**
  * The operator configuration page: it loads one draft of the plugin Config, edits it in place and saves it through the Host RPC channel.
  */
 
-import { createElement as h, Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createElement as h, Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, StateDot, Tag, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconFolderCloseRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, IconCheckCircleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
 
 import { CHANNEL, FORGES, PLATFORMS } from './constants.ts'
 
 import { makeId, messageOf, durationError, hostError } from './util.ts'
-import { fromConfig, fromWorkspace, toConfig, findCatalogModel, orderedGroups, modelKeyOf, splitModelKey } from './form.ts'
+import { fromConfig, fromWorkspace, toConfig, findCatalogModel, orderedGroups, modelKeyOf, splitModelKey, PROMPT_ROLES } from './form.ts'
+import type { FormState, Option, PromptRole, WorkspaceForm } from './form.ts'
+import type {
+  ApprovalTicketView,
+  ModelGroup,
+  BindingView,
+  BotStatus,
+  DescribeView,
+  EpicSubView,
+  EpicView,
+  LocalizedText,
+  ModelCatalog,
+  PageContext,
+  PanelProps,
+  RpcCall,
+  RpcFailure,
+  SaveView,
+  UpdatePluginView,
+  UpdateView,
+  WaitingTicketView,
+} from './types.ts'
 
 import { Field, textInput, textareaInput, selectInput, switchRow } from './components/field.tsx'
 import { CredentialBadge } from './components/credential-badge.tsx'
@@ -18,56 +38,95 @@ import { IlinkQrLogin } from './components/ilink-qr-login.tsx'
 
 // The check reports these two values when the network check succeeded but
 // the local installed record could not be read; they are not failures.
-function isCheckFailure(error) {
+function isCheckFailure(error: unknown): boolean {
   if (error === null || error === undefined || error === '') return false
   return error !== 'installed-commit-unknown' && error !== 'installed-version-unknown'
 }
 
-export function makePage(ctx) {
+/** The timer handle the deferred-reload poll is scheduled with. */
+type PollTimer = ReturnType<typeof setTimeout> & { unref?: () => void }
+
+/** The workspace fields an operator types into: every string-valued key. */
+type TextFieldName = {
+  [K in keyof WorkspaceForm]: WorkspaceForm[K] extends string ? K : never
+}[keyof WorkspaceForm]
+
+/** The workspace fields an operator toggles: every boolean-valued key. */
+type SwitchFieldName = {
+  [K in keyof WorkspaceForm]: WorkspaceForm[K] extends boolean ? K : never
+}[keyof WorkspaceForm]
+
+/**
+ * The options one workspace field takes: a hint, a select's choices, a
+ * duration floor, or the row field its credential badge reports on.
+ */
+interface FieldOptions {
+  hint?: string
+  kind?: 'select' | 'secret'
+  options?: Option[]
+  placeholder?: string
+  wide?: boolean
+  durationMin?: number
+  credentialKey?: TextFieldName
+}
+
+/** What one ticket row carries into the inbox list. */
+type InboxKind = 'approval' | 'human' | 'external'
+
+/**
+ * One inbox row: an external Issue awaiting a decision, or a ticket waiting for
+ * an external event or a human. The kind is what tells the two tickets apart,
+ * so the row's own fields narrow with it instead of being read off a union.
+ */
+type InboxItem =
+  | { kind: 'approval'; ticket: ApprovalTicketView }
+  | { kind: 'human' | 'external'; ticket: WaitingTicketView }
+
+export function makePage(ctx: PageContext) {
   // Catalog text (badges) is LocalizedText; literal strings pass through.
-  const resolveText = text => (text == null ? '' : ctx.locale.resolveText(text))
-  const call = async (endpoint, payload) => {
+  const resolveText = (text: LocalizedText | null | undefined): string => (text == null ? '' : ctx.locale.resolveText(text))
+  const call: RpcCall = async <T,>(endpoint: string, payload?: Record<string, unknown>): Promise<T> => {
     const result = await ctx.connection.rpc.call(CHANNEL, endpoint, payload ?? {})
     if (!result.ok) throw result.error
-    return result.value
+    return result.value as T
   }
 
-  return function WorkspaceSuperagentPage(props) {
+  return function WorkspaceSuperagentPage(props: PanelProps) {
     const t = props.t
     const uid = useId()
-    const [phase, setPhase] = useState('loading')
-    const [loadError, setLoadError] = useState(null)
-    const [state, setState] = useState(null)
-    const [form, setForm] = useState(null)
-    const [initial, setInitial] = useState(null)
+    const [phase, setPhase] = useState<'loading' | 'ready' | 'failed'>('loading')
+    const [loadError, setLoadError] = useState<string | null>(null)
+    const [state, setState] = useState<DescribeView | null>(null)
+    const [form, setForm] = useState<FormState | null>(null)
+    const [initial, setInitial] = useState<FormState | null>(null)
     const [saving, setSaving] = useState(false)
-    const [saveError, setSaveError] = useState(null)
+    const [saveError, setSaveError] = useState<RpcFailure | null>(null)
     // 'runtime' when the save took effect in place, 'reload' when the
     // plugin restarted, null while there is nothing to report.
-    const [saved, setSaved] = useState(null)
-    const [requeueError, setRequeueError] = useState(null)
-    const [requeueing, setRequeueing] = useState(null)
-    const [approvalError, setApprovalError] = useState(null)
-    const [approving, setApproving] = useState(null)
-    const [updating, setUpdating] = useState(null)
-    const [updateError, setUpdateError] = useState(null)
-    const [updateNotice, setUpdateNotice] = useState(null)
+    const [saved, setSaved] = useState<'runtime' | 'reload' | null>(null)
+    const [requeueError, setRequeueError] = useState<string | null>(null)
+    const [requeueing, setRequeueing] = useState<string | null>(null)
+    const [approvalError, setApprovalError] = useState<string | null>(null)
+    const [approving, setApproving] = useState<string | null>(null)
+    const [updating, setUpdating] = useState<'checking' | 'applying' | null>(null)
+    const [updateError, setUpdateError] = useState<string | null>(null)
+    const [updateNotice, setUpdateNotice] = useState<string | null>(null)
     const [tab, setTab] = useState('overview')
-    const [filter, setFilter] = useState('all')
+    const [filter, setFilter] = useState<'all' | InboxKind>('all')
     const [refreshing, setRefreshing] = useState(false)
     const [refreshFailed, setRefreshFailed] = useState(false)
-    const [rowKeys, setRowKeys] = useState([])
-    const [expandedRows, setExpandedRows] = useState(() => new Set())
-    const [expandedAuth, setExpandedAuth] = useState(() => new Set())
-    const [expandedPrompts, setExpandedPrompts] = useState(() => new Set())
+    const [rowKeys, setRowKeys] = useState<string[]>([])
+    const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set())
+    const [expandedAuth, setExpandedAuth] = useState<Set<string>>(() => new Set())
+    const [expandedPrompts, setExpandedPrompts] = useState<Set<string>>(() => new Set())
     const rowKeySeq = useRef(0)
-    const nextRowKey = () => {
+    const nextRowKey = (): string => {
       rowKeySeq.current += 1
       return `r${rowKeySeq.current}`
     }
-    const [catalogPhase, setCatalogPhase] = useState('loading')
-    const [catalog, setCatalog] = useState(null)
-    const [catalogError, setCatalogError] = useState(null)
+    const [catalogPhase, setCatalogPhase] = useState<'loading' | 'ready' | 'failed'>('loading')
+    const [catalog, setCatalog] = useState<ModelCatalog | null>(null)
+    const [catalogError, setCatalogError] = useState<string | null>(null)
     const alive = useRef(true)
     useEffect(() => () => { alive.current = false }, [])
 
@@ -91,7 +150,7 @@ export function makePage(ctx) {
       setLoadError(null)
       for (let i = 0; i < attempts; i += 1) {
         try {
-          const value = await call('describe')
+          const value = await call<DescribeView>('describe')
           if (!alive.current) return
           const next = fromConfig(value.config, value.defaultPrompts)
           setState(value)
@@ -124,10 +183,10 @@ export function makePage(ctx) {
     useEffect(() => {
       if (!pendingReload) return undefined
       let cancelled = false
-      let timer = null
+      let timer: PollTimer | null = null
       const check = async () => {
         try {
-          const value = await call('describe')
+          const value = await call<DescribeView>('describe')
           if (cancelled || !alive.current) return
           setState(current => (current === null ? current : { ...current, update: value?.update ?? current.update }))
           if (value?.update?.pendingReload == null) return
@@ -147,38 +206,54 @@ export function makePage(ctx) {
 
     const dirty = useMemo(() => form !== null && initial !== null && JSON.stringify(form) !== JSON.stringify(initial), [form, initial])
 
-    const updateGlobal = (field, value) => setForm(current => ({ ...current, [field]: value }))
-    const updatePrompt = (role, value) => setForm(current => ({ ...current, prompts: { ...current.prompts, [role]: value } }))
-    const updateRow = (index, field, value) => setForm(current => ({
+    // A form field is one of the draft's own keys, so a patch may only name
+    // one of them and only with that key's own type.
+    type FormPatch = Partial<Pick<FormState, 'pollIntervalMs' | 'autoArchiveSessions'>>
+    type RowKey = keyof WorkspaceForm
+    const updateGlobal = <K extends keyof FormPatch>(field: K, value: FormPatch[K]) => setForm(current => (current === null ? current : { ...current, [field]: value }))
+    const updatePrompt = (role: PromptRole, value: string) => setForm(current => (current === null ? current : { ...current, prompts: { ...current.prompts, [role]: value } }))
+    const updateRow = <K extends RowKey>(index: number, field: K, value: WorkspaceForm[K]) => setForm(current => (current === null ? current : {
       ...current,
       workspaces: current.workspaces.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
     }))
-    const patchRow = (index, patch) => setForm(current => ({
+    const patchRow = (index: number, patch: Partial<WorkspaceForm>) => setForm(current => (current === null ? current : {
       ...current,
       workspaces: current.workspaces.map((row, i) => (i === index ? { ...row, ...patch } : row)),
     }))
-    const focusWorkspace = index => {
+    const focusWorkspace = (index: number) => {
       if (typeof window.requestAnimationFrame !== 'function') return
       window.requestAnimationFrame(() => {
         const toggle = document.getElementById(makeId(uid, 'w', index, 'toggle'))
         toggle?.focus({ preventScroll: true })
-        toggle?.scrollIntoView({ block: 'start', container: 'nearest' })
+        // `container` is the panel's own scroll container, a browser option
+        // TypeScript's DOM lib does not declare. It is passed through as a
+        // ScrollIntoViewOptions extension rather than widening the global type.
+        const options: ScrollIntoViewOptions & { container: string } = { block: 'start', container: 'nearest' }
+        toggle?.scrollIntoView(options)
       })
     }
+    /** Add one set member, or remove it when it is already there. */
+    const toggled = (current: Set<string>, key: string): Set<string> => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    }
     const addRow = () => {
+      if (form === null) return
       setTab('workspaces')
       focusWorkspace(form.workspaces.length)
       const key = nextRowKey()
-      setForm(current => ({
+      setForm(current => (current === null ? current : {
         ...current,
         workspaces: [...current.workspaces, fromWorkspace({})],
       }))
       setRowKeys(current => [...current, key])
       setExpandedRows(current => new Set(current).add(key))
     }
-    const removeRow = (index) => {
+    const removeRow = (index: number) => {
       const key = rowKeys[index]
-      setForm(current => ({
+      setForm(current => (current === null ? current : {
         ...current,
         workspaces: current.workspaces.filter((_, i) => i !== index),
       }))
@@ -190,26 +265,12 @@ export function makePage(ctx) {
         return next
       })
     }
-    const toggleRow = (key) => setExpandedRows(current => {
-      const next = new Set(current)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-    const toggleAuth = (key) => setExpandedAuth(current => {
-      const next = new Set(current)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-    const togglePrompt = (role) => setExpandedPrompts(current => {
-      const next = new Set(current)
-      if (next.has(role)) next.delete(role)
-      else next.add(role)
-      return next
-    })
+    const toggleRow = (key: string) => setExpandedRows(current => toggled(current, key))
+    const toggleAuth = (key: string) => setExpandedAuth(current => toggled(current, key))
+    const togglePrompt = (role: string) => setExpandedPrompts(current => toggled(current, role))
 
     const discard = () => {
+      if (initial === null) return
       setForm(initial)
       setRowKeys(initial.workspaces.map(() => nextRowKey()))
       setExpandedRows(new Set())
@@ -223,16 +284,16 @@ export function makePage(ctx) {
     // the revision that guards those edits against concurrent changes.
     const refreshStatus = async () => {
       try {
-        const value = await call('describe')
+        const value = await call<DescribeView>('describe')
         if (!alive.current) return
         setRefreshFailed(false)
-        setState(current => ({ ...current, status: value.status, writable: value.writable }))
+        setState(current => (current === null ? current : { ...current, status: value.status, writable: value.writable }))
       } catch {
         if (alive.current) setRefreshFailed(true)
       }
     }
 
-    const requeue = async (ticketId) => {
+    const requeue = async (ticketId: string) => {
       if (requeueing !== null) return
       setRequeueing(ticketId)
       setRequeueError(null)
@@ -246,7 +307,7 @@ export function makePage(ctx) {
       }
     }
 
-    const decideApproval = async (ticketId, action) => {
+    const decideApproval = async (ticketId: string, action: 'approve' | 'reject') => {
       if (approving !== null) return
       setApproving(ticketId)
       setApprovalError(null)
@@ -268,7 +329,7 @@ export function makePage(ctx) {
       setUpdateError(null)
       setUpdateNotice(null)
       try {
-        const value = await call('checkUpdate')
+        const value = await call<UpdateView>('checkUpdate')
         if (!alive.current) return
         setState(current => (current === null ? current : { ...current, update: value }))
         setUpdateNotice(t(value?.available ? 'update.available' : 'update.upToDate'))
@@ -285,7 +346,7 @@ export function makePage(ctx) {
       setUpdating('applying')
       setUpdateError(null)
       setUpdateNotice(null)
-      const appliedNotice = (reload) => {
+      const appliedNotice = (reload: UpdatePluginView['reload']): string | null => {
         // A deferred reload is shown by the update snapshot's pendingReload
         // notice, not duplicated in the transient notice.
         if (reload && reload.pending === true) return null
@@ -293,7 +354,7 @@ export function makePage(ctx) {
         return t('update.applied')
       }
       try {
-        const value = await call('updatePlugin')
+        const value = await call<UpdatePluginView>('updatePlugin')
         if (!alive.current) return
         setState(current => (current === null ? current : { ...current, update: value?.status ?? current.update }))
         if (value?.updated === true) {
@@ -305,7 +366,7 @@ export function makePage(ctx) {
       } catch (error) {
         // The update reloads this plugin, so the response can be lost while
         // the old instance unloads. Confirm against the new instance's commit.
-        if (error && typeof error === 'object' && typeof error.code === 'string') {
+        if (error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string') {
           if (!alive.current) return
           setUpdateError(t('update.failed', { message: messageOf(error) }))
           return
@@ -313,7 +374,7 @@ export function makePage(ctx) {
         let confirmed = false
         for (let i = 0; i < 8 && !confirmed; i += 1) {
           try {
-            const value = await call('describe')
+            const value = await call<DescribeView>('describe')
             if (value?.update?.current === updateInfo.latest) confirmed = true
             else await new Promise(resolve => setTimeout(resolve, 500))
           } catch {
@@ -333,32 +394,32 @@ export function makePage(ctx) {
     }
 
     const save = async () => {
-      if (saving || !dirty) return
+      if (saving || !dirty || form === null || state === null) return
       setSaving(true)
       setSaveError(null)
       setSaved(null)
       const sent = state.revision
       // How the save landed: the server reports whether the change took
       // effect in place or reloads the plugin to apply it.
-      let applied = 'reload'
+      let applied: 'runtime' | 'reload' = 'reload'
       try {
-        const value = await call('save', { revision: sent, config: toConfig(form, state.defaultPrompts) })
+        const value = await call<SaveView>('save', { revision: sent, config: toConfig(form, state.defaultPrompts) })
         if (value?.applied === 'runtime') applied = 'runtime'
       } catch (error) {
         // A business refusal (validation, conflict, read-only) is final.
         // Without a code the transport failed: saving restarts the plugin,
         // so the response can be lost while the old instance unloads.
         // Confirm against the new instance's revision before reporting it.
-        if (error && typeof error === 'object' && typeof error.code === 'string') {
+        if (error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string') {
           if (!alive.current) return
-          setSaveError(error)
+          setSaveError(error as RpcFailure)
           setSaving(false)
           return
         }
         let confirmed = false
         for (let i = 0; i < 8 && !confirmed; i += 1) {
           try {
-            const value = await call('describe')
+            const value = await call<DescribeView>('describe')
             if (value && value.revision !== sent) confirmed = true
             else await new Promise(resolve => setTimeout(resolve, 500))
           } catch {
@@ -367,7 +428,7 @@ export function makePage(ctx) {
         }
         if (!confirmed) {
           if (!alive.current) return
-          setSaveError(error)
+          setSaveError(error as RpcFailure)
           setSaving(false)
           return
         }
@@ -397,18 +458,25 @@ export function makePage(ctx) {
     const statusBindings = Array.isArray(status.bindings) ? status.bindings : []
     // The binding records the config row's workspace path, so the card's
     // row maps to its workspaceId and that workspace's grants.
-    const bindingOfPath = (path) => {
+    const bindingOfPath = (path: unknown): BindingView | undefined => {
       const trimmed = String(path ?? '').trim()
       if (trimmed === '') return undefined
       return statusBindings.find(binding => String(binding.workspacePath ?? '').trim() === trimmed)
     }
     const presetItems = Array.isArray(state.options?.presets) ? state.options.presets : []
-    const presetOptions = [...new Set(['standard', ...presetItems.map(item => item.id).filter(Boolean), ...form.workspaces.map(row => row.agentPreset).filter(Boolean)])]
-    const workspaceTitleByPath = new Map((Array.isArray(state.options?.workspaces) ? state.options.workspaces : [])
-      .filter(item => typeof item?.path === 'string' && item.path !== '')
-      .map(item => [item.path, typeof item.title === 'string' && item.title !== '' ? item.title : item.path]))
-    const workspaceChoices = [...workspaceTitleByPath].map(([value, label]) => ({ value, label }))
-    const workspaceTitleOf = (path) => {
+    // Every preset the page offers, plus each row's saved one so a value the
+    // Host no longer lists still has an option of its own.
+    const presetOptions: string[] = [...new Set([
+      'standard',
+      ...presetItems.map(item => item.id).filter((id): id is string => typeof id === 'string' && id !== ''),
+      ...form.workspaces.map(row => row.agentPreset).filter(id => id !== ''),
+    ])]
+    const workspaceTitleByPath = new Map<string, string>((Array.isArray(state.options?.workspaces) ? state.options.workspaces : [])
+      .flatMap(item => (typeof item?.path === 'string' && item.path !== ''
+        ? [[item.path, typeof item.title === 'string' && item.title !== '' ? item.title : item.path] as [string, string]]
+        : [])))
+    const workspaceChoices: Option[] = [...workspaceTitleByPath].map(([value, label]) => ({ value, label }))
+    const workspaceTitleOf = (path: unknown): string => {
       const key = String(path ?? '')
       return key === '' ? '' : workspaceTitleByPath.get(key) ?? key
     }
@@ -416,27 +484,32 @@ export function makePage(ctx) {
     const catalogGroups = orderedGroups(catalog)
     const catalogFailures = Array.isArray(catalog?.failures) ? catalog.failures : []
     const failedProviders = new Set(catalogFailures.map(failure => failure.id))
-    const providerName = group => (group.id === 'deepseek-account' ? t('field.modelProviderAccount') : group.name)
-    const providerNameOfId = id => (id === 'deepseek-account' ? t('field.modelProviderAccount')
+    const providerName = (group: ModelGroup): string => (group.id === 'deepseek-account' ? t('field.modelProviderAccount') : group.name)
+    const providerNameOfId = (id: string): string => (id === 'deepseek-account' ? t('field.modelProviderAccount')
       : catalogGroups.find(group => group.id === id)?.name ?? id)
-    const issues = saveError?.details?.issues ?? []
-    const issueMessages = issues.map(issue => issue.message).filter(Boolean)
+    // The validation issues one rejected save reports: a message per issue,
+    // dropped when the Host sent none.
+    const issues: { path?: string; message?: unknown }[] = Array.isArray(saveError?.details?.issues)
+      ? (saveError?.details?.issues ?? []) : []
+    const issueMessages: string[] = issues
+      .map(issue => issue.message)
+      .filter((message): message is string => typeof message === 'string')
 
-    const credentialBadge = (ref) => {
+    const credentialBadge = (ref: unknown) => {
       const trimmed = String(ref ?? '').trim()
       if (trimmed === '') return undefined
       return h(CredentialBadge, { info: credentials[trimmed], t })
     }
 
-    const botStatusKey = status => {
+    const botStatusKey = (status: string | undefined): string | null => {
       if (status === 'running') return 'status.botRunning'
       if (status === 'starting') return 'status.botStarting'
       if (status === 'failed') return 'status.botFailed'
       if (status === 'stopped' || status === undefined || status === null) return 'status.botStopped'
       return null
     }
-    const botLine = bot => {
-      const platformLabel = PLATFORMS.includes(bot.platform)
+    const botLine = (bot: BotStatus): string => {
+      const platformLabel = PLATFORMS.includes(bot.platform ?? '')
         ? t(`status.platform.${bot.platform}`)
         : String(bot.platform ?? '')
       const labelKey = botStatusKey(bot.status)
@@ -445,27 +518,29 @@ export function makePage(ctx) {
     }
     const enabledBindings = status.ready && Array.isArray(status.bindings)
       ? status.bindings.filter(binding => binding.enabled !== false) : []
-    const botsByWorkspace = new Map()
+    const botsByWorkspace = new Map<string, BotStatus[]>()
     for (const bot of Array.isArray(status.bots) ? status.bots : []) {
       if (typeof bot.workspaceId !== 'string') continue
       const list = botsByWorkspace.get(bot.workspaceId) ?? []
       list.push(bot)
       botsByWorkspace.set(bot.workspaceId, list)
     }
-    const botsOf = workspaceId => botsByWorkspace.get(workspaceId) ?? []
-    const approvals = Array.isArray(status.awaitingApproval) ? status.awaitingApproval : []
-    const waiting = Array.isArray(status.waitingTickets) ? status.waitingTickets : []
-    const tickets = [
-      ...approvals.map(ticket => ({ ticket, kind: 'approval' })),
-      ...waiting.map(ticket => ({ ticket, kind: ticket.state === 'needs_human' ? 'human' : 'external' })),
+    const botsOf = (workspaceId: string): BotStatus[] => botsByWorkspace.get(workspaceId) ?? []
+    const approvals: ApprovalTicketView[] = Array.isArray(status.awaitingApproval) ? status.awaitingApproval : []
+    const waiting: WaitingTicketView[] = Array.isArray(status.waitingTickets) ? status.waitingTickets : []
+    const tickets: InboxItem[] = [
+      ...approvals.map((ticket): InboxItem => ({ ticket, kind: 'approval' })),
+      ...waiting.map((ticket): InboxItem => ({ ticket, kind: ticket.state === 'needs_human' ? 'human' : 'external' })),
     ]
-    const categories = {
+    // Every inbox kind, including `all`, so the filter control and the row
+    // tags index it with a kind and always find a label.
+    const categories: Record<'all' | InboxKind, string> = {
       all: t('inbox.all'), approval: t('inbox.approve'),
       human: t('status.needsHuman'), external: t('inbox.external'),
     }
     const visible = tickets.filter(item => filter === 'all' || item.kind === filter)
     const busy = requeueing !== null || approving !== null || saving || refreshing
-    const renderTicket = ({ ticket, kind }) => {
+    const renderTicket = ({ ticket, kind }: InboxItem) => {
       const approval = kind === 'approval'
       const ref = (ticket.objectType === 'pr' ? 'PR' : 'Issue') + ' #' + ticket.number
       return h('article', { key: ticket.ticketId, className: 'wsa-rowhead' },
@@ -507,7 +582,7 @@ export function makePage(ctx) {
         ),
       )
     }
-    const renderWorkspace = binding => {
+    const renderWorkspace = (binding: BindingView) => {
       const bots = botsOf(binding.workspaceId)
       const index = form.workspaces.findIndex(row => String(row.workspacePath ?? '').trim() === String(binding.workspacePath ?? '').trim())
       const title = workspaceTitleOf(binding.workspacePath) || binding.repository || t('workspace.unnamed')
@@ -543,17 +618,17 @@ export function makePage(ctx) {
     // One label per Epic and sub state, in the same shape as the IM-bot
     // statuses: a known state gets its dictionary label, an unknown one is
     // shown verbatim rather than dropped.
-    const EPIC_STATES = {
+    const EPIC_STATES: Record<string, string> = {
       planning: 'epic.state.planning', running: 'epic.state.running', pr_open: 'epic.state.pr_open',
       done: 'epic.state.done', needs_human: 'epic.state.needs_human', cancelled: 'epic.state.cancelled',
       pending: 'epic.state.pending', awaiting_review: 'epic.state.awaiting_review', rework: 'epic.state.rework',
       merged: 'epic.state.merged', abandoned: 'epic.state.abandoned', blocked: 'epic.state.blocked',
     }
-    const stateLabel = (state) => {
+    const stateLabel = (state: unknown): string => {
       const labelKey = EPIC_STATES[String(state ?? '')]
       return labelKey ? t(labelKey) : String(state ?? '')
     }
-    const stateTone = (state) => {
+    const stateTone = (state: unknown): TagTone => {
       if (state === 'done' || state === 'merged') return 'success'
       if (state === 'needs_human' || state === 'blocked') return 'warning'
       if (state === 'cancelled' || state === 'abandoned') return 'danger'
@@ -562,8 +637,8 @@ export function makePage(ctx) {
     }
     // The Epic section is only rendered when the workspace has one: an empty
     // list says nothing an operator can act on.
-    const epics = Array.isArray(status.epics) ? status.epics : []
-    const renderSub = (sub) => {
+    const epics: EpicView[] = Array.isArray(status.epics) ? status.epics : []
+    const renderSub = (sub: EpicSubView) => {
       const deps = Array.isArray(sub.dependsOn) && sub.dependsOn.length > 0
         ? sub.dependsOn.join(', ') : t('epic.sub.none')
       return h('li', { key: sub.key, className: 'wsa-sub' },
@@ -578,7 +653,7 @@ export function makePage(ctx) {
           : null,
       )
     }
-    const renderEpic = (epic) => {
+    const renderEpic = (epic: EpicView) => {
       const ref = (epic.number === undefined || epic.number === null ? '' : ` #${epic.number}`)
       return h('article', { key: epic.epicId, className: 'wsa-rowhead wsa-epic' },
         h('div', { className: 'wsa-copy' },
@@ -608,19 +683,19 @@ export function makePage(ctx) {
       : h('section', { className: 'wsa-dashboard', 'aria-label': t('status.title') },
         h('div', { className: 'wsa-summary' },
           h('div', { className: 'wsa-health' }, h(StateDot, { state: 'done' }), h('span', null, t('status.ready'))),
-          [
+          ([
             ['status.activeRuns', status.activeRuns ?? 0],
             ['status.queuedRuns', status.queuedRuns ?? 0],
             ['inbox.title', tickets.length],
             ['status.bindings', enabledBindings.length],
-          ].map(([label, count]) => h('span', { key: label }, t(label), h('strong', null, count))),
+          ] as [string, number][]).map(([label, count]) => h('span', { key: label }, t(label), h('strong', null, count))),
         ),
         h('section', { className: 'wsa-section wsa-inbox' },
           h('div', { className: 'wsa-cap' },
             h('h3', null, t('inbox.heading'), h('span', null, visible.length)),
             h('label', { className: 'wsa-filter' },
               categories[filter], h(IconChevronDownOutlineRegular, { size: 14 }),
-              h('select', { 'aria-label': t('inbox.filter'), value: filter, onChange: e => setFilter(e.currentTarget.value) },
+              h('select', { 'aria-label': t('inbox.filter'), value: filter, onChange: (e: { currentTarget: { value: string } }) => setFilter(e.currentTarget.value as 'all' | InboxKind) },
                 Object.entries(categories).map(([value, label]) => h('option', { key: value, value }, label))),
             ),
           ),
@@ -743,7 +818,7 @@ export function makePage(ctx) {
       h('section', { className: 'wsa-section' },
         h('h3', { className: 'wsa-heading' }, t('prompts.title')),
         h('p', { className: 'wsa-hint' }, t('prompts.hint')),
-        h('div', { className: 'wsa-card' }, ['worker', 'review', 'triage', 'task', 'im', 'release', 'epic'].map(role => {
+        h('div', { className: 'wsa-card' }, PROMPT_ROLES.map(role => {
           const id = makeId(prefix, 'prompt', role)
           const panelId = makeId(prefix, 'prompt', role, 'panel')
           const defaultText = typeof state.defaultPrompts?.[role] === 'string' ? state.defaultPrompts[role] : ''
@@ -798,7 +873,7 @@ export function makePage(ctx) {
         form.workspaces.length === 0 ? h('p', { className: 'wsa-hint' }, t('workspaces.empty')) : null,
         form.workspaces.map((row, index) => {
           const rowPrefix = makeId(prefix, 'w', index)
-          const field = (name, label, opts = {}) => {
+          const field = (name: TextFieldName, label: string, opts: FieldOptions = {}) => {
             const id = makeId(rowPrefix, name)
             const value = row[name]
             const hint = opts.hint
@@ -808,7 +883,7 @@ export function makePage(ctx) {
             const credential = opts.credentialKey ? credentialBadge(row[opts.credentialKey]) : undefined
             if (opts.kind === 'select') {
               return h(Field, { key: name, id, label, hint, error, wide: opts.wide, credential },
-                selectInput(id, value, opts.options, v => updateRow(index, name, v)))
+                selectInput(id, value, opts.options ?? [], v => updateRow(index, name, v)))
             }
             return h(Field, { key: name, id, label, hint, error, wide: opts.wide, credential },
               textInput(id, value, v => updateRow(index, name, v), { placeholder: opts.placeholder, invalid: error !== undefined, type: opts.kind === 'secret' ? 'password' : undefined }))
@@ -824,7 +899,7 @@ export function makePage(ctx) {
           const efforts = hit?.model?.reasoning?.efforts ?? []
           const modelId = makeId(rowPrefix, 'model')
           const effortId = makeId(rowPrefix, 'modelEffort')
-          const modelOptions = [{ value: '', label: t('field.modelFollow') }]
+          const modelOptions: Option[] = [{ value: '', label: t('field.modelFollow') }]
           const savedLabel = `${providerNameOfId(modelProvider)} · ${modelName}`
           if (stale) {
             modelOptions.push({ value: row.modelKey, label: t('field.modelStale', { model: savedLabel }) })
@@ -874,10 +949,10 @@ export function makePage(ctx) {
           const authGrants = Array.isArray(binding?.grants) ? binding.grants : []
           const workspaceLabel = row.workspacePath === '' ? '' : workspaceTitleOf(row.workspacePath)
           const title = row.repository || row.workspacePath ? `${row.repository || t('workspace.unnamed')} — ${workspaceLabel || t('workspace.unnamed')}` : t('workspace.name', { n: index + 1 })
-          const detailsGroup = (label, children) => h('details', null,
+          const detailsGroup = (label: string, children: ReactNode) => h('details', null,
             h('summary', null, h(IconChevronRightOutlineRegular, { size: 14, className: 'wsa-chevron' }), label),
             h('div', { className: 'wsa-grid' }, children))
-          const switchField = (name, label) => h('div', { className: 'wsa-field' },
+          const switchField = (name: SwitchFieldName, label: string) => h('div', { className: 'wsa-field' },
             switchRow(makeId(rowPrefix, name), row[name], v => updateRow(index, name, v), label))
           const pathChoices = [{ value: '', label: t('field.workspacePathPlaceholder') }, ...workspaceChoices]
           if (row.workspacePath !== '' && !workspaceTitleByPath.has(row.workspacePath)) {

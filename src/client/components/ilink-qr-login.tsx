@@ -1,22 +1,41 @@
-// @ts-nocheck
 /**
  * WeChat iLink QR-code login: shows the QR, waits for the phone PIN and reports the confirmed bot credentials.
  */
 
-import { createElement as h, useEffect, useRef, useState } from 'react'
+import { createElement as h, useEffect, useRef, useState, type RefObject } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 
 import { makeId, messageOf } from '../util.ts'
+import type { IlinkQrView, RpcCall, Translator } from '../types.ts'
 
 import { textInput } from './field.tsx'
 
-export function IlinkQrLogin({ id, call, t, alive, onConfirmed }) {
-  const [session, setSession] = useState(null)
+/** The credentials a confirmed login reports to the page. */
+export interface IlinkCredentials {
+  ilinkBotId: string
+  botToken: string
+}
+
+/** The props the QR-login block takes. */
+export interface IlinkQrLoginProps {
+  id: string
+  call: RpcCall
+  t: Translator
+  /** Whether the page is still mounted; a late reply is dropped. */
+  alive: RefObject<boolean>
+  onConfirmed: (credentials: IlinkCredentials) => void
+}
+
+/** The timer handle a poll is scheduled with; the host may not offer `unref`. */
+type PollTimer = ReturnType<typeof setTimeout> & { unref?: () => void }
+
+export function IlinkQrLogin({ id, call, t, alive, onConfirmed }: IlinkQrLoginProps) {
+  const [session, setSession] = useState<IlinkQrView | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
+  const [error, setError] = useState<string | null>(null)
   const [code, setCode] = useState('')
-  const timer = useRef(null)
-  const activeSession = useRef(null)
+  const timer = useRef<PollTimer | null>(null)
+  const activeSession = useRef<string | null>(null)
 
   const stopTimer = () => {
     if (timer.current !== null) { clearTimeout(timer.current); timer.current = null }
@@ -26,9 +45,9 @@ export function IlinkQrLogin({ id, call, t, alive, onConfirmed }) {
     stopTimer()
     const id = activeSession.current
     activeSession.current = null
-    if (id) { void call('ilinkQrCancel', { sessionId: id }).catch(() => {}) }
+    if (id) { call('ilinkQrCancel', { sessionId: id }).catch(() => {}) }
   }, [])
-  const apply = (value) => {
+  const apply = (value: IlinkQrView | null | undefined) => {
     if (!alive.current || !value) return
     activeSession.current = value.sessionId ?? null
     setSession(value)
@@ -40,16 +59,17 @@ export function IlinkQrLogin({ id, call, t, alive, onConfirmed }) {
     }
     if (value.status === 'wait' || value.status === 'scaned') {
       stopTimer()
-      timer.current = setTimeout(() => { void refresh(value.sessionId) }, 1500)
-      if (timer.current?.unref) timer.current.unref()
+      const handle: PollTimer = setTimeout(() => { void refresh(value.sessionId ?? '') }, 1500)
+      timer.current = handle
+      handle.unref?.()
     }
     if (value.status !== 'wait' && value.status !== 'scaned' && value.status !== 'need_verifycode') {
       activeSession.current = null
     }
   }
-  const refresh = async (sessionId) => {
+  const refresh = async (sessionId: string) => {
     try {
-      const value = await call('ilinkQrStatus', { sessionId })
+      const value = await call('ilinkQrStatus', { sessionId }) as IlinkQrView | undefined
       apply(value)
     } catch (err) {
       if (!alive.current) return
@@ -67,7 +87,7 @@ export function IlinkQrLogin({ id, call, t, alive, onConfirmed }) {
       try { await call('ilinkQrCancel', { sessionId: previous.sessionId }) } catch {}
     }
     try {
-      const value = await call('ilinkQrStart')
+      const value = await call('ilinkQrStart') as IlinkQrView | undefined
       if (!alive.current) return
       setCode('')
       apply(value)
@@ -86,7 +106,7 @@ export function IlinkQrLogin({ id, call, t, alive, onConfirmed }) {
       await call('ilinkQrVerify', { sessionId: session.sessionId, code: code.trim() })
       if (!alive.current) return
       setCode('')
-      await refresh(session.sessionId)
+      await refresh(session.sessionId ?? '')
     } catch (err) {
       if (!alive.current) return
       setError(t('ilink.qrFailed', { message: messageOf(err) }))
@@ -135,9 +155,9 @@ export function IlinkQrLogin({ id, call, t, alive, onConfirmed }) {
       : null,
     status === 'need_verifycode' ? h('p', { className: 'wsa-hint' }, t('ilink.qrVerifyHint')) : null,
     status === 'confirmed'
-      ? h('p', { className: 'wsa-notice', role: 'status' }, t('ilink.qrConfirmed', { botId: session.ilinkBotId }))
+      ? h('p', { className: 'wsa-notice', role: 'status' }, t('ilink.qrConfirmed', { botId: session?.ilinkBotId }))
       : null,
-    ['expired', 'verify_code_blocked', 'binded_redirect'].includes(status)
+    ['expired', 'verify_code_blocked', 'binded_redirect'].includes(status ?? '')
       ? h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, t(`ilink.qrStatus.${status}`))
       : status === 'failed'
         ? h('p', { className: 'wsa-notice wsa-notice-error', role: 'alert' }, t('ilink.qrStatus.failed'))
