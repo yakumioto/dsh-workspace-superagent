@@ -623,3 +623,22 @@ test('gitlab forge: release commitCiState reads the pipeline jobs; an all-skippe
   const noJobs = make([])
   assert.equal(await noJobs.commitCiState('g/p', 'sha-1'), 'none', 'a pipeline with no jobs has no valid CI')
 })
+
+test('gitlab forge: the private-token header carries exactly what the token resolves to', async () => {
+  // A pure refactor must not change the bytes on the wire. `fetch` stringifies
+  // a header value, so an unresolvable token has always gone out as the literal
+  // string `undefined` — pinned here so a later "tidy-up" cannot quietly turn
+  // it into an empty header or drop it without deciding to.
+  const withToken = recorder(() => ({ body: { username: 'bot' } }))
+  await createGitlabForge({ baseUrl: 'http://l/api/v4', token: async () => 'gltok', fetchImpl: withToken.fetchImpl }).whoami()
+  assert.equal(withToken.calls[0].headers['private-token'], 'gltok')
+
+  const noToken = recorder(() => ({ body: { username: 'bot' } }))
+  await createGitlabForge({ baseUrl: 'http://l/api/v4', token: async () => undefined, fetchImpl: noToken.fetchImpl }).whoami()
+  assert.equal(noToken.calls[0].headers['private-token'], 'undefined', 'an unresolvable token stringifies, as before the types')
+
+  // No token resolver at all is the one case that sends no header.
+  const noResolver = recorder(() => ({ body: { username: 'bot' } }))
+  await createGitlabForge({ baseUrl: 'http://l/api/v4', fetchImpl: noResolver.fetchImpl }).whoami()
+  assert.equal('private-token' in noResolver.calls[0].headers, false)
+})

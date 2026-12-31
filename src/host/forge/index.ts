@@ -126,9 +126,10 @@ export interface CommentResult {
 
 /** One tag on the remote, with the commit it points at. */
 export interface TagResult {
-  /** Passed through: absent when the platform listed no name/sha. */
+  /** Passed through from the platform's list: absent when it reported none. */
   name?: string
-  sha?: string
+  /** The commit the tag points at; `''` when the platform reported none. */
+  sha: string
 }
 
 /** A platform Release. `url` is null when the platform reported none. */

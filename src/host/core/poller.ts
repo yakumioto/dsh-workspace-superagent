@@ -8,6 +8,7 @@
 // idempotent by their stable providerEventId, so the overlap window can only
 // cause harmless re-reads.
 import { buildPollEvents, isTerminalIssue, isTerminalPr, snapshotId } from '../forge/poll-events.ts'
+import type { PolledEvent, PolledSnapshot } from '../forge/poll-events.ts'
 import { pollSnapshotKey } from '../store/domain.ts'
 import { redact } from '../util/redact.ts'
 import { selfCreatedIssueNumbers } from './provenance.ts'
@@ -64,19 +65,12 @@ export interface PollTracked {
 }
 
 /**
- * One normalized event a round derived. The poller only reads its kind and
- * number (to admit a self-created Issue); the router is the module that knows
- * the rest of the shape.
+ * One normalized event a round derived, as `buildPollEvents` reports it: the
+ * poller only reads its kind and number (to admit a self-created Issue), the
+ * router is the module that knows the rest of the shape. Aliased to the diff's
+ * own type rather than restated, so the two cannot drift apart.
  */
-export interface PollEvent {
-  kind: string
-  number: string | number
-  objectType?: 'issue' | 'pr'
-  [field: string]: unknown
-}
-
-/** A snapshot as `buildPollEvents` derives it: everything but the workspace id the key already carries. */
-export type PollSnapshotInput = Omit<PollSnapshot, 'workspaceId'>
+export type PollEvent = PolledEvent
 
 /** The poller the service keeps: one tick over every enabled workspace, and a bounded stop. */
 export interface EventPoller {
@@ -175,7 +169,7 @@ export function createEventPoller({
    * soon as a write is no longer possible.
    */
   async function persistRound(
-    workspaceId: string, snapshots: PollSnapshotInput[], state: PollState,
+    workspaceId: string, snapshots: readonly PolledSnapshot[], state: PollState,
   ): Promise<boolean> {
     for (const snapshot of snapshots) {
       const written = await writeStore(() => repo.poll_snapshots.put(

@@ -24,7 +24,7 @@ export interface SnapshotFields {
   body?: string
   state?: string
   stateReason?: string
-  labels?: readonly string[]
+  labels?: string[]
   actor?: string
   trusted?: boolean
   createdAt?: string
@@ -36,7 +36,7 @@ export interface SnapshotFields {
   headSha?: string
   headRef?: string
   baseRef?: string
-  approvedBy?: readonly string[]
+  approvedBy?: string[]
 }
 
 /** A snapshot after normalization: every comparable field is present. */
@@ -45,7 +45,7 @@ export interface NormalizedSnapshot extends SnapshotFields {
   body: string
   state: string
   stateReason: string
-  labels: readonly string[]
+  labels: string[]
   actor: string
   createdAt: string
   updatedAt: string
@@ -145,7 +145,17 @@ export interface PolledApproval {
 /** What one poll round produced: the events and the snapshots to persist. */
 export interface PollResult {
   events: PolledEvent[]
-  snapshots: SnapshotFields[]
+  snapshots: PolledSnapshot[]
+}
+
+/**
+ * A snapshot as it leaves the diff: addressable, so the poller can key it. An
+ * object the platform reported without an identifier never becomes one — it
+ * could not be stored (the domain schema requires a number) and could not be
+ * looked up again, so the round simply does not record it.
+ */
+export interface PolledSnapshot extends SnapshotFields {
+  number: PlatformNumber
 }
 
 function text(value: unknown): string {
@@ -363,7 +373,7 @@ export function buildPollEvents({
       events.push({
         repository, objectType: 'pr', number: snapshot.number,
         kind: 'pr_review_submitted', reviewState: 'approved', reviewId: `approval:${actor}`,
-        actor, body: '', labels: snapshot.labels as string[], title: snapshot.title,
+        actor, body: '', labels: snapshot.labels, title: snapshot.title,
         version: snapshot.updatedAt, state: snapshot.state,
         ...(snapshot.headSha ? { headSha: snapshot.headSha } : {}),
         ...(snapshot.headRef ? { headRef: snapshot.headRef } : {}),
@@ -378,7 +388,7 @@ export function buildPollEvents({
     return {
       ...(snapshot.actor ? { creator: snapshot.actor } : {}),
       ...(typeof snapshot.trusted === 'boolean' ? { trusted: snapshot.trusted } : {}),
-      labels: (snapshot.labels ?? []) as string[],
+      labels: snapshot.labels ?? [],
       title: snapshot.title,
       state: snapshot.state,
       ...(snapshot.headSha ? { headSha: snapshot.headSha } : {}),
@@ -439,9 +449,10 @@ export function buildPollEvents({
     })
   }
 
-  const snapshots: SnapshotFields[] = []
+  const snapshots: PolledSnapshot[] = []
   for (const [key, snapshot] of next) {
-    if (dirty.has(key) && snapshot && snapshot.objectType) snapshots.push(snapshot)
+    if (!dirty.has(key) || !snapshot?.objectType || snapshot.number === undefined) continue
+    snapshots.push({ ...snapshot, number: snapshot.number })
   }
   return { events, snapshots }
 }

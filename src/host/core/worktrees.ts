@@ -19,8 +19,13 @@ export interface CommandOutput {
   stderr: string
 }
 
-/** Run one command in a directory; `withProxyRun` adds the workspace proxy. */
-export type CommandRunner = (argv: string[], options: { cwd: string }) => Promise<CommandOutput>
+/**
+ * Run one command in a directory; `withProxyRun` adds the workspace proxy.
+ * Spelled with the same parameter types as the util's `CommandRunner` so a real
+ * runner is assignable here: `withProxyRun` hands back `readonly` argv and may
+ * omit the options.
+ */
+export type CommandRunner = (argv: readonly string[], options?: { cwd?: string }) => Promise<CommandOutput>
 
 /** The workspace proxy an admin normalization may add to the policy record. */
 export interface WorkspaceProxy {

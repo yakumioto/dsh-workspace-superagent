@@ -99,7 +99,12 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }: 
   ): Promise<RequestResult> {
     if (!root) throw new Error('gitlab: apiUrl is not configured')
     const headers: Record<string, string> = { accept: 'application/json' }
-    if (token) headers['private-token'] = (await token()) ?? ''
+    // `fetch` stringifies an undefined header value, so an unresolvable token
+    // reaches the wire as the literal string `undefined` — that is what the
+    // untyped original sent, and this step is a pure refactor. `String()`
+    // reproduces those bytes under a `string`-valued header map; the wart
+    // itself (a missing token should mean no header at all) is its own ticket.
+    if (token) headers['private-token'] = String(await token())
     if (body !== undefined) headers['content-type'] = 'application/json'
     const init: ProxyRequestInit = {
       method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),

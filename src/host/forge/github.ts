@@ -377,7 +377,7 @@ export function createGithubForge(run: (argv: readonly string[], options?: Proxy
 
     async listTags(repo) {
       const list = await listAll(`repos/${repo}/tags`, {})
-      return list.map(tag => ({ name: tag.name, sha: commitShaOf(tag.commit) }))
+      return list.map(tag => ({ name: tag.name, sha: commitShaOf(tag.commit) ?? '' }))
     },
 
     async createTag(repo, { name, sha }) {
