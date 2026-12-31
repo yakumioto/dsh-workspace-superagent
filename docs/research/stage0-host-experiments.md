@@ -3,14 +3,18 @@
 日期：2026-12-19 · DSH 0.3.0-rc.1 · 隔离 DSH_HOME：`/tmp/e0-dsh`
 对照：`docs/design/workspace-superagent-design.md` §10、`docs/research/dsh-host-capabilities.md` §10
 
+> **脚本与原始数据已从版本库移除（2026-12-30，见 [ADR 0042](../adr/0042-remove-experiments.md)）。**
+> 下文提到的 probe 脚本名、`results.json` 与 `probe-out/` 下的 JSON 归档都不再在仓库里；
+> 本报告保留全部结论与观测值，文件名只用来指认是哪一次实验。需要重跑时按 ADR 0042 取回脚本。
+
 ## 方法
 
-- 用一个 overlay Host 插件（`experiments/stage0/stage0.mjs`，经 `--patch experiments/stage0/stage0.patch.yml` 加载）在**隔离的 web profile**内驱动全部实验；不触碰线上 `~/.dsh` 与 `dsh.mioto.me` 服务。
+- 用一个 overlay Host 插件（一个临时 `stage0` 插件，经 `--patch` 加载自己的 patch 文件）在**隔离的 web profile**内驱动全部实验；不触碰线上 `~/.dsh` 与 `dsh.mioto.me` 服务。
 - 模型调用用插件内注册的 mock `LlmAdapter`（provider `e0mock`）代替，按最新用户消息里的 `E0PLAN:{...}` 依次发出 `write` / `bash` 工具调用，使实验不依赖真实 LLM。
 - 测试仓库 `/tmp/e0-work/main`（branch `main`）+ 两个已存在 worktree `wt-a`（`e1-a`）、`wt-b`（`e1-b`），`AGENTS.md` 内容为 `# AGENTS E1 MARKER`。
-- 启动：`DSH_HOME=/tmp/e0-dsh dsh --profile web --patch experiments/stage0/stage0.patch.yml --host 127.0.0.1 --port 0 --no-open`。
-- 结果原始数据：`experiments/stage0/results.json`（每次运行覆盖，所含 sessionId 为最后一次运行）；补充 probe 的脚本、输出在 `experiments/stage0/` 与 `experiments/stage0/probe-out/`。
-- 自动化判据：`node experiments/stage0/verify.mjs`（对 `results.json` 断言 24 项；补充 probe 的判据见各节表格）。
+- 启动：`DSH_HOME=/tmp/e0-dsh dsh --profile web --patch <stage0 patch 文件> --host 127.0.0.1 --port 0 --no-open`。
+- 结果原始数据：`results.json`（每次运行覆盖，所含 sessionId 为最后一次运行）；补充 probe 的输出归档在 `probe-out/`（两者均已不在仓库中，见文首说明）。
+- 自动化判据：一个 `verify` 脚本对 `results.json` 断言 24 项（补充 probe 的判据见各节表格）。
 - 复现：重置 worktree 后运行上面的命令，插件会自行跑 E1→E4 并以退出码 0 结束进程。
 
 ## 结论总览
@@ -62,7 +66,7 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 
 ## E2 补充 · 重启后恢复（2026-12-19）
 
-在同一个隔离 `DSH_HOME=/tmp/e0-dsh` 上重启新的 DSH 进程，用 `experiments/stage0/restart-probe.mjs`、`resume-probe.mjs`、`resolve-probe.mjs`、`resume-tools-probe.mjs`、`archive-probe.mjs`、`storage-probe.mjs` 驱动（每个 probe 都是独立的一次 `dsh --profile web --patch ...` 启动）。
+在同一个隔离 `DSH_HOME=/tmp/e0-dsh` 上重启新的 DSH 进程，用一组独立 probe（restart、resume、resolve、resume-tools、archive、storage）驱动，每个 probe 都是独立的一次 `dsh --profile web --patch ...` 启动。
 
 ### 重启后的可见性
 
@@ -92,7 +96,7 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 - 恢复后执行目录会自动回到持久化的 `workspace-root/change` 位置；Worktree 被清理后应靠 `workingDirectory.ensure` 的回退行为另行防呆（设计 §9-7）。
 - 重启后 Run 的 `running` 状态与「是否还有活 Session」要分开：进程已退出 → `agents.get` 全是 `undefined`，`state().running=false`；是否「中断」应由插件在恢复时核对（设计 §6.4）。
 
-### 崩溃中断的 Run（E2 补充，`experiments/stage0/crash-probe.mjs` + `probe-out/crash-result.json`）
+### 崩溃中断的 Run（E2 补充，crash probe + `probe-out/crash-result.json`）
 
 在 turn 进行中（已记录 `tool/call`、工具 `bash sleep 30` 在途）对宿主进程 `kill -9`，再用新进程读同一个 `DSH_HOME`：
 
@@ -105,7 +109,7 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 
 **实现含义**：插件恢复在途 Run 时，应读 `turn/end.reason.kind === 'interrupted'` 或「有 `tool/call` 无 `tool/result`」的日志证据来判定 `interrupted`，再核对远端副作用（分支 head、PR、评论）后才能决定是否开新 Run；不能因为 `state().running === false` 就当作完成。`job/registered` 里可能有残留的后台进程记录，需按 `job/settled` 判断是否已结束。
 
-### 连续两次 followup（E2 补充，`experiments/stage0/multi-turn-probe.mjs` + `probe-out/multi-turn-result.json`）
+### 连续两次 followup（E2 补充，multi-turn probe + `probe-out/multi-turn-result.json`）
 
 同一 Session 连续入队两条消息（第一条触发 `bash sleep 2` 的工具调用，第二条是纯文本）：
 
@@ -122,7 +126,7 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 
 ## 补充 · storageDomain 跨重启持久化
 
-`experiments/stage0/storage-probe.mjs`（需在隔离 DSH_HOME 下手写 domain：`defineDomain` 风格的 `{name:'e0probe', version:1, tables:{items:{valueSchema:zod}}}`）：
+storage probe（需在隔离 DSH_HOME 下手写 domain：`defineDomain` 风格的 `{name:'e0probe', version:1, tables:{items:{valueSchema:zod}}}`）：
 
 | 检查 | 观测 |
 |---|---|
@@ -131,7 +135,7 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 | 删除 | `table.delete('b')`（或 `remove`）后 `get('b')=undefined`，`size=1` |
 | schema 校验 | 用错误的记录结构写入（或打开时）会被拒：`DomainError: stored record ... does not match its schema`。`tables` 里的值必须是 `valueSchema`（zod），不是 JSON Schema 对象 |
 
-### 目录消失时的回退（E1 补充，`experiments/stage0/wd-gone-probe.mjs` + `probe-out/wd-gone-result.json`）
+### 目录消失时的回退（E1 补充，wd-gone probe + `probe-out/wd-gone-result.json`）
 
 把 Session 的 `workingDirectory.set` 到 `/tmp/e0-work/gone-dir`，然后删除该目录再调用 `workingDirectory.ensure(agent)`：
 
@@ -142,7 +146,7 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 
 **实现含义**（设计 §9-7 已列出该风险，实测证实）：回收 worktree 前必须确保没有活 Session 还指向它，否则下一次 `ensure` 会把该 Worker 的执行目录**悄悄移回主目录**（沙箱根一起变），违背「不得自动回退主目录」。插件回收前应先 `dispose()` 相关 Worker 或在回收前改写其目录；对残留 Session 做检查。
 
-### 自管 worktree + 迁入 Worker + 沙箱内提交（E1 补充，`experiments/stage0/worktree-self-managed-probe.mjs` + `probe-out/worktree-self-managed-result.json`）
+### 自管 worktree + 迁入 Worker + 沙箱内提交（E1 补充，worktree-self-managed probe + `probe-out/worktree-self-managed-result.json`）
 
 按设计 §5.2-2 用插件侧 `ctx.subprocess.spawn` 执行 `git worktree add .worktrees/issue-1 -b agent/issue-1 HEAD`（不用 `ctx.worktrees`），再把用 `sessionController.create({workspaceId})` 建的 Worker `workingDirectory.set` 进去：
 
@@ -179,11 +183,11 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 | 限制的作用范围 | `restrict` 只影响该 Session 的模型可见工具；其它 Session 仍可见 `bash`（E1 的请求列表含 bash） |
 | 只读审查组合（§5.4 姿态） | `permissionPresets.set(session,'read-only')` + `agent.ctx.tools.restrict({deny:['bash','write','edit','apply_patch']})`：该 Session 下一次请求 29 个工具，上述 4 个均不在列表中；模型调用 `write`/`bash` 只得到 `Error: unknown tool "write"` / `"bash"`，无任何文件写出。两道闸（工具面 + 沙箱）同时用才等于「只读审查不能写」 |
 
-### 外部 PR 审查的 AGENTS.md 来源（E3 补充，`experiments/stage0/review-agents-probe.*`）
+### 外部 PR 审查的 AGENTS.md 来源（E3 补充，review-agents probe）
 
 设计 §5.4 要求外部 PR 审查 Worker 的 `AGENTS.md` 取**可信主分支版本**。实测：把只读 Session 的 `workingDirectory.set` 到 detached 的 PR worktree（`/tmp/e0-work/pr-99`，其 `AGENTS.md` 被改成 `# AGENTS PR UNTRUSTED MARKER`）后，首个模型请求里出现的是 **PR 工作树版本**，不是主目录版本（`hasUntrusted:true, hasTrusted:false`）——`agent-instructions` 按当前执行目录向上查找，不会自动取主分支。
 
-可行的抑制（`experiments/stage0/review-filter-probe.*`）：在该 review agent 的 `agent.ctx` 上注册 `agent/pre-step` 监听器（`prepend:true`），在 `next()` 之后重写 `decision.messages` 里 `source.kind === 'agent-instructions'` 且来自 PR 内容的文本，替换为主分支读到的 `AGENTS.md` 文本。实测首个请求 `hasTrusted:true, hasUntrusted:false`。注意：
+可行的抑制（review-filter probe）：在该 review agent 的 `agent.ctx` 上注册 `agent/pre-step` 监听器（`prepend:true`），在 `next()` 之后重写 `decision.messages` 里 `source.kind === 'agent-instructions'` 且来自 PR 内容的文本，替换为主分支读到的 `AGENTS.md` 文本。实测首个请求 `hasTrusted:true, hasUntrusted:false`。注意：
 
 - 这只验证了基线消息；工具触达文件后 `agent-instructions` 会追加增量消息（`source.kind === 'agent-instructions', changes`），同样需要过滤/替换。
 - 若同时把 PR 分支的 `AGENTS.md` 当作待分析输入，需以普通文本注入并标注为不可信数据，不能让它以 `agent-instructions` 身份进入。
@@ -207,7 +211,7 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 
 ### 补充：`dingtalk-stream` SDK 离线验证（2026-12-19）
 
-在 `/tmp/e0-dsh/imtest` 安装了真实 SDK `dingtalk-stream@2.1.6-beta.1`，不连平台、无需凭据：用 `DWClient.onDownStream()` 注入合成的 Stream 帧，脚本与输出见 `experiments/stage0/dingtalk-sdk-probe.{mjs,out}`。
+在 `/tmp/e0-dsh/imtest` 安装了真实 SDK `dingtalk-stream@2.1.6-beta.1`，不连平台、无需凭据：用 `DWClient.onDownStream()` 注入合成的 Stream 帧，脚本输出归档在 `probe-out/`。
 
 | 观察 | 结果 |
 |---|---|
@@ -220,7 +224,7 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 
 该验证证实了设计 §2.2 的适配器约定（ACK 先于处理、幂等键用帧 `headers.messageId`、replyTarget 取 `sessionWebhook`、身份用 `senderStaffId`），但**没有**连接真实钉钉网关。
 
-### 补充：适配器契约原型验证（`experiments/stage0/adapter-probe.{mjs,out}`）
+### 补充：适配器契约原型验证（adapter probe）
 
 在真实 SDK 上用假 socket + 本地 HTTP 端点（冒充 `sessionWebhook`）驱动一个最小 `ImAdapter` 原型，验证设计 §2.2 约定：
 
@@ -235,17 +239,17 @@ W1 用 `ctx.agents.create({sessionId: 新id, agentOptions:{provider,model}, meta
 
 限制：该原型只证明 SDK 帧处理 + 适配器接口可成立，不证明真实钉钉网关的连接/鉴权/投递。去重在原型里是内存 Map，正式实现须按设计 §2.2-2 落持久队列（跨重启仍去重）。
 
-### 补充：本地假网关上的 WebSocket/ACK 全链路（`experiments/stage0/fake-gateway-probe.{mjs,out}`）
+### 补充：本地假网关上的 WebSocket/ACK 全链路（fake-gateway probe）
 
 用本地 `ws` 服务器冒充钉钉 Stream 网关（桩掉 `getEndpoint()`，不访问平台、不需要凭据），让真实 `DWClient.connect()` 走完整 WebSocket 路径：连接建立（`client.connected=true`）、收到 `CALLBACK` 帧、适配器回调里 `socketCallBackResponse(headers.messageId,'OK')` 发出 ACK 帧（`{code:200, headers.messageId:'ws-frame-001', data:'{"response":"OK"}'}`）。这证明 SDK 的 WS 收发与显式 ACK 链路可工作；平台握手鉴权（`getEndpoint` 换取 ws 地址 + ticket）仍未真实验证。
 
-### 补充：凭据被拒时 `connect()` 的行为（`experiments/stage0/connect-fail-probe.{mjs,out}`）
+### 补充：凭据被拒时 `connect()` 的行为（connect-fail probe）
 
 用假凭据（`e0-fake-appkey` / `e0-fake-secret`）调用真实 `DWClient.connect()` 访问钉钉网关端点：`getEndpoint` 收到 HTTP 401，`getAccessToken` 失败；**`connect()` 不抛错、约 75 ms 后 resolve**，此时 `connected=false, registered=false`。实现含义：适配器不能只看 `connect()` 是否抛错，必须检查 `client.connected`/`client.registered` 并在未连接时把 Bot 状态标成 `failed`、按退避重试；失败信息只拿到「Request failed with status code 401」，日志里不要把 `clientSecret` 写进去。
 
 ### 真实钉钉 Stream 验证（2026-12-19，用户提供企业内部应用凭据后）
 
-脚本 `experiments/stage0/dingtalk-live-probe.mjs`（凭据放 `/tmp/e0-dsh/dingtalk.json`、权限 600，不进仓库），结果（身份字段已脱敏）存档 `probe-out/dingtalk-live-result.json`：
+dingtalk-live probe（凭据放 `/tmp/e0-dsh/dingtalk.json`、权限 600，不进仓库），结果（身份字段已脱敏）存档 `probe-out/dingtalk-live-result.json`：
 
 | 步骤 | 观测 |
 |---|---|

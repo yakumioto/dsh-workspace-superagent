@@ -16,6 +16,18 @@ For the DSH `web` profile, run
 dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
 ```
 
+The npm tarball already contains the build output in `lib/`, so installing from npm needs no build step. A local checkout (`link:`, `file:`, or `plugin_manager install_bundle({ target: "/path/to/checkout" })`) or a GitHub source install loads the sources instead, so run this in the checkout first:
+
+```sh
+npm ci && npm run build
+```
+
+The repository no longer commits `lib/`; without that step the plugin has no entry point to load.
+
+That command also produces the browser half: `scripts/build.mjs` bundles `src/client/` into `lib/client.js` with esbuild (`exports["./client"]`), and the repository does not commit `client.js`. `npm test` rebuilds that artifact first through `pretest` (`node scripts/build.mjs --client`), so the tests run against the real artifact; use the same command to rebuild only the browser half.
+
+When changing the code, go `npm ci` → `npm run build` → `npm run check`: `check` runs the type check, the build, the version check, the unit tests and lint in that order and stops at the first failure. [Test and lint](docs/guide.en.md#test-and-lint) says where the build output goes and why the step is needed.
+
 [Connect WeChat and GitHub](#try-it-out)
 
 ## Say you spot a bug on your phone

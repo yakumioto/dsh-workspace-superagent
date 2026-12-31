@@ -1,6 +1,6 @@
 # ADR 0011 — Pre-merge version check and version-bump Run
 
-> **Superseded (2026-12-28, issue #177):** the pre-merge version check and the `pr_version_missing` version-bump Run are removed; a PR no longer raises a version. See ADR 0030.
+> **Superseded (2026-12-28, issue #177):** the pre-merge version check and the `pr_version_missing` version-bump Run are removed; a PR no longer raises a version. See ADR 0032.
 
 Date: 2026-12-21 · Status: accepted · Stage: release flow follow-up (issue #47)
 Amends: ADR 0010 (a version-bump Run is also triggered before the merge)

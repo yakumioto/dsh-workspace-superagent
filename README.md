@@ -16,6 +16,18 @@ Workspace SuperAgent 是 [DeepSeek Harness（DSH）](https://github.com/deepseek
 dsh plugin --profile web add @yakumioto/dsh-workspace-superagent
 ```
 
+npm 上的发布包已经包含构建产物 `lib/`，安装时不需要自己编译。从本地检出（`link:`、`file:`，或 `plugin_manager install_bundle({ target: "/path/to/checkout" })`）或 GitHub 源码安装时加载的是源码，需要先在检出目录里执行：
+
+```sh
+npm ci && npm run build
+```
+
+仓库不再提交 `lib/`；少了这一步，插件没有可加载的入口。
+
+这条命令同时产出浏览器部分：`scripts/build.mjs` 用 esbuild 把 `src/client/` 打包成 `lib/client.js`（`exports["./client"]`），仓库不提交 `client.js`。`npm test` 通过 `pretest`（`node scripts/build.mjs --client`）先重建这份产物，因此测试跑在真实产物上；只改浏览器部分时也可以用同一条命令只重建它。
+
+改代码时按 `npm ci` → `npm run build` → `npm run check` 的顺序：`check` 依次跑类型检查、构建、版本检查、单元测试与 lint，任何一项失败都会停下。构建产物的位置与这一步的必要性见[测试与检查](docs/guide.md#测试与检查)。
+
 [接入微信和 GitHub，试跑第一个任务](#第一次试用)
 
 ## 从一句话到一份 PR

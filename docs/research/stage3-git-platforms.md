@@ -88,7 +88,7 @@
 ## 4. 已知限制
 
 - Gitea 1.22 无 CI 状态 webhook：Gitea 平台上的失败 CI 不会自动触发修复 Run（未实现轮询补查）。
-- GitLab 17.10.0 已在本地 Docker 真实实例实测（项目 `root/sa4repo`、MR/Issue/Note Hook、真实 REST 调用；见 `experiments/stage3/README.md`）。实测发现与文档口径的差异：
+- GitLab 17.10.0 已在本地 Docker 真实实例实测（项目 `root/sa4repo`、MR/Issue/Note Hook、真实 REST 调用；驱动它的 stage-3 harness 已从版本库移除，取回方式见 [ADR 0042](../adr/0042-remove-experiments.md)）。实测发现与文档口径的差异：
   - webhook 负载的 `updated_at` 是 `YYYY-MM-DD HH:MM:SS UTC` 格式（非 ISO T/Z），归一化时转成 ISO 才能参与版本比较（`gitlabVersion`）。
   - 同一秒内的多个事件（评论与关闭同 `updated_at`）版本相同：同版本事件仍须更新票据状态（`isSameVersion`），否则关闭被丢弃。
   - MR 推送后 `detailed_merge_status` 异步计算，立即合并返回 422「Branch cannot be merged」，需要等 `mergeable`。

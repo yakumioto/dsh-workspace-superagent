@@ -173,7 +173,7 @@ export interface ImAdapter {
 
 | 需求能力 | 宿主的落点 | 我们的做法 | 依据 |
 |---|---|---|---|
-| 每个 IM 对话复用一个 Session | `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })` / `ctx.agents.resume({ resumeSessionId })` → `AgentHandle`；`agent.followup`；`session/event` 的 `turn/end`；`handle.dispose()` | 首次创建，之后按 `im_conversations` 绑定恢复，结束（或超时取消）后 dispose Agent；首个 `turn/start` 后 attach 到 Workspace 成员列表；标题为 `问答 · <最新话题>` 并随话题更新；同一会话新消息打断当前 turn 后立即处理，历史由 Session 自身保留；`/new` 重置 | 宿主调研 §1.4、ADR 0010、ADR 0023 |
+| 每个 IM 对话复用一个 Session | `ctx.agents.create({ sessionId, meta: { cwd: workspace.path, agentPreset }, setup })` / `ctx.agents.resume({ resumeSessionId })` → `AgentHandle`；`agent.followup`；`session/event` 的 `turn/end`；`handle.dispose()` | 首次创建，之后按 `im_conversations` 绑定恢复，结束（或超时取消）后 dispose Agent；首个 `turn/start` 后 attach 到 Workspace 成员列表；标题为 `问答 · <最新话题>` 并随话题更新；同一会话新消息打断当前 turn 后立即处理，历史由 Session 自身保留；`/new` 重置 | 宿主调研 §1.4、ADR 0031、ADR 0023 |
 | 每 Run 全新 Session | `ctx.agents.create({ sessionId: 新id, meta: { cwd: workspace.path, agentPreset }, setup })` → `AgentHandle` | 由 Runner 持有 handle，结束时 `handle.dispose()` | §1.4、§9-1 |
 | 独立工作目录 | `ctx.workingDirectory.set(agent, worktreePath)`；`tool-fs/tool-bash/agent-instructions/sandbox-policy` 随当前目录 | 创建后立即 set；4 件套跟随（AGENTS.md、沙箱、路径、skill） | §2.1-2.4 |
 | 完成/失败/取消信号 | `session/event` 的 `turn/start`、`turn/end.reason`、`agent/error`；`sessionController.wait`（`pendingInput`） | 订阅该 Worker sessionId 的事件；`turn/end` 记录终态；业务结果靠工具回执 | §3.1-3.2 |
@@ -189,7 +189,7 @@ export interface ImAdapter {
 
 **Base 分支同步**（ADR 0017）：插件从不 `pull` / `checkout` / `reset` 用户的工作区检出。准备 work Run 的 worktree 前总会经工作区 `proxy` 执行 `git fetch origin <baseBranch>`，同一工作区的在途 fetch 共用一个 Promise（并发 Run 不会竞争共享的 `.git`）。新建分支的 `baseCommit` 取 `origin/<baseBranch>` 的最新提交并写入 Run 与 Worktree 记录；复用已有分支的 worktree 也执行 fetch，Worker 提示词给出 `origin/<baseBranch>` 与 worktree base，便于合并最新 base。fetch 失败时记录日志、明确回退到本地 `HEAD`，并把 `baseSync`（ok / source / commit / error）写入 Run/Worktree 记录与 Worker 提示词，绝不静默当作成功。IM 对话 Session 每条消息启动时同样 fetch（同一工作区 60 秒内复用结果），并采用快照 worktree 方案（按提示词只读使用，并非技术强制）：在 `.worktrees/base-<commit>` 创建或复用固定到 `origin/<baseBranch>` 的 detached worktree；Session 的 `cwd` 仍是工作区路径（保持 Workspace 成员规则），提示词给出快照路径、工作区本地 `HEAD` 与 `origin/<baseBranch>` 的 ahead/behind 关系。快照按 commit 寻址，刷新不会改动旧快照；同一工作区的快照刷新用锁串行。快照持有按本轮入站消息计（不是按 Session），本轮结束并 dispose Agent 后释放，最后一个持有者释放且快照干净、无存活 Session 指向时自动回收（ADR 0018、ADR 0023）。
 
-**未合并 PR 自动同步与版本门禁**（ADR 0019）：就绪轮询的 `viewPr` 额外报告 `behindBase`（GitHub compare `behind_by > 0`、GitLab MR `diverged_commits_count > 0`、Gitea pull `merge_base !== base.sha`，读取失败为 `null`）；落后的内部 PR 由合成事件 `pr_base_sync`（id 绑定 head 与 base commit）启动 PR 分支上的 work Run 合并最新 base，推送后平台重新跑 CI，冲突/CI 失败分别落入 `pr_conflict_detected` / `pr_check_failed` 流程；外部 PR 不改写分支、不启动 Run：就绪轮询对启用了 `reviewExternalPr` 工作区的打开外部 PR 检查冲突与落后，命中时经 CallIntent 账本在 PR 上发一条提示评论（按 `(PR, head)` 去重，base 前进不重复提示，草稿跳过，`superagent_external_pr_comment`）。`release/vX.Y.Z` 版本 PR 豁免。PR 一旦 merged 或 closed 即为终态：就绪轮询不再为它派发或启动任何合成修复工作（`pr_base_sync` / `pr_conflict_detected`），而改以终态修正 Ticket 并记日志；这道判定在派发前（确认读）、准入侧（事件自带状态 → `pr-not-open`）与 Run 启动前（`cancelled`，不建 worktree/Session）三处复核（Issue #219）。版本门禁（合并前版本检查、`pr_version_missing` 与 CI 的每次 PR 升版本要求）已移除（ADR 0030）；CI 的 `check-version.mjs` 在 `release/vX.Y.Z` 的 pull request 上按分支名中的目标版本校验 `package.json`/`package-lock.json`，其他 PR 只校验两者一致。
+**未合并 PR 自动同步与版本门禁**（ADR 0019）：就绪轮询的 `viewPr` 额外报告 `behindBase`（GitHub compare `behind_by > 0`、GitLab MR `diverged_commits_count > 0`、Gitea pull `merge_base !== base.sha`，读取失败为 `null`）；落后的内部 PR 由合成事件 `pr_base_sync`（id 绑定 head 与 base commit）启动 PR 分支上的 work Run 合并最新 base，推送后平台重新跑 CI，冲突/CI 失败分别落入 `pr_conflict_detected` / `pr_check_failed` 流程；外部 PR 不改写分支、不启动 Run：就绪轮询对启用了 `reviewExternalPr` 工作区的打开外部 PR 检查冲突与落后，命中时经 CallIntent 账本在 PR 上发一条提示评论（按 `(PR, head)` 去重，base 前进不重复提示，草稿跳过，`superagent_external_pr_comment`）。`release/vX.Y.Z` 版本 PR 豁免。PR 一旦 merged 或 closed 即为终态：就绪轮询不再为它派发或启动任何合成修复工作（`pr_base_sync` / `pr_conflict_detected`），而改以终态修正 Ticket 并记日志；这道判定在派发前（确认读）、准入侧（事件自带状态 → `pr-not-open`）与 Run 启动前（`cancelled`，不建 worktree/Session）三处复核（Issue #219）。版本门禁（合并前版本检查、`pr_version_missing` 与 CI 的每次 PR 升版本要求）已移除（ADR 0032）；CI 的 `check-version.mjs` 在 `release/vX.Y.Z` 的 pull request 上按分支名中的目标版本校验 `package.json`/`package-lock.json`，其他 PR 只校验两者一致。
 
 **释放会话的已知缺口**（宿主调研 §9-1）：`AgentHandle.dispose()` 会「停循环、等退出、注销 agent、从 store 移除 session」。Run 的权威记录在插件自己的 storage domain 里，不依赖会话日志持久；会话日志在 dispose 之后是否仍可读由 E2 验证，不作为设计前提。
 
@@ -284,7 +284,7 @@ RunRunner：
 - 来源判定：PR 的 `headRef` 匹配插件工具已确认的 `CallIntent`，**或**匹配本工作区某个 work Run 的 `branch`（例如 `agent/issue-N`），即判定内部 PR。**不能**仅凭作者或正文引用判定；分支匹配只认本插件创建的 Run 分支。
 - 事件与回执谁先到都合并到同一张 PR Ticket：以 `(forge, repository, prNumber)` 定位；回执丢失时先查平台。已存在的 external PR Ticket 会在后续事件到达时按上述规则升级为内部；分支匹配的 PR 补写 `branch`/`worktreeId` 并与对应 Issue Ticket 建立 `implements`/`implemented-by` 双向链接。
 - 三类 PR：
-  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败、readiness 轮询发现 PR 与基线分支冲突（`pr_conflict_detected`）时触发新 Worker 在原分支修复。发布由用户在 IM 发送 `/release` 确认触发：插件计算并冻结目标版本，release purpose 的 Worker Run 按项目 `AGENTS.md` 打开 `release/vX.Y.Z` 版本 PR，人工合并并通过发布前校验后由插件打 tag 并创建 Release（ADR 0030）。
+  - 内部（`CallIntent` 匹配或 work Run 分支匹配）→ 关联 Issue Ticket；Review/CI 失败、readiness 轮询发现 PR 与基线分支冲突（`pr_conflict_detected`）时触发新 Worker 在原分支修复。发布由用户在 IM 发送 `/release` 确认触发：插件计算并冻结目标版本，release purpose 的 Worker Run 按项目 `AGENTS.md` 打开 `release/vX.Y.Z` 版本 PR，人工合并并通过发布前校验后由插件打 tag 并创建 Release（ADR 0032）。
   - 外部（无匹配，确认由插件外提交者创建）→ 独立建票，可启动审查 Worker（detached 目录，权限与工具与 work Run 相同，行为由 `prompts.review` 说明）。
   - 外部引用 Issue → 关联两票据，提示已有实现并核对是否重复开发。
 - Review / CI 事件触发新 Run 前先读最新讨论与提交，避免重复处理已解决意见或过期 CI 结果（需求 §4.3）。
@@ -414,7 +414,7 @@ RunRunner：
 
 ### 阶段 0 · 宿主实验（需求 §8 阶段 1，对应宿主调研 §10）
 
-> **状态（2026-12-19）**：**E1–E4 全部通过**（E4 含真实钉钉 Stream 验证）；E2 补充验证了重启后可见性、`agents.resume` 恢复与 `storageDomain` 持久化（resume 必须在 setup 里重挂预设，否则工具表为空）；E4 宿主侧路由/鉴权/去重通过，`dingtalk-stream@2.1.6-beta.1` 的 CALLBACK 显式 ACK / 帧 `headers.messageId` 去重 / EVENT 自动 ACK / 最小适配器原型（ACK 先于处理、replyTarget 发送、过期回退）已离线验证；`connect()` 在凭据被拒时不抛错而静默 `connected=false`，适配器必须检查连接状态。**真实钉钉 Stream 已实测通过**（凭据换取 token、网关握手、收到真实机器人单聊消息、立即 ACK、用 `sessionWebhook` 异步回文本 HTTP 200）；实测发现网关不下发 SDK 期望的 `REGISTERED` 帧，`client.registered` 恒为 false，适配器应以 `connected` + 实际消息判定就绪。未覆盖：真实重投时序、过期后主动发送 API、多实例投递语义。证据与原始数据见 `docs/research/stage0-host-experiments.md`、`experiments/stage0/`（`verify.mjs` 对 24 项通过标准逐条断言）。
+> **状态（2026-12-19）**：**E1–E4 全部通过**（E4 含真实钉钉 Stream 验证）；E2 补充验证了重启后可见性、`agents.resume` 恢复与 `storageDomain` 持久化（resume 必须在 setup 里重挂预设，否则工具表为空）；E4 宿主侧路由/鉴权/去重通过，`dingtalk-stream@2.1.6-beta.1` 的 CALLBACK 显式 ACK / 帧 `headers.messageId` 去重 / EVENT 自动 ACK / 最小适配器原型（ACK 先于处理、replyTarget 发送、过期回退）已离线验证；`connect()` 在凭据被拒时不抛错而静默 `connected=false`，适配器必须检查连接状态。**真实钉钉 Stream 已实测通过**（凭据换取 token、网关握手、收到真实机器人单聊消息、立即 ACK、用 `sessionWebhook` 异步回文本 HTTP 200）；实测发现网关不下发 SDK 期望的 `REGISTERED` 帧，`client.registered` 恒为 false，适配器应以 `connected` + 实际消息判定就绪。未覆盖：真实重投时序、过期后主动发送 API、多实例投递语义。证据与原始数据见 `docs/research/stage0-host-experiments.md`（其中 24 项通过标准当时由 `verify.mjs` 逐条断言；probe 脚本已从版本库移除，见 ADR 0042）。
 
 | 实验 | 验证什么 | 通过标准 |
 |---|---|---|
@@ -427,13 +427,13 @@ RunRunner：
 
 钉钉 Bot → IM 触发的临时 Session 建 Issue → 准入 → Run → Worker 开 PR（GitHub）→ Review 触发新 Run 在原分支修复 → 人手动合并。对应需求阶段 2，AT-01/02/03/05/09 覆盖。
 
-> **状态（2026-12-19）**：**已实现并跑通**。bundle 源码在本仓库（`package.json` + `cordis.patch.yml` + `lib/`），隔离 DSH_HOME 集成验证（mock LLM + 假 `gh` + 本地 webhook，`experiments/stage1/`）通过：IM 建 Issue、标签准入建 Run、Worker 在 `.worktrees/issue-1` 提交并 `superagent_push`/`superagent_create_pr` 开 PR（CallIntent 记来源）、Review 期间事件挂起并在 Run 结束后重评、新 Worker 同一分支修复、人工合并更新 PR Ticket；所有临时 Session 均使用完整工具集（2026-12-20 起不再限制任何命令/工具，见 §7 与 ADR 0006）；后续 #71/#77 改为每条 IM 消息新建临时 Session、重启后由新的临时 Session 重放 `pending` 入站消息（ADR 0014、ADR 0016）；#122 起每个 IM 对话长期复用一个 Session、按消息恢复（ADR 0023）。未覆盖：真实钉钉网关（阶段 0 已验）、真实 GitHub API、外部 PR 审查、目录回收与崩溃恢复（阶段 2）。
+> **状态（2026-12-19）**：**已实现并跑通**。bundle 源码在本仓库（`package.json` + `cordis.patch.yml` + `lib/`），隔离 DSH_HOME 集成验证（mock LLM + 假 `gh` + 本地 webhook，stage-1 harness；脚本已从版本库移除，见 ADR 0042）通过：IM 建 Issue、标签准入建 Run、Worker 在 `.worktrees/issue-1` 提交并 `superagent_push`/`superagent_create_pr` 开 PR（CallIntent 记来源）、Review 期间事件挂起并在 Run 结束后重评、新 Worker 同一分支修复、人工合并更新 PR Ticket；所有临时 Session 均使用完整工具集（2026-12-20 起不再限制任何命令/工具，见 §7 与 ADR 0006）；后续 #71/#77 改为每条 IM 消息新建临时 Session、重启后由新的临时 Session 重放 `pending` 入站消息（ADR 0014、ADR 0016）；#122 起每个 IM 对话长期复用一个 Session、按消息恢复（ADR 0023）。未覆盖：真实钉钉网关（阶段 0 已验）、真实 GitHub API、外部 PR 审查、目录回收与崩溃恢复（阶段 2）。
 
 ### 阶段 2 · 独立审查与异常
 
 外部 PR 只读审查；事件去重/乱序、并发锁、重启恢复、回执丢失、失败上限、目录回收。对应 AT-04/06/07/08/10/11/12/13/14/16。
 
-> **状态（2026-12-19）**：**已实现并通过隔离集成验证**。决策见 `docs/adr/0002-stage2-review-and-recovery.md`；证据见 `experiments/stage2/README.md`（mock LLM + 假 `gh` + 本地签名 webhook，隔离 `DSH_HOME`）与 `test/stage2.test.mjs`：
+> **状态（2026-12-19）**：**已实现并通过隔离集成验证**。决策见 `docs/adr/0002-stage2-review-and-recovery.md`；证据见 `tests/host/stage2.test.mjs`（当时的 stage-2 harness 用 mock LLM + 假 `gh` + 本地签名 webhook 在隔离 `DSH_HOME` 下跑通；harness 脚本已从版本库移除，见 ADR 0042）：
 > - 外部 PR 审查：detached `.worktrees/pr-<n>` 固定待审提交；2026-12-20 起与 work Run 一样以 `danger-full-access` 运行、工具集完整，审查行为由 `prompts.review` 配置文本说明（ADR 0006）。评审 Run 结束时插件依据 Run 报告自动在 PR 上发布一条评审结论评论（被评审 commit、结论、摘要与发现；`superagent_review_comment` CallIntent 去重并抑制回显），不依赖 Worker 自行调用 `superagent_comment`。
 > - 来源判定：已确认的 `superagent_create_pr` CallIntent 回执，**或** PR `headRef` 等于本工作区某个 work Run 的 `branch`（Worker 直接用 `gh pr create` 开 PR 的情形），使 PR Ticket `source.kind='run'`；事件先到、回执未落时标 `provenance-unknown` 挂起而不误开审查；回执到达后归并同一 Ticket；正文 Issue 引用只建上下文链接。
 > - 事件：delivery 重放为 duplicate；ISO 时间戳按同类比较，旧提交的 CI 失败与同 head 的 synchronize 被识别为过时；自身评论按 CallIntent `commentId` 抑制。
@@ -447,7 +447,7 @@ RunRunner：
 
 GitHub、GitLab、Gitea 分别跑核心场景，记录版本、通过项、限制与缺口（AT 全部；AT-15 合并与关闭）。
 
-> **状态（2026-12-19）**：**已实现**。新增 GitLab / Gitea 的 ForgePort（REST API）与 webhook 验签/归一化，按平台路由（`/superagent/github`、`/superagent/gitea`、`/superagent/gitlab`）；`WorkspaceBinding.project` 支持 `forge/host/apiUrl/tokenRef`。证据与限制见 `docs/research/stage3-git-platforms.md`、`experiments/stage3/README.md`、`test/platforms.test.mjs`：
+> **状态（2026-12-19）**：**已实现**。新增 GitLab / Gitea 的 ForgePort（REST API）与 webhook 验签/归一化，按平台路由（`/superagent/github`、`/superagent/gitea`、`/superagent/gitlab`）；`WorkspaceBinding.project` 支持 `forge/host/apiUrl/tokenRef`。证据与限制见 `docs/research/stage3-git-platforms.md` 与 `tests/host/platforms.test.mjs`（当时的 stage-3 harness 脚本已从版本库移除，见 ADR 0042）：
 > - Gitea：本地真实 Gitea 1.22.6 跑通 Issue 标签准入 → Run → Worker 开 PR → 外部 PR 只读审查 → Review 修复 → 人工合并 → 票据更新/目录回收；审查提交拉取 `refs/pull/<n>/head`。**限制**：Gitea 1.22 无 CI 状态 webhook，CI 失败不自动触发修复。
 > - GitLab：本地真实 GitLab CE 17.10.0 跑通同一核心流程（真实 REST 与 Issue/MR/Note Hook，`X-Gitlab-Token` 校验）：标签准入 → Run → MR !1（来源 `run`）→ reviewer note 触发修复 → 外部 MR !2 只读审查 → 未合并关闭保留现场 → 人工合并 → 回收；审查提交拉取 `refs/merge-requests/<n>/head`。另有 REST v4 stub 版 harness 用于离线回归。
 > - GitHub：沿用阶段 1/2（假 `gh` + 本地签名 webhook），本次未回归到真实 API。
@@ -455,7 +455,7 @@ GitHub、GitLab、Gitea 分别跑核心场景，记录版本、通过项、限�
 
 ### 阶段 4 · 主动轮询（取代 webhook）
 
-> **状态（2026-12-19）**：**已实现**。移除入站 webhook 路由与 webhook 密钥字段；插件按 `pollIntervalMs` 主动调用各平台 API（GitHub `gh api`、GitLab REST v4、Gitea REST v1），以快照 diff 产出与原 webhook 相同的事件，事件 id 稳定可去重。首次轮询只记录开放 Issue/PR 基线、不补发旧事件；失败保留游标并退避。决策与端点清单见 `docs/adr/0005-poll-git-platforms.md` 与 `docs/research/polling-git-platforms.md`；测试见 `test/polling.test.mjs` 与 `test/platforms.test.mjs`（各平台 poll 拉取）。Gitea 的 CI 状态改为每次轮询读取 commit status，失败 CI 可触发修复 Run。
+> **状态（2026-12-19）**：**已实现**。移除入站 webhook 路由与 webhook 密钥字段；插件按 `pollIntervalMs` 主动调用各平台 API（GitHub `gh api`、GitLab REST v4、Gitea REST v1），以快照 diff 产出与原 webhook 相同的事件，事件 id 稳定可去重。首次轮询只记录开放 Issue/PR 基线、不补发旧事件；失败保留游标并退避。决策与端点清单见 `docs/adr/0005-poll-git-platforms.md` 与 `docs/research/polling-git-platforms.md`；测试见 `tests/host/polling.test.mjs` 与 `tests/host/platforms.test.mjs`（各平台 poll 拉取）。Gitea 的 CI 状态改为每次轮询读取 commit status，失败 CI 可触发修复 Run。
 
 ### 首版范围之外
 
