@@ -138,5 +138,5 @@ export async function describeUpdate({
     }
   }
 
-  return { ...info, version, tag, notes: notes === null ? null : boundNotes(notes), notesSource }
+  return { version, tag, notes: notes === null ? null : boundNotes(notes), notesSource }
 }

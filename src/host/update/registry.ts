@@ -50,9 +50,8 @@ export function publishedReleases({
   run, repository, cwd, ghCommand = 'gh', log = () => {},
 }: ReleaseListOptions): Promise<unknown[] | null> {
   if (typeof repository !== 'string' || repository === '') return Promise.resolve(null)
-  const repo = repository
   return (async () => {
-    const text = await ghApi({ run, cwd, ghCommand, log }, `repos/${repo}/releases?per_page=100`)
+    const text = await ghApi({ run, cwd, ghCommand, log }, `repos/${repository}/releases?per_page=100`)
     return text === null ? null : publishedOf(parseJson(text))
   })()
 }
