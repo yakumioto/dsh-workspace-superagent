@@ -5,6 +5,8 @@ Date: 2026-12-25 · Status: accepted · Stage: Plugin update without interruptin
 Amended in part by ADR 0039: a configuration save that changes only volatile fields takes
 effect in place and does not reload; the planned-stop path below applies to binding-field
 changes.
+Amended in part by ADR 0043: no configuration save reaches this path at all — every save applies
+in place, so the planned-stop path below is only the plugin-update path.
 
 ## Context
 

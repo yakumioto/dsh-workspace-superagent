@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRepo } from '../../src/host/store/repo.ts'
 import { createEpicOrchestrator } from '../../src/host/core/epic-service.ts'
-import { ticketKey } from '../../src/host/store/domain.ts'
+import { ticketKey } from '../../src/host/store/schema.ts'
 import { subByKey } from '../../src/host/core/epic.ts'
 
 function memoryDomain() {

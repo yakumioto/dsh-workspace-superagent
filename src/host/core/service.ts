@@ -28,7 +28,6 @@
 // `assembly.ts` names the `api` object.
 import { createCommandRunner } from '../util/command.ts'
 import { createRepo } from '../store/repo.ts'
-import { superagentDomain } from '../store/domain.ts'
 import { createSessionHost } from './session-host.ts'
 import { createWorktreeManager } from './worktrees.ts'
 import { createRunner } from './runner.ts'
@@ -63,9 +62,10 @@ import { serviceStatus, serviceTools } from './service-surface.ts'
 import { createServiceFlags, createServiceState } from './service-state.ts'
 import type { ServiceHandle } from './service-types.ts'
 import type { AssemblyApi } from './assembly.ts'
+import type { RecordStore } from '../store/repo.ts'
 import type { HostContext } from './ports.ts'
 import type { RuntimeConfigInput } from './runtime-config.ts'
-import type { Repo, StorageDomain } from '../store/repo.ts'
+import type { Repo } from '../store/repo.ts'
 import type { ImAdapter } from '../im/types.ts'
 import type { AgentToolRegistry } from '../tools/register.ts'
 import type { Binding, Run } from './records.ts'
@@ -82,7 +82,6 @@ export type * from './service-types.ts'
 
 /** The Context members the assembly root itself reads. */
 interface ServiceContext extends HostContext {
-  storageDomain: { open(spec: unknown): Promise<StorageDomain> }
   /** The host's live Agents; every field is read defensively (see `isPathInUse`). */
   agents: { list?(): unknown[] }
   workspaceRegistry?: unknown
@@ -90,9 +89,9 @@ interface ServiceContext extends HostContext {
 
 /**
  * The Context as the root's two extra listeners see it: besides the events
- * `HostContext` declares, the plugin listens to the Loader's
- * `loader/volatile-update` (ADR 0039) and the host's `user-questions/request`
- * (issue #221), and a listener registered first passes `{ prepend: true }`.
+ * `HostContext` declares, the plugin listens to the host's
+ * `user-questions/request` (issue #221), and a listener registered first passes
+ * `{ prepend: true }`.
  */
 interface ListenerContext {
   on(event: string, listener: (...args: unknown[]) => void, options?: { prepend?: boolean }): (() => void) | void
@@ -141,7 +140,18 @@ function ledgerView<T>(repo: Repo): T {
 /** What `createService` accepts. `setIntervalFn`/`clearIntervalFn` are a test seam. */
 export interface CreateServiceOptions {
   ctx: ServiceContext
+  /**
+   * The live configuration. The service reads it on every use, so a save that
+   * replaces its fields takes effect on the next decision — neither the plugin
+   * nor the process restarts.
+   */
   config: RuntimeConfigInput
+  /**
+   * Open the record store. The caller owns the storage paths (only the entry
+   * point knows the Harness home), so opening it is handed in; a restart test
+   * opens one store and passes it to the service it builds.
+   */
+  openStore: () => RecordStore
   log: (message: string) => void
   adapters?: ReadonlyMap<string, ImAdapter>
   agentTools?: AgentToolRegistry | null
@@ -152,16 +162,15 @@ export interface CreateServiceOptions {
 // `setIntervalFn`/`clearIntervalFn` are a test seam: a test that asserts which
 // interval a timer runs at injects a fake clock instead of waiting for it.
 export async function createService({
-  ctx, config, log, adapters = new Map(), agentTools = null,
+  ctx, config, openStore, log, adapters = new Map(), agentTools = null,
   setIntervalFn = setInterval, clearIntervalFn = clearInterval,
 }: CreateServiceOptions): Promise<ServiceHandle> {
-  const domain = await ctx.storageDomain.open(superagentDomain)
-  const repo = createRepo(domain)
+  const store = openStore()
+  const repo = createRepo(store)
   const runCommand = createCommandRunner(ctx, process.cwd())
   const host = createSessionHost(ctx, { log })
-  // The live configuration: a volatile field arrives as a reference the Loader
-  // commits in place, so every runtime read goes through this view instead of a
-  // startup snapshot (issue #218).
+  // The live configuration: the settings file replaces its fields in place, so
+  // every read goes through this view instead of a startup snapshot.
   const runtime = createRuntimeConfig(config)
   // Every plugin-owned temporary Session (IM message, worker Run or review
   // Run) is registered here with what started it, and created/disposed through
@@ -341,7 +350,7 @@ export async function createService({
     router, runner, sessions, worktrees, flags, api,
   })
   const lifecycle = createLifecycle({
-    adapters, clearIntervalFn, domain: narrow<Parameters<typeof createLifecycle>[0]['domain']>(domain),
+    adapters, clearIntervalFn, store: narrow<Parameters<typeof createLifecycle>[0]['store']>(store),
     log, poller, readiness, repo, runner, runtime,
     sessionArchive, sessions, setIntervalFn, state, flags, api,
   })
@@ -363,11 +372,9 @@ export async function createService({
   if (typeof ctx.on === 'function') {
     const listeners = listenerContextOf(ctx)
     state.offDisposed = ctx.on('session/disposed', () => { api.scheduleReclaim(); api.wakeIfIdle() }) ?? null
-    // A save that changed only volatile fields is committed in place by the
-    // Loader: no reload happens, so the plugin applies it here (ADR 0039).
-    state.offVolatile = listeners.on('loader/volatile-update', () => {
-      void api.applyRuntimeConfig().catch(error => log(`applying a saved config failed: ${redact(errorText(error))}`))
-    }) ?? null
+    // No `loader/volatile-update` listener: the settings file is this plugin's
+    // own, so a save is applied by the admin path that wrote it
+    // (`applyRuntimeConfig`), never by the Host's Loader.
     // An unattended Run has no user to answer its questions (issue #221): the
     // plugin answers them itself, so a Worker can never block waiting for a
     // human. It is registered first so it answers before any host answerer
@@ -381,7 +388,7 @@ export async function createService({
   }
 
   return {
-    repo, runner, router, worktrees, forge, host, runCommand, marker, readiness, poller, releases,
+    repo, store, runner, router, worktrees, forge, host, runCommand, marker, readiness, poller, releases,
     adapters,
     imByBot: state.imByBot,
     loadCredentials: ops.loadCredentials, resolveCredentialRef: ops.resolveCredentialRef,

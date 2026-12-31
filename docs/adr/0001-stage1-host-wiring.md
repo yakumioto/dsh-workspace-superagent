@@ -2,6 +2,10 @@
 
 Date: 2026-12-19 · Status: accepted · Stage: 1 (single platform end-to-end)
 
+Amended in part by ADR 0043 (2026-12-31): decision 9's one storage domain is now
+this plugin's own SQLite record store under the Harness home, not a Host storage
+unit — the decision that all business state lives in one place still holds.
+
 ## Context
 
 Stage 0 validated the DSH 0.3.0-rc.1 host surfaces. Stage 1 runs one platform end-to-end: DingTalk bot → IM-triggered temporary Session → Issue → admission → Run → Worker → GitHub PR → review → new Worker on the same branch → human merge.
@@ -17,6 +21,10 @@ Stage 0 validated the DSH 0.3.0-rc.1 host surfaces. Stage 1 runs one platform en
 7. **IM-triggered Session has the full tool set (updated 2026-12-20).** `tools.restrict` is no longer used; it answers IM messages and creates issues, and what it should do is stated by the configurable `prompts.im` (originally `prompts.main`; issue #107 removed the legacy key).
 8. **IM inbound is ACK-first.** The DingTalk Stream callback ACKs synchronously with the frame's `headers.messageId`, then normalizes and queues the message; durable dedupe is a persisted inbound record keyed by platform/bot/messageId.
 9. **All business state lives in one storage domain** (`workspace_superagent`, zod schemas): bindings, bots, tickets, runs, events, worktrees, outbox, call intents, inbound queue.
+   Update 2026-12-31: the domain is the plugin's own SQLite database
+   (`<Harness home>/storages/workspace_superagent/superagent.db`, one table per
+   record kind, one row per record); the Host storage service is no longer
+   injected (ADR 0043).
 10. **Retry limit** is enforced by admission (`failed` count vs `retryLimit`) and the ticket moves to `needs_human`; no automatic loop beyond it.
 
 ## Consequences

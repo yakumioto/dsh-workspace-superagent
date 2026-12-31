@@ -7,6 +7,10 @@ what that path guarantees to the process)
 Amended in part by ADR 0039: a save that changes only volatile runtime fields
 takes effect in place and does not reload the plugin; the reload path below
 applies to a binding-field change.
+Amended in part by ADR 0043: the domain closed last is now the plugin's own
+SQLite record store, and a configuration save no longer reaches this path at all
+(it applies in place, so `stop()` is only the plugin stop). The stop order this
+ADR fixed is unchanged.
 
 ## Context
 

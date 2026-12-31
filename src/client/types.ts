@@ -224,7 +224,6 @@ export interface ConfigInput {
 export interface DescribeView {
   config?: ConfigInput
   revision?: string
-  writable?: boolean
   options?: { workspaces?: WorkspaceOption[]; presets?: PresetOption[] }
   credentials?: Record<string, CredentialView>
   status?: StatusView
@@ -232,10 +231,12 @@ export interface DescribeView {
   update?: UpdateView
 }
 
-/** What one `save` answers: whether the change took effect in place. */
+/**
+ * What one `save` answers: whether the draft is persisted and in effect. A save
+ * always applies in place, so there is no restart to wait for.
+ */
 export interface SaveView {
   saved?: boolean
-  applied?: 'runtime' | 'reload'
 }
 
 /** What one `updatePlugin` answers. */

@@ -38,7 +38,7 @@ export interface AdminServiceStatus {
 }
 
 /**
- * The lookups of the storage domain the panel calls.
+ * The record-store lookups the panel calls.
  *
  * `allBindings`, `activeRuns` and `queuedRuns` are required: they are what the
  * panel's overview has always read. The Ticket and Epic accessors are optional
@@ -139,11 +139,9 @@ export interface AdminOptions {
   rawConfig?: () => unknown
   /** The raw-config revision shown to the page, or a function reading it. */
   revision?: string | (() => string)
-  /** Whether configuration can be saved here (defaults to true). */
-  isWritable?: boolean | (() => boolean)
   /** The current SuperAgent service, or undefined before it starts. */
   service?: () => AdminServicePort | undefined
-  /** Persist a config change through the Host's config editor. */
+  /** Persist one complete config document (the plugin writes and applies it). */
   saveConfig?: (change: (current: unknown) => unknown) => Promise<void>
   /** The registered DSH workspaces. */
   workspaces?: () => unknown

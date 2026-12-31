@@ -3,20 +3,23 @@
 // Every endpoint here changes state, and each one validates its payload before
 // touching the service, so a malformed request is refused with a specific code
 // instead of reaching the domain. `save` is the only one that persists
-// configuration: it goes through the Host's config editor, so the normal Loader
-// validation and plugin restart apply and a rejected configuration leaves the
-// profile file untouched.
-import { classifyConfigChange } from '../core/runtime-config.ts'
+// configuration: the plugin owns its settings file, so the write is atomic, the
+// schema validates the draft first, and a refused write leaves both the file and
+// the running configuration untouched.
 import { AdminError, errorMessage, fail, isObject } from './errors.ts'
 import type { AdminResult } from './errors.ts'
 import { normalizeDraft } from './normalize.ts'
 import { revisionOf } from './revision.ts'
 import type { AdminAuthorizeRefusal, AdminOptions, AdminServicePort } from './ports.ts'
 
-/** The value `save` reports once the config editor committed the draft. */
+/** The value `save` reports once the settings file holds the draft. */
 export interface SaveValue {
+  /**
+   * The draft is persisted and in effect. There is no other outcome to report:
+   * the plugin owns its settings file, so every save applies in place — no
+   * plugin reload, no process restart, no interrupted Run or IM turn.
+   */
   saved: true
-  applied: 'runtime' | 'reload'
 }
 
 /** What a ticket action reports once it admitted a Run. */
@@ -71,8 +74,6 @@ const NOT_RUNNING = 'The SuperAgent service is not running.'
 export interface MutationDeps {
   /** The whole option bag, for `saveConfig`. */
   options: AdminOptions
-  /** Whether configuration can be saved here. */
-  isWritable: () => boolean
   /** The current service, or undefined before it starts. */
   serviceOf: () => AdminServicePort | undefined
   /** Whether a configured directory exists on this host. */
@@ -152,10 +153,9 @@ async function ticketAction(
 
 /** Build the write operations of the operator RPC. */
 export function createMutations(deps: MutationDeps): Mutations {
-  const { options, isWritable, serviceOf, directoryExists } = deps
+  const { options, serviceOf, directoryExists } = deps
 
   async function save(payload: unknown): Promise<AdminResult<SaveValue>> {
-    if (!isWritable()) return fail('superagent/not-writable', 'Configuration cannot be saved in this profile.')
     if (!isObject(payload)) return fail('superagent/invalid-request', 'The request must be a JSON object.')
     const { revision, config: draft } = payload
     if (typeof revision !== 'string' || revision === '') {
@@ -167,19 +167,15 @@ export function createMutations(deps: MutationDeps): Mutations {
       return fail('superagent/not-writable', 'Configuration cannot be saved in this profile.')
     }
     try {
-      // What the save wrote, and what the Loader will do with it: a change
-      // confined to volatile fields is committed in place, anything else
-      // reloads the plugin.
-      let applied: 'runtime' | 'reload' | undefined
+      // A save writes the plugin's own settings file and applies the change in
+      // place; nothing here can restart the plugin or the host.
       await saveConfig((current) => {
         if (revisionOf(current) !== revision) {
           throw new AdminError('superagent/config-conflict', 'The configuration changed in another place. Reload the page and apply this edit again.')
         }
-        const next = normalizeDraft(draft, current, { directoryExists })
-        applied = classifyConfigChange(current, next)
-        return next
+        return normalizeDraft(draft, current, { directoryExists })
       })
-      return { ok: true, value: { saved: true, applied: applied ?? 'reload' } }
+      return { ok: true, value: { saved: true } }
     } catch (error) {
       if (error instanceof AdminError) return fail(error.code, error.message, error.details)
       return fail('superagent/save-failed', errorMessage(error))

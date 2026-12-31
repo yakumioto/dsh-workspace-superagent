@@ -94,13 +94,16 @@ async function makeService({ readinessPollMs = 0, proxy } = {}) {
       for (const fn of [...(listeners.get(type) ?? [])]) fn(...args)
     },
     logger: { info() {} },
-    storageDomain: { open: async () => domain },
   }
   const config = {
     pollIntervalMs: 0, readinessPollMs,
     workspaces: [{ workspacePath: dir, repository: 'o/r', forge: 'github', ...(proxy ? { proxy } : {}) }],
   }
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
+  const service = await createService({
+    openStore: () => domain,
+    ctx, config, log: () => {}, adapters: new Map(),
+  })
+
   await service.syncBindings()
   const binding = service.repo.bindingOf('w1')
   await service.repo.tickets.put('w1|o/r|issue|1', {

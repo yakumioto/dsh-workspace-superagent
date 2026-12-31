@@ -2,6 +2,11 @@
 
 Date: 2026-12-30 · Status: accepted · Stage: Configuration without interrupting work (issue #218)
 
+Superseded by ADR 0043 (2026-12-31): the plugin owns its settings file and
+applies every save in place, so no field is volatile, nothing is committed by the
+Host's Loader, and `save` no longer reports `applied`. What survives is recorded
+in the Update note at the end of this ADR.
+
 Amends ADR 0025 (its "a configuration save keeps the planned-stop path" decision
 now applies only to a binding change: a runtime change no longer reloads the
 plugin at all) and ADR 0020 (the `autoArchiveSessions` timer follows a save in
@@ -188,3 +193,37 @@ prevent, traded for the one it exists to fix.
   `cordis-plugin-loader` `~1.2.0`, which carries `_commitVolatile` and
   `loader/volatile-update`. A host below the floor would commit nothing and
   reload on every save, which is the old behaviour, not a broken one.
+
+## Update 2026-12-31 — superseded by ADR 0043
+
+The goal this ADR bought — retuning during active work interrupts nothing — is
+no longer bought with a Host mechanism. The plugin reads its own
+`<Harness home>/storages/workspace_superagent/settings.json` and applies a save
+itself, so every save is an in-place change and no reload path exists to avoid:
+`.volatile()` is gone from `src/config.ts`, `VOLATILE_CONFIG_KEYS` /
+`isVolatileRef` / `readLive` are gone from `core/runtime-config.ts`, and the
+`loader/volatile-update` listener is gone from the service.
+
+What still holds:
+
+- **Read-at-use-time accessors.** `createRuntimeConfig(config)` still exposes
+  every runtime value as a call, never as a startup snapshot, and the running
+  service still reads one live object for its whole life — a save replaces that
+  object's fields.
+- **The `workspacePolicy` map** as the per-workspace runtime half, still keyed
+  by `workspacePath`, still merged over the row by `mergeWorkspacePolicy`, still
+  what the page writes. Its justification changed: it is no longer the
+  Schemastery fixed-path rule, only the place a save records fields that belong
+  to a workspace.
+- **Retune versus rebind**, now decided by the plugin alone
+  (`classifyConfigChange` answers `retune` or `rebind`) because only the plugin
+  knows what it has to bring in line. A rebind re-derives the bindings and
+  restarts the enabled bots in place; it interrupts nothing either, so the
+  distinction no longer implies a reload — it only decides how much is rebuilt.
+- **The consequences worth remembering**: no config value may be snapshotted at
+  start, and a new field must be classified as retunable deliberately, which is
+  why `RETUNABLE_CONFIG_KEYS` is asserted by a test against the documented list.
+
+What is gone: the `applied: 'runtime' | 'reload'` reply and its page notice, the
+volatile marker and its fixed-path constraint, and the assumption that a
+binding-field save costs a planned stop.

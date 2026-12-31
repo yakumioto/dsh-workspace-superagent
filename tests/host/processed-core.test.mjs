@@ -995,7 +995,6 @@ test('service: a pending comment survives a newer label event when pending event
       : undefined,
     on: () => () => {},
     logger: { info() {} },
-    storageDomain: { open: async () => domain },
     workspaceRegistry: { create: async () => ({ id: 'w1' }) },
     agents: { get: () => undefined, list: () => [] },
     workingDirectory: { get: () => undefined, set: async () => {} },
@@ -1006,7 +1005,11 @@ test('service: a pending comment survives a newer label event when pending event
     pollIntervalMs: 0, readinessPollMs: 0,
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }],
   }
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
+  const service = await createService({
+    openStore: () => domain,
+    ctx, config, log: () => {}, adapters: new Map(),
+  })
+
   await service.syncBindings()
   const target = {
     ticketId: 'w1|o/r|issue|7', workspaceId: 'w1', objectType: 'issue', number: 7, repository: 'o/r',
@@ -1217,7 +1220,6 @@ test('service: a second round notifies the IM conversation again while the same 
       : undefined,
     on: () => () => {},
     logger: { info() {} },
-    storageDomain: { open: async () => domain },
     workspaceRegistry: { create: async () => ({ id: 'w1' }) },
     agents: { get: () => undefined, list: () => [] },
     workingDirectory: { get: () => undefined, set: async () => {} },
@@ -1237,7 +1239,11 @@ test('service: a second round notifies the IM conversation again while the same 
     async send(bot, target, text) { sent.push({ bot, target, text }); return { messageId: `m-${sent.length}` } },
     status: () => 'running',
   }
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]) })
+  const service = await createService({
+    openStore: () => domain,
+    ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]),
+  })
+
   await service.syncBindings()
   const bindingRow = service.repo.bindingOf('w1')
   const { issue, pr } = seedTickets(service.repo)

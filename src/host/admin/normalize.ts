@@ -7,8 +7,9 @@
 // show keeps the value the raw row carried.
 //
 // The runtime fields of a workspace are projected into the root
-// `workspacePolicy` map instead of staying on the row: the schema admits a
-// volatile field only on a fixed path, never inside an array.
+// `workspacePolicy` map instead of staying on the row: the map is the one place
+// the page writes a workspace's runtime half, and the runtime merges it over the
+// row when it reads.
 import { isAbsolute } from 'node:path'
 import { Config } from '../../config.ts'
 import {
@@ -548,8 +549,8 @@ function normalizeWorkspaceRow(row: DraftRow, index: number, {
   }
 
   // The runtime fields are normalized exactly as before, then written to the
-  // root `workspacePolicy` map instead of the row: the schema admits a volatile
-  // field only on a fixed path, never inside an array.
+  // root `workspacePolicy` map instead of the row: that map is where a save
+  // records a workspace's runtime half, and the runtime merges it over the row.
   const maxConcurrency = integer('maxConcurrency', WORKSPACE_POLICY_DEFAULTS.maxConcurrency, 1)
   const retryLimit = integer('retryLimit', WORKSPACE_POLICY_DEFAULTS.retryLimit, 0)
   const agentPreset = optional('agentPreset') || WORKSPACE_POLICY_DEFAULTS.agentPreset

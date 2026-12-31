@@ -156,7 +156,6 @@ test('admin exposes the ilink QR login endpoints to the owner channel', async ()
   const admin = createAdmin({
     config: { workspaces: [] },
     revision: () => 'r1',
-    isWritable: () => true,
     ilinkQr: login,
   })
   const started = await admin.handle('ilinkQrStart', {})
@@ -182,7 +181,7 @@ test('admin exposes the ilink QR login endpoints to the owner channel', async ()
   assert.equal((await admin.handle('ilinkQrVerify', { sessionId, code: '' })).error.code, 'superagent/invalid-request')
   assert.equal((await admin.handle('ilinkQrCancel', { sessionId })).ok, true)
 
-  const noQr = createAdmin({ config: { workspaces: [] }, revision: () => 'r1', isWritable: () => true })
+  const noQr = createAdmin({ config: { workspaces: [] }, revision: () => 'r1' })
   const unavailable = await noQr.handle('ilinkQrStart', {})
   assert.equal(unavailable.ok, false)
   assert.equal(unavailable.error.code, 'superagent/not-ready')

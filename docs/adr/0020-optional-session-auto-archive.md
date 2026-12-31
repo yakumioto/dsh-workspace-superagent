@@ -8,6 +8,8 @@ Superseded in part by ADR 0023: IM conversation Sessions bound in `im_conversati
 protected from auto-archive while they remain bound.
 Amended in part by ADR 0039: `autoArchiveSessions` is a volatile field, so toggling it on the
 configuration page starts or stops the archive timer without reloading the plugin.
+Amended in part by ADR 0043: the field is no longer volatile (nothing is), and toggling it still
+starts or stops the archive timer in place — now because the plugin applies every save itself.
 
 ## Context
 

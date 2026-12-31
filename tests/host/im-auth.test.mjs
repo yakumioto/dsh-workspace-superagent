@@ -112,11 +112,14 @@ async function makeService(config, { tables, adapters } = {}) {
       return () => listeners.set(type, list.filter(f => f !== fn))
     },
     logger: { info() {} },
-    storageDomain: { open: async () => domain },
     workspaceRegistry: { create: async path => ({ id: path.endsWith('/w2') ? 'w2' : 'w1' }) },
   }
   const adapter = fakeAdapter()
-  service = await createService({ ctx, config, log: () => {}, adapters: adapters ?? new Map([['dingtalk', adapter]]) })
+  service = await createService({
+    openStore: () => domain,
+    ctx, config, log: () => {}, adapters: adapters ?? new Map([['dingtalk', adapter]]),
+  })
+
   await service.syncBindings()
   return { service, adapter, delivered, domain, disposed, live }
 }
@@ -343,7 +346,7 @@ test('admin RPC: authorize and revokeGrant require the owner and validate their 
   const adapter = service.adapters.get('dingtalk')
   const code = adapter.sent[0].text.match(/授权码 ([A-Z0-9]{6})/)[1]
 
-  const admin = createAdmin({ config: { workspaces: [] }, revision: 'r', isWritable: () => true, service: () => service })
+  const admin = createAdmin({ config: { workspaces: [] }, revision: 'r', service: () => service })
   const rpc = createAdminRpc(admin)
 
   const denied = await rpc('authorize', { code }, undefined, { principal: { kind: 'viewer' } })
@@ -442,7 +445,7 @@ test('admin RPC scopes authorize and revokeGrant to a workspace when workspaceId
     ],
   }
   const { service, adapter } = await makeService(config)
-  const admin = createAdmin({ config, revision: 'r', isWritable: () => true, service: () => service })
+  const admin = createAdmin({ config, revision: 'r', service: () => service })
   const rpc = createAdminRpc(admin)
   const owner = { principal: { kind: 'owner' } }
 

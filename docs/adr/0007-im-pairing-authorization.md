@@ -2,6 +2,10 @@
 
 Date: 2026-12-20 · Status: accepted · Stage: IM bot configuration
 
+Amended in part by ADR 0043: the authorization codes and conversation bindings named below live
+in the plugin's own SQLite record store rather than a Host storage domain; the tables and their
+keys are unchanged.
+
 ## Context
 
 The IM bot was unusable for three reasons found in the live web profile:

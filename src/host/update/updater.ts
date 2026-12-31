@@ -11,8 +11,8 @@
 // A new version installed while a Run or Session turn is active is *deferred*,
 // not dropped: the reload waits for the idle window, and a reload the host
 // refuses because work started meanwhile is deferred again rather than
-// abandoned. And the registry setting is volatile, so it is resolved at each
-// metadata read instead of being captured once.
+// abandoned. And the registry setting is read at each metadata read instead of
+// being captured once, so a saved change applies without a reload.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compareVersions, normalizeVersion } from '../release/release.ts'
@@ -127,8 +127,8 @@ export interface PluginUpdaterOptions {
   /** Fetch implementation for the registry metadata read. */
   fetchImpl?: RegistryFetch
   /**
-   * npm registry base URL, or a getter for the current one: the setting is
-   * volatile, so a saved change applies without a reload (issue #218).
+   * npm registry base URL, or a getter for the current one: a getter keeps the
+   * value live, so a saved change applies without a reload (issue #218).
    */
   registry?: string | (() => string | undefined)
   /** GitHub repository for npm Release notes. */

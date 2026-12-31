@@ -129,10 +129,10 @@ test('poll events: a new issue/PR created after the baseline is opened once', ()
 test('poll events: an object with no identifier is not snapshotted but still emits its event', () => {
   // `poll_snapshots` requires `number` to be a string or an integer, and the
   // write path does not validate, so recording an object without one would
-  // leave a record that makes the NEXT `storageDomain.open()` throw — the
-  // plugin would not start again. Such an object cannot be keyed either, so the
-  // round drops it from the snapshots. Its events are unaffected: an event is
-  // not stored under the snapshot key.
+  // leave a record that makes the NEXT `openDatabase()` throw — the plugin would
+  // not start again. Such an object cannot be keyed either, so the round drops
+  // it from the snapshots. Its events are unaffected: an event is not stored
+  // under the snapshot key.
   const noNumber = buildPollEvents({
     forge: 'github', repository: 'o/r', baselineAt: BASE, previous: new Map(),
     observations: { objects: [{ ...issue(), number: undefined, createdAt: '2026-12-19T00:00:01.000Z' }] },
@@ -568,10 +568,12 @@ test('poll events: history older than the baseline is not replayed as a comment/
   assert.deepEqual(result.events.map(e => [e.kind, e.commentId]), [['pr_comment', 2]])
 })
 
-test('storage domain: every table name satisfies the backend naming rule', async () => {
-  const { superagentDomain } = await import('../../src/host/store/domain.ts')
-  for (const name of Object.keys(superagentDomain.tables)) {
-    assert.match(name, /^[a-z][a-z0-9_]*$/, `table ${name} must match the storage backend UNIT_NAME_RE`)
+test('the record store: every table name is a safe SQLite identifier', async () => {
+  const { recordSchema } = await import('../../src/host/store/schema.ts')
+  for (const name of Object.keys(recordSchema.tables)) {
+    // The table name is interpolated into the store's DDL and statements, so it
+    // must stay a plain lowercase identifier.
+    assert.match(name, /^[a-z][a-z0-9_]*$/, `table ${name} must be a lowercase identifier`)
   }
 })
 

@@ -1,20 +1,18 @@
-// Issue #218: a save that changes only volatile config fields is committed in
-// place by DSH's Loader, so the plugin must read the live value instead of the
-// one it started with. These tests drive the service exactly the way the Loader
-// does — with `{ get() }` references it can flip in place — and assert the durable
-// state and the timers follow, without a reload.
+// Issue #218: a save applies in place. The plugin owns its settings file
+// (`store/settings.ts`), so the service reads one live object whose fields a
+// save replaces, and the admin path then tells the service what the change
+// costs. These tests drive the service the way a save does — write the field,
+// then apply — and assert the durable state and the timers follow, with no
+// reload and nothing interrupted.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createService } from '../../src/host/core/service.ts'
 import { createRuntimeConfig } from '../../src/host/core/runtime-config.ts'
 import { createPluginUpdater } from '../../src/host/update.ts'
-
-const WRITE = Symbol.for('cosmokit.volatile.write')
-
-/** A volatile field as the Loader hands it over: a stable reference it writes to. */
-function volatileRef(read) {
-  return { get: read, [WRITE]: () => {} }
-}
+import { openSettings } from '../../src/host/store/settings.ts'
 
 function memoryDomain() {
   const tables = new Map()
@@ -34,12 +32,15 @@ function memoryDomain() {
 }
 
 /**
- * A service over a mutable config: `live` holds the current value of every
- * volatile field, and `save()` writes a new one the way the Loader does — in
- * place, without touching any other field.
+ * A service over a mutable config object: `config` is the object a settings
+ * save replaces fields in, so the running service reads the saved value.
+ *
+ * With `settings` it is a real settings file instead, and the configuration is
+ * what `load()` answers — the same value the entry hands `createService`
+ * (`src/index.ts:109-120`, `:164-169`), so a `load()` that stopped answering the
+ * live object would show up as a save the service never sees.
  */
-async function makeService({ live: initial = {}, rows = [], started = false } = {}) {
-  const live = { ...initial }
+async function makeService({ live: initial = {}, rows = [], started = false, settings, adapters = new Map() } = {}) {
   const listeners = new Map()
   const timers = []
   const ctx = {
@@ -54,25 +55,19 @@ async function makeService({ live: initial = {}, rows = [], started = false } = 
       for (const fn of [...(listeners.get(type) ?? [])]) fn(...args)
     },
     logger: { info() {} },
-    storageDomain: { open: async () => memoryDomain() },
     workspaceRegistry: { create: async path => ({ id: path.endsWith('/w2') ? 'w2' : 'w1' }) },
     agents: { get: () => undefined, list: () => [] },
     workingDirectory: { get: () => undefined, set: async () => {} },
     sessionController: { create: async () => ({ sessionId: 'main-1' }), resolveAgent: async () => ({ agent: {} }) },
     agentPresets: { list: async () => [], mount: async () => {} },
   }
-  // Every root field the plugin reads live is a reference; the workspace rows
-  // are a plain array because they are binding fields.
-  const config = { workspaces: rows.filter(row => !row.runtime) }
-  for (const key of ['pollIntervalMs', 'readinessPollMs', 'autoArchiveSessions', 'updateRegistry', 'prompts']) {
-    config[key] = volatileRef(() => live[key])
-  }
-  config.workspacePolicy = volatileRef(() => live.workspacePolicy ?? {})
+  const config = settings ? settings.load() : { workspaces: rows.filter(row => !row.runtime), ...initial }
   const service = await createService({
+    openStore: () => memoryDomain(),
     ctx,
     config,
     log: () => {},
-    adapters: new Map(),
+    adapters,
     setIntervalFn: (fn, ms) => {
       const handle = { fn, ms, unref() {} }
       timers.push(handle)
@@ -86,13 +81,15 @@ async function makeService({ live: initial = {}, rows = [], started = false } = 
   await service.syncBindings()
   if (started) await service.start()
   return {
-    service, ctx, timers, live,
-    /** Save a volatile field in place, then hand the service the Loader event. */
-    async save(patch) {
-      Object.assign(live, patch)
-      ctx.emit('loader/volatile-update', patch)
-      // The listener applies asynchronously; settle it before asserting.
-      await service.applyRuntimeConfig()
+    service, ctx, timers, config, settings,
+    /**
+     * Save fields the way the admin path does: write them into the live config,
+     * then tell the service what the change costs.
+     */
+    async save(patch, kind = 'retune') {
+      if (settings === undefined) Object.assign(config, patch)
+      else settings.save({ ...structuredClone(settings.live), ...patch })
+      await service.applyRuntimeConfig(kind)
     },
     timer(milliseconds) {
       return timers.find(handle => handle.ms === milliseconds)
@@ -101,6 +98,32 @@ async function makeService({ live: initial = {}, rows = [], started = false } = 
 }
 
 const row = (extra = {}) => ({ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', ...extra })
+
+test('a save through the real settings file reaches the running service', async (t) => {
+  // The whole point of ADR 0043 decision 7: the service is handed what
+  // `settings.load()` answers and keeps that object for its life, so a save has
+  // to reach the very same object. A `load()` that answered a detached copy
+  // would leave every save in force on disk and absent from the running service.
+  const directory = mkdtempSync(join(tmpdir(), 'superagent-live-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const path = join(directory, 'settings.json')
+  // readiness is off, so 60000 is the poll timer alone and 15000 means only the save.
+  writeFileSync(path, JSON.stringify({ pollIntervalMs: 60000, readinessPollMs: 0, workspaces: [row()], workspacePolicy: {} }))
+  const settings = openSettings(path)
+
+  const harness = await makeService({ settings, started: true })
+  assert.ok(harness.timer(60000), 'the poll timer runs at the configured interval')
+
+  await harness.save({ pollIntervalMs: 15000 })
+
+  assert.equal(harness.timer(60000), undefined, 'the old interval stopped')
+  assert.ok(harness.timer(15000), 'the running service reads the saved interval')
+  assert.equal(
+    JSON.parse(readFileSync(path, 'utf8')).pollIntervalMs,
+    15000,
+    'the same value is on disk, so a restart agrees with the process',
+  )
+})
 
 test('a saved workspace policy changes the binding policy in place and keeps its identity', async () => {
   const harness = await makeService({
@@ -144,32 +167,117 @@ test('the live prompts replace the configured ones on the next prompt build', as
     rows: [row()],
     live: { prompts: { worker: 'W0' } },
   })
-  const runtime = createRuntimeConfig({ prompts: volatileRef(() => harness.live.prompts) })
+  const runtime = createRuntimeConfig(harness.config)
   assert.equal(runtime.prompts().worker, 'W0')
-  harness.live.prompts = { worker: 'W1' }
+  harness.config.prompts = { worker: 'W1' }
   assert.equal(runtime.prompts().worker, 'W1', 'no cached snapshot between calls')
 })
 
-test('the volatile listener applies the same update a direct call does', async () => {
-  const harness = await makeService({
-    rows: [row()],
-    live: { workspacePolicy: {} },
+test('a rebind re-derives the workspace in place, without interrupting a running Run', async () => {
+  const harness = await makeService({ rows: [row()] })
+  await harness.service.repo.runs.put('run-1', {
+    runId: 'run-1', workspaceId: 'w1', ticketId: 'w1|o/r|issue|1', purpose: 'work',
+    status: 'running', triggerEventIds: [], sessionId: 's-1', startedAt: 't',
   })
-  assert.equal(harness.service.repo.bindingOf('w1').policy.maxConcurrency, 2)
 
-  // A save the Loader commits in place, without calling applyRuntimeConfig.
-  harness.live.workspacePolicy = { '/tmp/w1': { maxConcurrency: 6 } }
-  harness.ctx.emit('loader/volatile-update', {})
-  await waitFor(() => harness.service.repo.bindingOf('w1').policy.maxConcurrency === 6)
-  assert.equal(harness.service.repo.bindingOf('w1').policy.maxConcurrency, 6)
+  // A save that changes a binding field: the row is written, then the service is
+  // told the change has to rebind the workspace.
+  harness.config.workspaces = [row({ repository: 'o/r2', triggerLabels: ['ready'] })]
+  await harness.service.applyRuntimeConfig('rebind')
+
+  const binding = harness.service.repo.bindingOf('w1')
+  assert.equal(binding.project.repository, 'o/r2', 'the next decision reads the saved binding')
+  assert.deepEqual(binding.policy.triggerLabels, ['ready'])
+  // A rebind is still an in-place change: nothing is cancelled, no Run is marked.
+  const run = harness.service.repo.runOf('run-1')
+  assert.equal(run.status, 'running')
+  assert.equal(run.interruptedBy, undefined)
 })
 
-test('a plain object config keeps working: no references, nothing to listen to', async () => {
+/** An adapter that records every start and stop, keyed by bot id. */
+function recordingAdapter(platform = 'dingtalk') {
+  const calls = []
+  const serving = new Map()
+  return {
+    platform,
+    calls,
+    start(bot, onInbound) {
+      // Same contract as the real adapters: a bot it already serves is left alone.
+      if (serving.has(bot.botId)) return
+      calls.push(['start', bot.botId, bot.clientId, bot.clientSecret])
+      serving.set(bot.botId, bot)
+    },
+    stop(botId) {
+      if (!serving.has(botId)) return
+      calls.push(['stop', botId])
+      serving.delete(botId)
+    },
+    send() { return Promise.resolve({ via: 'sessionWebhook' }) },
+    status(botId) { return serving.has(botId) ? 'running' : 'stopped' },
+    onInbound: undefined,
+  }
+}
+
+const botRow = (bot = {}, extra = {}) => row({ bot: { botId: 'b1', platform: 'dingtalk', clientId: 'id-1', clientSecret: 's-1', enabled: true, ...bot }, ...extra })
+
+test('disabling a bot stops its connection, and enabling it again starts a new one', async () => {
+  const adapter = recordingAdapter()
+  const harness = await makeService({ rows: [botRow()], started: true, adapters: new Map([['dingtalk', adapter]]) })
+  assert.deepEqual(adapter.calls, [['start', 'b1', 'id-1', 's-1']], 'the enabled bot is connected at start')
+
+  // Turning the bot off in the page is a save: the connection must go, not just
+  // the record's flag, or the old client keeps receiving and sending.
+  harness.config.workspaces = [botRow({ enabled: false })]
+  await harness.service.applyRuntimeConfig('rebind')
+  assert.deepEqual(adapter.calls.slice(1), [['stop', 'b1']], 'the disabled bot was stopped')
+  assert.equal(adapter.status('b1'), 'stopped')
+  assert.equal(harness.service.repo.botOf('b1').enabled, false)
+
+  harness.config.workspaces = [botRow()]
+  await harness.service.applyRuntimeConfig('rebind')
+  assert.deepEqual(adapter.calls.slice(2), [['start', 'b1', 'id-1', 's-1']], 'the re-enabled bot connects again')
+  assert.equal(adapter.status('b1'), 'running')
+})
+
+test('rotating a bot credential reconnects with the new one', async () => {
+  const adapter = recordingAdapter()
+  const harness = await makeService({ rows: [botRow()], started: true, adapters: new Map([['dingtalk', adapter]]) })
+  assert.deepEqual(adapter.calls, [['start', 'b1', 'id-1', 's-1']])
+
+  // The adapters ignore a start for a bot id they already serve, so a rotated
+  // secret has to stop the old connection first or it never reaches the wire.
+  harness.config.workspaces = [botRow({ clientSecret: 's-2' })]
+  await harness.service.applyRuntimeConfig('rebind')
+  assert.deepEqual(adapter.calls.slice(1), [['stop', 'b1'], ['start', 'b1', 'id-1', 's-2']])
+  assert.equal(adapter.status('b1'), 'running')
+  assert.equal(harness.service.repo.botOf('b1').clientSecret, 's-2')
+})
+
+test('a save that leaves a bot untouched does not reconnect it', async () => {
+  const adapter = recordingAdapter()
+  const harness = await makeService({
+    rows: [botRow()],
+    started: true,
+    adapters: new Map([['dingtalk', adapter]]),
+  })
+  assert.equal(adapter.calls.length, 1)
+
+  // Changing a workspace binding is a rebind, but the bot itself did not move:
+  // its connection must survive, or every unrelated save would drop and re-open
+  // the bot's socket.
+  harness.config.workspaces = [row({
+    repository: 'o/r2',
+    bot: { botId: 'b1', platform: 'dingtalk', clientId: 'id-1', clientSecret: 's-1', enabled: true },
+  })]
+  await harness.service.applyRuntimeConfig('rebind')
+  assert.deepEqual(adapter.calls, [['start', 'b1', 'id-1', 's-1']], 'the connection was left alone')
+})
+
+test('a plain object config is all the service needs', async () => {
   const ctx = {
     get: () => undefined,
     on: () => () => {},
     logger: { info() {} },
-    storageDomain: { open: async () => memoryDomain() },
     workspaceRegistry: { create: async () => ({ id: 'w1' }) },
     agents: { get: () => undefined, list: () => [] },
     workingDirectory: { get: () => undefined, set: async () => {} },
@@ -181,7 +289,11 @@ test('a plain object config keeps working: no references, nothing to listen to',
     workspacePolicy: { '/tmp/w1': { retryLimit: 6 } },
     workspaces: [row()],
   }
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
+  const service = await createService({
+    openStore: () => memoryDomain(),
+    ctx, config, log: () => {}, adapters: new Map(),
+  })
+
   await service.syncBindings()
   const binding = service.repo.bindingOf('w1')
   assert.equal(binding.policy.retryLimit, 6)

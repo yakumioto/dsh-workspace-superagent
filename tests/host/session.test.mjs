@@ -37,7 +37,7 @@ async function makeService({
   sessionTimeoutMs, holdCancel = false, prompts, tables,
   archivedSessionIds = [], persistedSessions = [], liveSessionIds = [], liveIdleSessionIds = [], workspaces,
 } = {}) {
-  const domain = typeof tables === 'function' ? tables() : tables ?? memoryDomain()
+  const store = typeof tables === 'function' ? tables() : tables ?? memoryDomain()
   const titles = new Map()
   const archivedIds = new Set(archivedSessionIds)
   const archiveCalls = []
@@ -164,7 +164,6 @@ async function makeService({
       return () => listeners.set(type, list.filter(f => f !== fn))
     },
     logger: { info() {} },
-    storageDomain: { open: async () => domain },
   }
   const adapter = {
     platform: 'dingtalk',
@@ -182,7 +181,11 @@ async function makeService({
       bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', enabled: true },
     }],
   }
-  service = await createService({ ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]) })
+  service = await createService({
+    openStore: () => store,
+    ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]),
+  })
+
   await service.syncBindings()
   await service.repo.grants.put('grant:u1', {
     grantId: 'grant:u1', workspaceId: 'w1', type: 'user', targetId: 'u1', createdAt: new Date().toISOString(),
@@ -195,7 +198,7 @@ async function makeService({
   const send = async (id, text, conversation) => await service.handleInbound(inbound(id, text, conversation))
   const turnStart = (record) => emit('session/event', record.agent.session, { type: 'turn/start' })
   const turnEnd = (record, kind = 'completed') => emit('session/event', record.agent.session, { type: 'turn/end', data: { reason: { kind } } })
-  return { service, adapter, sent, domain, workspace, workspacesById, created, resumed, cancelCauses, live, idleAgents, titles, emit, send, turnStart, turnEnd, archiveCalls, archivedIds, persisted, setFailCreate: value => { failCreate = value }, setFailResume: value => { failResume = value } }
+  return { service, adapter, sent, store, workspace, workspacesById, created, resumed, cancelCauses, live, idleAgents, titles, emit, send, turnStart, turnEnd, archiveCalls, archivedIds, persisted, setFailCreate: value => { failCreate = value }, setFailResume: value => { failResume = value } }
 }
 
 /** Stub the task Run's worktree and reclaim calls so tests need no real git. */
@@ -266,7 +269,7 @@ test('re-delivering a pending message never repeats its acknowledgement', async 
   assert.equal(acks().length, 1)
 
   // A restart replaying the same pending message sends no ack either.
-  const second = await makeService({ tables: () => first.domain, persistedSessions: [first.created[0].id] })
+  const second = await makeService({ tables: () => first.store, persistedSessions: [first.created[0].id] })
   try {
     await second.service.start()
     assert.ok(await waitFor(() => second.resumed.length === 1), 'the restart re-delivers the pending message first')
@@ -720,7 +723,7 @@ test('a second message after a plugin restart resumes the persisted conversation
   assert.equal(binding.sessionId, session.id)
 
   // A new service process over the same durable storage.
-  const second = await makeService({ tables: () => first.domain, persistedSessions: [session.id] })
+  const second = await makeService({ tables: () => first.store, persistedSessions: [session.id] })
   await second.send('m2', '接着问')
   assert.equal(second.created.length, 0)
   assert.equal(second.resumed.length, 1)
@@ -821,7 +824,7 @@ test('an archived conversation Session is replaced by a fresh one and the bindin
   // The host archived the Session outside the plugin.
   first.workspace.archivedSessionIds.push(session.id)
   const second = await makeService({
-    tables: () => first.domain, persistedSessions: [session.id],
+    tables: () => first.store, persistedSessions: [session.id],
     archivedSessionIds: [session.id],
   })
   await second.send('m2', '新问题')
@@ -872,7 +875,7 @@ test('a removed or renamed bot drops its conversation bindings', async () => {
   assert.equal(first.service.repo.allImConversations().length, 1)
 
   // The operator removes the bot from the configuration.
-  const next = await makeService({ tables: () => first.domain, workspaces: [] })
+  const next = await makeService({ tables: () => first.store, workspaces: [] })
   await next.service.syncBindings()
   assert.equal(next.service.repo.allImConversations().length, 0)
 })
@@ -902,7 +905,7 @@ test('a live conversation Session owned by another process is not replaced', asy
   first.turnEnd(session)
   assert.ok(await waitFor(() => session.disposed))
   const second = await makeService({
-    tables: () => first.domain, persistedSessions: [session.id], liveSessionIds: [session.id],
+    tables: () => first.store, persistedSessions: [session.id], liveSessionIds: [session.id],
   })
   await second.send('m2', '第二句')
   assert.equal(second.resumed.length, 0)
@@ -920,7 +923,7 @@ test('an IM message is delivered into a host-kept idle conversation Session', as
   // DSH 0.4 keeps a Session opened in the GUI live: an idle Agent the host
   // owns. The plugin must deliver into it, not wait for it to disappear.
   const second = await makeService({
-    tables: () => first.domain, persistedSessions: [session.id], liveIdleSessionIds: [session.id],
+    tables: () => first.store, persistedSessions: [session.id], liveIdleSessionIds: [session.id],
   })
   await second.send('m2', '第二句')
   assert.equal(second.resumed.length, 0)
@@ -942,7 +945,7 @@ test('an idle host Agent that started running before delivery leaves the message
   assert.ok(await waitFor(() => session.disposed))
 
   const second = await makeService({
-    tables: () => first.domain, persistedSessions: [session.id], liveIdleSessionIds: [session.id],
+    tables: () => first.store, persistedSessions: [session.id], liveIdleSessionIds: [session.id],
   })
   const idle = second.idleAgents[0]
   idle.status = 'running'
@@ -980,7 +983,7 @@ test('a planned stop marks a running Run, and the next start resumes it once its
   await stopping
   assert.equal(first.service.repo.runOf('run-old').interruptedBy, 'shutdown')
 
-  const second = await makeService({ tables: () => first.domain })
+  const second = await makeService({ tables: () => first.store })
   const executed = []
   second.service.runner.execute = async (runId) => { executed.push(runId); return 'succeeded' }
   await second.service.start()
@@ -1485,7 +1488,7 @@ test('a task interrupted by a planned plugin stop resumes once as a new Run on t
   await first.service.repo.runs.put(run.runId, { ...run, status: 'running', interruptedBy: 'shutdown', endedAt: 't', error: 'host shut down' })
 
   const second = await makeService({
-    tables: () => first.domain,
+    tables: () => first.store,
     workspaces: [
       { workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', bot: { botId: 'b1', platform: 'dingtalk', clientId: 'k', clientSecret: 's', enabled: true } },
       { workspacePath: '/tmp/w2', repository: 'awesome/plugins', forge: 'github' },

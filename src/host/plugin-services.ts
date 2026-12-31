@@ -13,11 +13,6 @@ export interface ProfileContextPort {
   home?: string
 }
 
-/** The Host's config editor: persist one change against the current entry. */
-export interface ConfigEditorPort {
-  edit(entry: unknown, change: (current: unknown) => unknown): Promise<void>
-}
-
 /** What one `hmr.reconcileProfile()` step answers. */
 export interface HmrReconcileResult {
   deferred?: boolean

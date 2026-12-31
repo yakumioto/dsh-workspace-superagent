@@ -1,7 +1,7 @@
 // Event intake and admission: persists every normalized event, updates its
 // Ticket, and decides whether a Run is needed. Pure decisions live in
 // ticket-logic.ts; this module is the storage-facing part.
-import { eventKey, ticketKey } from '../store/domain.ts'
+import { eventKey, ticketKey } from '../store/schema.ts'
 import { shortHash } from '../util/ids.ts'
 import { redact } from '../util/redact.ts'
 import {

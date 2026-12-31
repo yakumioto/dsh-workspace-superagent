@@ -3,6 +3,8 @@
 Date: 2026-12-19 · Status: accepted · Stage: 4 (outbound-only Git event intake)
 Amended: 2026-12-24 (issue #123 — terminal Issues/PRs are no longer tracked or queried; workspaces poll in parallel with one in-flight poll per workspace)
 Amended: 2026-12-25 (issue #144 — a plugin-created Issue opens even when the first baseline is later than its creation)
+Amended in part by ADR 0043: the poll cursor and snapshots named below live in the plugin's own
+SQLite record store rather than a Host storage domain; the tables and their keys are unchanged.
 
 ## Context
 

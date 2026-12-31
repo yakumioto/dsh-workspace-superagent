@@ -101,9 +101,9 @@ export function makePage(ctx: PageContext) {
     const [initial, setInitial] = useState<FormState | null>(null)
     const [saving, setSaving] = useState(false)
     const [saveError, setSaveError] = useState<RpcFailure | null>(null)
-    // 'runtime' when the save took effect in place, 'reload' when the
-    // plugin restarted, null while there is nothing to report.
-    const [saved, setSaved] = useState<'runtime' | 'reload' | null>(null)
+    // The one thing a save reports: it is persisted and in effect. There is no
+    // restart to distinguish, so this is a flag, not an outcome.
+    const [saved, setSaved] = useState<boolean>(false)
     const [requeueError, setRequeueError] = useState<string | null>(null)
     const [requeueing, setRequeueing] = useState<string | null>(null)
     const [approvalError, setApprovalError] = useState<string | null>(null)
@@ -277,7 +277,7 @@ export function makePage(ctx: PageContext) {
       setExpandedAuth(new Set())
       setExpandedPrompts(new Set())
       setSaveError(null)
-      setSaved(null)
+      setSaved(false)
     }
 
     // Ticket actions must not reset edits made on another tab or advance
@@ -287,7 +287,7 @@ export function makePage(ctx: PageContext) {
         const value = await call<DescribeView>('describe')
         if (!alive.current) return
         setRefreshFailed(false)
-        setState(current => (current === null ? current : { ...current, status: value.status, writable: value.writable }))
+        setState(current => (current === null ? current : { ...current, status: value.status }))
       } catch {
         if (alive.current) setRefreshFailed(true)
       }
@@ -397,33 +397,31 @@ export function makePage(ctx: PageContext) {
       if (saving || !dirty || form === null || state === null) return
       setSaving(true)
       setSaveError(null)
-      setSaved(null)
+      setSaved(false)
       const sent = state.revision
-      // How the save landed: the server reports whether the change took
-      // effect in place or reloads the plugin to apply it.
-      let applied: 'runtime' | 'reload' = 'reload'
+      // A save writes this plugin's own settings file and applies in place, so
+      // there is no restart to survive: every refusal arrives as a coded answer.
       try {
-        const value = await call<SaveView>('save', { revision: sent, config: toConfig(form, state.defaultPrompts) })
-        if (value?.applied === 'runtime') applied = 'runtime'
+        await call<SaveView>('save', { revision: sent, config: toConfig(form, state.defaultPrompts) })
       } catch (error) {
-        // A business refusal (validation, conflict, read-only) is final.
-        // Without a code the transport failed: saving restarts the plugin,
-        // so the response can be lost while the old instance unloads.
-        // Confirm against the new instance's revision before reporting it.
+        // A business refusal (validation, conflict, write failure) is final.
+        // An answer without a code came from the transport, not the plugin.
         if (error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string') {
           if (!alive.current) return
           setSaveError(error as RpcFailure)
           setSaving(false)
           return
         }
+        // A transport failure may still mean the file was written: confirm
+        // against the fresh revision before reporting it as an error.
         let confirmed = false
-        for (let i = 0; i < 8 && !confirmed; i += 1) {
+        for (let i = 0; i < 3 && !confirmed; i += 1) {
           try {
             const value = await call<DescribeView>('describe')
             if (value && value.revision !== sent) confirmed = true
-            else await new Promise(resolve => setTimeout(resolve, 500))
+            else await new Promise(resolve => setTimeout(resolve, 300))
           } catch {
-            await new Promise(resolve => setTimeout(resolve, 500))
+            await new Promise(resolve => setTimeout(resolve, 300))
           }
         }
         if (!confirmed) {
@@ -434,11 +432,11 @@ export function makePage(ctx: PageContext) {
         }
       }
       if (!alive.current) return
-      setSaved(applied)
+      setSaved(true)
       setSaving(false)
-      // A reloading save restarts the plugin, so re-read its state with
-      // retries; an in-place save needs only a fresh revision and status.
-      await load(applied === 'reload' ? 8 : 1)
+      // The save applied in place, so a fresh revision and status are all the
+      // page needs: the plugin never restarted.
+      await load(1)
     }
 
     if (phase === 'loading') {
@@ -453,7 +451,6 @@ export function makePage(ctx: PageContext) {
     if (form === null || state === null) return null
 
     const prefix = makeId(uid)
-    const writable = state.writable === true
     const status = state.status ?? { ready: false }
     const statusBindings = Array.isArray(status.bindings) ? status.bindings : []
     // The binding records the config row's workspace path, so the card's
@@ -844,7 +841,7 @@ export function makePage(ctx: PageContext) {
               h('div', { className: 'wsa-prompt-tools' },
                 h(Button, {
                   id: `${id}-reset`, size: 'sm', variant: 'outline',
-                  disabled: !writable || defaultText === '' || value === defaultText,
+                  disabled: defaultText === '' || value === defaultText,
                   onClick: () => updatePrompt(role, defaultText),
                 }, t('prompts.reset')),
               ),
@@ -974,7 +971,7 @@ export function makePage(ctx: PageContext) {
                   h('span', { className: 'wsa-sr' }, t(expanded ? 'workspaces.collapse' : 'workspaces.expand')),
                 ),
               ),
-              h(Button, { size: 'sm', variant: 'ghost', className: 'wsa-danger', disabled: !writable, onClick: () => removeRow(index) }, t('workspaces.remove')),
+              h(Button, { size: 'sm', variant: 'ghost', className: 'wsa-danger', onClick: () => removeRow(index) }, t('workspaces.remove')),
             ),
             h('div', { id: panelId, className: 'wsa-stack', hidden: !expanded },
             h('div', { className: 'wsa-grid' },
@@ -1013,7 +1010,7 @@ export function makePage(ctx: PageContext) {
             h('div', { className: 'wsa-section' },
               h('div', { className: 'wsa-rowhead' },
                 h('div', { style: { flex: '1 1 auto' } }, switchRow(makeId(rowPrefix, 'bot'), row.bot, v => updateRow(index, 'bot', v), t('bot.enable'))),
-                row.bot ? h(Button, { size: 'sm', variant: 'ghost', className: 'wsa-danger', disabled: !writable, onClick: () => updateRow(index, 'bot', false) }, t('field.botRemove')) : null,
+                row.bot ? h(Button, { size: 'sm', variant: 'ghost', className: 'wsa-danger', onClick: () => updateRow(index, 'bot', false) }, t('field.botRemove')) : null,
               ),
               h('p', { className: 'wsa-hint' }, t('bot.hint')),
               row.bot ? h('div', { className: 'wsa-grid' },
@@ -1032,7 +1029,7 @@ export function makePage(ctx: PageContext) {
             ),
             workspaceId !== ''
               ? h(AuthorizationSection, {
-                id: rowPrefix, workspaceId, state, authState: authGrants, call, t, alive,
+                id: rowPrefix, workspaceId, authState: authGrants, call, t, alive,
                 expanded: authExpanded, panelId: authPanelId,
                 onToggle: () => { if (key !== undefined) toggleAuth(key) },
               })
@@ -1079,13 +1076,12 @@ export function makePage(ctx: PageContext) {
             title: t('refresh'), 'aria-label': t('refresh'), 'aria-busy': refreshing },
             h(IconRefreshOutlineRegular, { size: 18 })),
           tab !== 'settings' ? h(Button, { variant: 'outline', className: 'wsa-add',
-            title: t('workspaces.add'), 'aria-label': t('workspaces.add'), onClick: addRow, disabled: !writable || busy },
+            title: t('workspaces.add'), 'aria-label': t('workspaces.add'), onClick: addRow, disabled: busy },
             h(IconPlusOutlineRegular, { size: 16 }), h('span', { className: 'wsa-add-label' }, t('workspaces.add'))) : null,
         ),
       ),
       refreshFailed ? h('p', { className: 'wsa-error', role: 'alert' }, t('panel.refreshError')) : null,
-      !writable ? h('p', { className: 'wsa-notice', role: 'status' }, t('readOnly')) : null,
-      saved ? h('p', { className: 'wsa-notice', role: 'status' }, saved === 'runtime' ? t('save.savedLive') : t('save.saved')) : null,
+      saved ? h('p', { className: 'wsa-notice', role: 'status' }, t('save.saved')) : null,
       saveError ? h('div', { className: 'wsa-notice wsa-notice-error', role: 'alert' },
         h('p', { style: { margin: 0 } }, saveError.code === 'superagent/invalid-config' ? t('save.invalid') : t('save.failed', { message: messageOf(saveError) })),
         issueMessages.length > 0 ? h('ul', { className: 'wsa-issues' }, issueMessages.map((message, i) => h('li', { key: i }, message))) : null,
@@ -1100,7 +1096,7 @@ export function makePage(ctx: PageContext) {
       h('div', { className: 'wsa-savebar', hidden: !dirty && !saving },
         h('p', { className: 'wsa-hint', role: 'status' }, dirty ? t('save.dirty') : t('save.clean')),
         h(Button, { size: 'sm', variant: 'outline', disabled: !dirty || saving, onClick: discard }, t('save.discard')),
-        h(Button, { size: 'sm', variant: 'primary', disabled: !writable || !dirty || busy, onClick: () => { void save() } },
+        h(Button, { size: 'sm', variant: 'primary', disabled: !dirty || busy, onClick: () => { void save() } },
           saving ? t('save.saving') : t('save.save')),
       ),
     )

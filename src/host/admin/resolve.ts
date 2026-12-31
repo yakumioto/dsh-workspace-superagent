@@ -18,8 +18,6 @@ export interface ResolvedAdmin {
   config: unknown
   /** The raw config the profile holds. */
   rawOf: () => unknown
-  /** Whether configuration can be saved here. */
-  isWritable: () => boolean
   /** Whether a configured directory exists on this host. */
   directoryExists: (path: string) => boolean
   /** The current SuperAgent service, or undefined. */
@@ -39,11 +37,6 @@ function defaultDirectoryExists(path: string): boolean {
 export function resolveAdminOptions(options: AdminOptions): ResolvedAdmin {
   const config = options.config ?? {}
   const rawOf = (): unknown => (typeof options.rawConfig === 'function' ? options.rawConfig() : config)
-  // A missing `isWritable` means writable: a profile that wires no predicate is
-  // the ordinary case, and `save` still refuses when no editor is available.
-  const isWritable = (): boolean => (typeof options.isWritable === 'function'
-    ? options.isWritable() === true
-    : options.isWritable !== false)
   const directoryExists = options.directoryExists ?? defaultDirectoryExists
   const serviceOf = (): AdminServicePort | undefined => {
     const read = options.service
@@ -66,5 +59,5 @@ export function resolveAdminOptions(options: AdminOptions): ResolvedAdmin {
   const ilinkQrOf = (): AdminOptions['ilinkQr'] => {
     try { return options.ilinkQr } catch { return undefined }
   }
-  return { config, rawOf, isWritable, directoryExists, serviceOf, updaterOf, ilinkQrOf }
+  return { config, rawOf, directoryExists, serviceOf, updaterOf, ilinkQrOf }
 }

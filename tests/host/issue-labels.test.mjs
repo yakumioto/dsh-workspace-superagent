@@ -91,7 +91,6 @@ async function makeService() {
       return () => listeners.set(type, list.filter(f => f !== fn))
     },
     logger: { info() {} },
-    storageDomain: { open: async () => domain },
   }
   const adapter = { platform: 'dingtalk', async send() { return { messageId: 'm' } }, status: () => 'running' }
   const config = {
@@ -101,7 +100,11 @@ async function makeService() {
       bot: { botId: 'b1', platform: 'dingtalk', clientId: 'APPKEY', clientSecret: 'APPSECRET', enabled: true },
     }],
   }
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]) })
+  const service = await createService({
+    openStore: () => domain,
+    ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]),
+  })
+
   await service.syncBindings()
   await service.repo.grants.put('grant:u1', {
     grantId: 'grant:u1', workspaceId: 'w1', type: 'user', targetId: 'u1', createdAt: new Date().toISOString(),

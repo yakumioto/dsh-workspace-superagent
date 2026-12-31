@@ -775,7 +775,6 @@ test('service integration: confirm in IM computes and freezes the target, seeds 
     },
     on: () => () => {},
     logger: { info() {} },
-    storageDomain: { open: async () => domain },
     workspaceRegistry: { create: async () => ({ id: 'w1' }) },
     agents: { get: () => undefined, list: () => [] },
     workingDirectory: { get: () => undefined, set: async () => {} },
@@ -783,7 +782,11 @@ test('service integration: confirm in IM computes and freezes the target, seeds 
     agentPresets: { list: async () => [], mount: async () => {} },
   }
   const config = { pollIntervalMs: 0, readinessPollMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }] }
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
+  const service = await createService({
+    openStore: () => domain,
+    ctx, config, log: () => {}, adapters: new Map(),
+  })
+
   await service.syncBindings()
   const binding = service.repo.bindingOf('w1')
   assert.equal(binding.policy.release, undefined, 'release defaults to on when not configured')
@@ -1008,7 +1011,6 @@ test('service integration: cancelling a release task cancels its queued version 
     },
     on: () => () => {},
     logger: { info() {} },
-    storageDomain: { open: async () => domain },
     workspaceRegistry: { create: async () => ({ id: 'w1' }) },
     agents: { get: () => undefined, list: () => [] },
     workingDirectory: { get: () => undefined, set: async () => {} },
@@ -1016,7 +1018,11 @@ test('service integration: cancelling a release task cancels its queued version 
     agentPresets: { list: async () => [], mount: async () => {} },
   }
   const config = { pollIntervalMs: 0, readinessPollMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }] }
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
+  const service = await createService({
+    openStore: () => domain,
+    ctx, config, log: () => {}, adapters: new Map(),
+  })
+
   await service.syncBindings()
   const binding = service.repo.bindingOf('w1')
   const executed = []
@@ -1115,7 +1121,6 @@ function serviceContext(calls, subprocessOptions = {}) {
       },
       on: () => () => {},
       logger: { info() {} },
-      storageDomain: { open: async () => domain },
       workspaceRegistry: { create: async () => ({ id: 'w1' }) },
       agents: { get: () => undefined, list: () => [] },
       workingDirectory: { get: () => undefined, set: async () => {} },
@@ -1130,8 +1135,9 @@ test('service integration: restart reconciliation never claims a same-name branc
   // A PR exists on the release branch, but it is not the one this Run was
   // creating (its head commit differs from the intent).
   const sameName = [{ number: 41, url: 'u41', state: 'OPEN', headRefName: 'release/v0.38.0', headRefOid: 'someone-else' }]
-  const { ctx } = serviceContext(calls, { branchPrs: sameName })
+  const { ctx, domain } = serviceContext(calls, { branchPrs: sameName })
   const service = await createService({
+    openStore: () => domain,
     ctx,
     config: { pollIntervalMs: 0, readinessPollMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }] },
     log: () => {}, adapters: new Map(),
@@ -1442,11 +1448,12 @@ test('regression 6: a lost tag-creation response is recovered before cancel, wai
 
 test('service integration: a version PR CI failure event is taken over by the release task and schedules one repair Run', async () => {
   const calls = []
-  const { ctx } = serviceContext(calls, {
+  const { ctx, domain } = serviceContext(calls, {
     branchPrs: [{ number: 41, url: 'u41', state: 'OPEN', merged: false, headRefName: 'release/v0.38.0', baseRefName: 'main', headRefOid: 'head-41' }],
     prViews: { 41: { number: 41, state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', headRefName: 'release/v0.38.0', baseRefName: 'main', headRefOid: 'head-41', statusCheckRollup: [] } },
   })
   const service = await createService({
+    openStore: () => domain,
     ctx,
     config: { pollIntervalMs: 0, readinessPollMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }] },
     log: () => {}, adapters: new Map(),

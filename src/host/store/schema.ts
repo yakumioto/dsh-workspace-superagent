@@ -1,7 +1,11 @@
-// Storage domain for all SuperAgent business state: bindings, tickets, runs,
-// events, worktrees, outbox and call intents. Everything that decides what a
-// Worker may do or what already happened lives here, independent of the
-// Session log (Session logs are not a business record; see docs/design §4).
+// The record schema of the SuperAgent store: bindings, tickets, Runs, events,
+// worktrees, outbox and call intents. Everything that decides what a Worker may
+// do or what already happened is defined here, independent of the Session log
+// (Session logs are not a business record; see docs/design §4).
+//
+// The schema is the one definition of a record: `store/database.ts` validates
+// every write against it and validates every stored document on open, so a value
+// the schema refuses can neither reach the database nor come back out of it.
 import { z } from 'zod'
 import type { PlatformNumber } from '../util/number-id.ts'
 
@@ -491,9 +495,11 @@ export interface StorageRecords {
 /** A declared table name. */
 export type TableName = keyof StorageRecords
 
-export const superagentDomain = {
+export const recordSchema = {
+  // The logical name the records belong to (it names the store in a log line);
+  // the physical layout is stamped by `database.ts`'s LAYOUT_VERSION, so there is
+  // deliberately no second version number here to keep in step.
   name: 'workspace_superagent',
-  version: 1,
   tables: {
     bindings: { valueSchema: workspaceBinding },
     bots: { valueSchema: botBinding },
@@ -516,7 +522,6 @@ export const superagentDomain = {
   },
 } satisfies {
   name: string
-  version: number
   tables: { [N in TableName]: { valueSchema: { parse(input: unknown): StorageRecords[N] } } }
 }
 
