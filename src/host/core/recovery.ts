@@ -11,7 +11,15 @@ import type { AdapterLookup } from './bindings.ts'
 import type { ImReplyTarget } from '../im/types.ts'
 import type { AgentRegistryPort, HostContext } from './ports.ts'
 import type {
-  Binding, BotBinding, CallIntent, InboundMessage, LedgerCall, OutboxItem, ReleaseTask, Run, Ticket,
+  Binding,
+  BotBinding,
+  CallIntent,
+  InboundMessage,
+  LedgerTable,
+  OutboxItem,
+  ReleaseTask,
+  Run,
+  Ticket,
 } from './records.ts'
 import type { RouterResult, Router } from './router.ts'
 import type { SessionHost } from './session-host.ts'
@@ -48,11 +56,7 @@ export interface RecoveryDeps {
  * `runner/scope.ts` declare for the same reason.
  */
 export interface RecoveryStore {
-  calls: {
-    get(callId: string): LedgerCall | undefined
-    entries(): Iterable<[string, LedgerCall]>
-    put(callId: string, value: CallIntent): Promise<void>
-  }
+  calls: LedgerTable
   inbound: {
     get(key: string): InboundMessage | undefined
   }

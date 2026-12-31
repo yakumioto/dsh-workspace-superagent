@@ -27,7 +27,7 @@ import type { SyntheticPrEvent } from './readiness.ts'
 import { isReleaseVersionBranch } from '../release/release.ts'
 // One bound for every drain: both loops are stopped by the same service.stop().
 import { DRAIN_TIMEOUT_MS } from './poller.ts'
-import type { Binding, Ticket, CallIntent, LedgerCall } from './records.ts'
+import type { Binding, Ticket, CallIntent, LedgerTable } from './records.ts'
 import type { ForgeResolver, PrFacts, RepoPort } from './ports.ts'
 
 /** What an IM reply reports back: only its outcome is read here. */
@@ -54,11 +54,7 @@ export type SendReply = (
  * stored record.
  */
 export interface ProcessedStore extends Omit<RepoPort, 'calls'> {
-  calls: {
-    get(callId: string): LedgerCall | undefined
-    entries(): Iterable<[string, LedgerCall]>
-    put(callId: string, value: CallIntent): Promise<void>
-  }
+  calls: LedgerTable
 }
 
 /** Everything `createProcessedMarker` accepts. */

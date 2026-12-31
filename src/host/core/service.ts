@@ -65,7 +65,7 @@ import type { ServiceHandle } from './service-types.ts'
 import type { AssemblyApi } from './assembly.ts'
 import type { HostContext } from './ports.ts'
 import type { RuntimeConfigInput } from './runtime-config.ts'
-import type { StorageDomain } from '../store/repo.ts'
+import type { Repo, StorageDomain } from '../store/repo.ts'
 import type { ImAdapter } from '../im/types.ts'
 import type { AgentToolRegistry } from '../tools/register.ts'
 import type { Binding, Run } from './records.ts'
@@ -118,6 +118,24 @@ function listenerContextOf(ctx: HostContext): ListenerContext {
  */
 function narrow<T>(value: unknown): T {
   return value as T
+}
+
+/**
+ * The concrete store as one module's ledger-reading view of it.
+ *
+ * Four modules (`processed`, `poller`, `router`, `recovery`) read the CallIntent
+ * ledger with `receipt`/`expectedExternal` named, because the schema keeps both
+ * opaque and the plugin is their only writer (`records.ts` declares that view as
+ * `LedgerTable`, which all four share). The concrete table types its value as
+ * the stored `CallIntent`, so the named view is a read-side refinement the
+ * compiler cannot derive — and every module here reads far more of the store
+ * than the ledger, so each declares its own whole-store interface. This names
+ * that one refinement instead of leaving it to an anonymous `narrow`, and keeps
+ * it in this file: the assembly root is the one place that knows the concrete
+ * store and the view each consumer takes.
+ */
+function ledgerView<T>(repo: Repo): T {
+  return repo as unknown as T
 }
 
 /** What `createService` accepts. `setIntervalFn`/`clearIntervalFn` are a test seam. */
@@ -201,15 +219,15 @@ export async function createService({
 
   // ---- the collaborators the modules are given ---------------------------
   const marker = createProcessedMarker({
-    repo: narrow<ProcessedStore>(repo), forgeFor: narrow<ForgeResolver>(forgeFor), log,
+    repo: ledgerView<ProcessedStore>(repo), forgeFor: narrow<ForgeResolver>(forgeFor), log,
     sendReply: (...args) => api.sendReply(...args),
   })
   const readiness = createReadinessWatcher({
-    repo: narrow<ProcessedStore>(repo), forgeFor: narrow<ForgeResolver>(forgeFor), marker, log,
+    repo: ledgerView<ProcessedStore>(repo), forgeFor: narrow<ForgeResolver>(forgeFor), marker, log,
     ingest: (binding, event) => api.ingest(binding, event),
   })
   const poller = createEventPoller({
-    repo: narrow<PollStore>(repo), forgeFor: narrow<ForgeResolver>(forgeFor),
+    repo: ledgerView<PollStore>(repo), forgeFor: narrow<ForgeResolver>(forgeFor),
     ingest: (binding, event) => api.ingest(binding, event as Parameters<AssemblyApi['ingest']>[1]), log,
     // A getter: a saved interval also moves this workspace's backoff ceiling.
     intervalMs: () => runtime.pollIntervalMs(),
@@ -245,7 +263,7 @@ export async function createService({
   })
 
   const router = createRouter({
-    repo: narrow<RouterStore>(repo), log,
+    repo: ledgerView<RouterStore>(repo), log,
     createRun: async ({ workspaceId, ticket, branch, triggerEventIds, kind, purpose, reviewedHead }) => {
       const run: Run = {
         runId: newId('run'),
@@ -319,7 +337,7 @@ export async function createService({
   })
   const recovery = createRecovery({
     adapters, ctx, epicOrchestrator, forgeFor, host, log,
-    repo: narrow<Parameters<typeof createRecovery>[0]['repo']>(repo),
+    repo: ledgerView<Parameters<typeof createRecovery>[0]['repo']>(repo),
     router, runner, sessions, worktrees, flags, api,
   })
   const lifecycle = createLifecycle({

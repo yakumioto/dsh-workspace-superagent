@@ -9,7 +9,7 @@
 // This file is types only. The members are grouped by the module that provides
 // them, and each signature is the one that module's export actually has, so the
 // bag and the implementations cannot drift apart unnoticed.
-import type { AuthCode, Binding, CallIntent, Epic, Grant, ImConversation, InboundMessage, LedgerCall, OutboxItem, ReleaseTask, Run, Task, Ticket, WorkEvent, Worktree } from './records.ts'
+import type { AuthCode, Binding, CallIntent, Epic, Grant, ImConversation, InboundMessage, LedgerCall, LedgerTable, OutboxItem, ReleaseTask, Run, Task, Ticket, WorkEvent, Worktree } from './records.ts'
 import type { CommentReceipt, ForgeObject, MergeReceipt, PrFacts, ForgeComment, ForgeReview } from './ports.ts'
 import type { ForgeIssue } from '../forge/index.ts'
 import type { RouterEvent, RouterResult, HandleResult } from './router.ts'
@@ -47,20 +47,6 @@ export interface InboundSessionStart {
    * never rejects) once the turn's outcome has been settled on the record.
    */
   finished: Promise<void>
-}
-
-/**
- * The CallIntent ledger as its readers see it back: `receipt` and
- * `expectedExternal` named, while a write keeps the stored `CallIntent`.
- *
- * Four modules (`router`, `processed`, `recovery` and the runner scope) each
- * need this same slice, and declaring it once here is what lets the assembly
- * root hand them the concrete store without a per-module narrowing.
- */
-export interface LedgerTable {
-  get(callId: string): LedgerCall | undefined
-  entries(): Iterable<[string, LedgerCall]>
-  put(callId: string, value: CallIntent): Promise<void>
 }
 
 /** The cross-module surface of one assembled service, grouped by provider. */
@@ -313,7 +299,8 @@ export type ToolArgs = Record<string, unknown>
 // The types the verbs above are declared over, re-exported so a module that
 // only needs this vocabulary imports one file.
 export type {
-  Binding, CallIntent, Grant, LedgerCall, OutboxItem, ReleaseTask, Run, Task, Ticket, WorkEvent, Worktree,
+  Binding, CallIntent, Grant, LedgerCall, LedgerTable, OutboxItem, ReleaseTask, Run, Task, Ticket,
+  WorkEvent, Worktree,
   ImConversation, InboundMessage, AuthCode,
   CommentReceipt, ForgeComment, ForgeReview, ForgeIssue, ForgeObject, MergeReceipt, PrFacts,
   HandleResult, ReplyOutcome, RouterEvent, RouterResult,

@@ -8,23 +8,17 @@
 import { withProxyRun } from '../../util/proxy.ts'
 import type { CommandRunner } from '../../util/command.ts'
 import type { WorktreeBinding } from '../worktrees.ts'
-import type { CallIntent, LedgerCall, ReleaseTask, Run, Ticket } from '../records.ts'
+import type { LedgerTable, ReleaseTask, Run, Ticket } from '../records.ts'
 import type { Repo } from '../../store/repo.ts'
 import type { RunnerScope } from './types.ts'
 
 /**
- * The CallIntent ledger as this module set reads it back: `receipt` and
- * `expectedExternal` named (`LedgerCall`), while a write keeps the stored
- * `CallIntent` and lets the schema hold the value. `router.ts` and
- * `processed.ts` declare the same view for the same reason.
+ * The CallIntent ledger as this module set reads it: the shared `LedgerTable`
+ * view (`receipt` and `expectedExternal` named) over the schema's opaque
+ * `CallIntent`, which is what every ledger reader in the plugin declares.
  */
-export interface LedgerStore {
-  get(callId: string): LedgerCall | undefined
-  put(callId: string, value: CallIntent): Promise<void>
-}
-
-export function ledgerOf(repo: Repo): LedgerStore {
-  return repo.calls as unknown as LedgerStore
+export function ledgerOf(repo: Repo): LedgerTable {
+  return repo.calls as unknown as LedgerTable
 }
 
 /** A command in one workspace: `withProxyRun` adds the configured proxy env. */

@@ -16,7 +16,14 @@ import type { ReadinessFacts } from './readiness.ts'
 import { sameNumber } from '../util/number-id.ts'
 import { errorText } from './session-host.ts'
 import type {
-  Binding, CallIntent, LedgerCall, Policy, Run, Ticket, TicketSource, WorkEvent,
+  Binding,
+  LedgerCall,
+  LedgerTable,
+  Policy,
+  Run,
+  Ticket,
+  TicketSource,
+  WorkEvent,
 } from './records.ts'
 import type { RepoPort } from './ports.ts'
 
@@ -63,11 +70,7 @@ export interface RouterEvent extends ReadinessFacts {
  * declared with those fields named and its write side keeps the stored record.
  */
 export interface RouterStore extends Omit<RepoPort, 'calls'> {
-  calls: {
-    get(callId: string): LedgerCall | undefined
-    entries(): Iterable<[string, LedgerCall]>
-    put(callId: string, value: CallIntent): Promise<void>
-  }
+  calls: LedgerTable
 }
 
 /** What a Run is asked to do, as the router's admission decision settles it. */
