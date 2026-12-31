@@ -324,12 +324,19 @@ export async function createService({
     sessionArchive, sessions, setIntervalFn, state, flags, api,
   })
 
-  // Cross-module calls resolve through this object; fill it before anything
-  // can call into a module (the listeners below run only after `start()`).
-  Object.assign(api, grants, commands, inboundQueue, inboundHandle, inboundSession, handlers,
-    tasks, scheduler, releaseTick, recovery, bindings, lifecycle, ops, {
-      tickEpics,
-    })
+  // Cross-module calls resolve through this one object, which every module was
+  // handed before its own verbs were called (the listeners below run only after
+  // `start()`). The `satisfies` is the point of this line: `Object.assign` alone
+  // would accept a bag missing a verb, and the miss would surface only as an
+  // `undefined is not a function` at the call site, hours later. The annotated
+  // literal makes the compiler prove the assembled bag is *complete* — a verb
+  // `assembly.ts` declares but no module provides fails right here.
+  const assembled = {
+    ...grants, ...commands, ...inboundQueue, ...inboundHandle, ...inboundSession, ...handlers,
+    ...tasks, ...scheduler, ...releaseTick, ...recovery, ...bindings, ...lifecycle, ...ops,
+    tickEpics,
+  } satisfies AssemblyApi
+  Object.assign(api, assembled)
 
   if (typeof ctx.on === 'function') {
     const listeners = listenerContextOf(ctx)

@@ -11,6 +11,7 @@
 // bag and the implementations cannot drift apart unnoticed.
 import type { AuthCode, Binding, CallIntent, Epic, Grant, ImConversation, InboundMessage, OutboxItem, ReleaseTask, Run, Task, Ticket, WorkEvent, Worktree } from './records.ts'
 import type { CommentReceipt, ForgeObject, MergeReceipt, PrFacts, ForgeComment, ForgeReview } from './ports.ts'
+import type { ForgeIssue } from '../forge/index.ts'
 import type { RouterEvent, RouterResult, HandleResult } from './router.ts'
 import type { ReplyOutcome } from './processed.ts'
 import type { AuthorizationTarget } from '../im/types.ts'
@@ -18,6 +19,7 @@ import type { ConversationQueue, ServiceFlags, ServiceState } from './service-st
 import type { ReleaseCommand } from './im-conversation.ts'
 import type { ReleaseReply, ReleaseTaskSummary } from '../release/shared.ts'
 import type { EpicPlanOutcome, EpicReviewOutcome, EpicMergeOutcome, EpicDecision, ScheduledRun, EndedRun, RunEndOutcome } from './epic-service.ts'
+import type { EpicRecord, EpicSubRecord, EpicTurn } from './epic.ts'
 import type { SessionOutcome, SessionLifecycle } from './session-lifecycle.ts'
 import type { PrCreation, PushOutcome } from './runner/types.ts'
 import type { WorkspaceRow } from './runtime-config.ts'
@@ -83,7 +85,7 @@ export interface AssemblyApi {
   // ---- tools/handlers.ts ----------------------------------------------
   /** The IM reply tool: answer the message this Session is handling. */
   toolReply(ref: unknown, text: unknown, exec: ToolExec): Promise<ReplyOutcome | undefined>
-  toolSearchIssues(query: string, exec: ToolExec): Promise<{ items: ForgeObject[] }>
+  toolSearchIssues(query: string, exec: ToolExec): Promise<{ items: ForgeIssue[] }>
   toolCreateIssue(args: ToolArgs, exec: ToolExec): Promise<Record<string, unknown>>
   toolUpdateIssue(args: ToolArgs, exec: ToolExec): Promise<Record<string, unknown>>
   toolGetTicket(number: unknown, objectType: unknown, exec: ToolExec): Promise<Record<string, unknown>>
@@ -253,9 +255,9 @@ export interface AssemblyApi {
   /** Steer an Issue change into the Run already working on it. */
   steerIssueUpdate(args: { ticket: Ticket, event: RouterEvent, activeRun: Run }): Promise<boolean>
   /** Queue one Epic scheduling turn (the pump starts it). */
-  scheduleEpicRun(args: { epic: Epic, turn: EpicProjectedTurn }): Promise<ScheduledRun | null>
+  scheduleEpicRun(args: { epic: EpicRecord, turn: EpicTurn }): Promise<ScheduledRun | null>
   /** Queue one sub Issue's Run (the pump starts it). */
-  scheduleSubRun(args: { epic: Epic, sub: EpicProjectedSub }): Promise<ScheduledRun | null>
+  scheduleSubRun(args: { epic: EpicRecord, sub: EpicSubRecord }): Promise<ScheduledRun | null>
   /** One Epic scheduling pass over every enabled workspace. */
   tickEpics(): Promise<void>
   /** Resolve one token reference to its value. */
@@ -268,14 +270,6 @@ export interface AssemblyApi {
   bindingOfWorkspace(workspaceId: string): Binding | undefined
   /** The plugin Session's entry, as the registry keeps it. */
   workspaceOfSession(sessionId: string): SessionWorkspace | null
-}
-
-/** What the Epic schedulers read off the durable record (see `core/epic.ts`). */
-export type EpicProjectedTurn = 'plan' | 'review' | 'decide' | 'final'
-/** One sub Issue as the Epic scheduler sees it. */
-export interface EpicProjectedSub {
-  key: string
-  ticketId: string
 }
 
 /** The facts an Epic tool resolves from the calling Session. */
@@ -307,9 +301,10 @@ export type ToolArgs = Record<string, unknown>
 export type {
   Binding, CallIntent, Grant, OutboxItem, ReleaseTask, Run, Task, Ticket, WorkEvent, Worktree,
   ImConversation, InboundMessage, AuthCode,
-  CommentReceipt, ForgeComment, ForgeReview, ForgeObject, MergeReceipt, PrFacts,
+  CommentReceipt, ForgeComment, ForgeReview, ForgeIssue, ForgeObject, MergeReceipt, PrFacts,
   HandleResult, ReplyOutcome, RouterEvent, RouterResult,
-  EndedRun, EpicDecision, EpicMergeOutcome, EpicPlanOutcome, EpicReviewOutcome, RunEndOutcome,
+  EndedRun, EpicDecision, EpicMergeOutcome, EpicPlanOutcome, EpicRecord, EpicReviewOutcome,
+  EpicSubRecord, EpicTurn, RunEndOutcome,
   PrCreation, PushOutcome,
   ReleaseReply, ReleaseTaskSummary, ServiceFlags, ServiceState, SessionLifecycle, SessionOutcome,
   WorkspaceRow,
