@@ -9,6 +9,7 @@
 import { newId, shortHash } from '../util/ids.ts'
 import { epicKey, ticketKey } from '../store/domain.ts'
 import { isReadyForMerge } from './readiness.ts'
+import { errorText } from './session-host.ts'
 import type { Binding, CallIntent, Epic, Run, Ticket } from './records.ts'
 import type { CommentReceipt, ForgeResolver, PrFacts, RepoPort } from './ports.ts'
 import {
@@ -118,11 +119,6 @@ function reviewCommentText({ sub, verdict, summary, headSha }: {
   ].join('\n')
 }
 
-/** A thrown value's message, read the way the untyped code read `error?.message`. */
-function errorText(error: unknown): string {
-  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return String(error)
-  return String('message' in error ? error.message ?? error : error)
-}
 
 export function createEpicOrchestrator({
   repo, log = () => {}, forgeFor, scheduleEpicRun, scheduleSubRun,
@@ -491,7 +487,10 @@ export function createEpicOrchestrator({
 
   async function findEpicPr(binding: Binding, epic: EpicRecord): Promise<{ number: PlatformNumber, url?: string } | null> {
     const found = await findSubPr(binding, epic.branch)
-    return found ? { number: found.number, url: found.url } : null
+    // A platform list may omit the number of a PR it reports; such a PR cannot
+    // be recorded on the Epic (nor merged into it), so it is not an Epic PR.
+    if (!found || found.number === undefined) return null
+    return { number: found.number, url: found.url }
   }
 
   /**

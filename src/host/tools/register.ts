@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Plugin tools. Two audiences:
 //   * IM-triggered Session: reply, search issue, create issue — never code.
 //   * Worker: report result, open the PR. Opening a PR goes through the
@@ -7,8 +6,40 @@
 // Run identity rejects a Session that owns no active Run.
 
 import { canonicalNumber } from '../util/number-id.ts'
+import type { ToolArgs, ToolExec } from '../core/assembly.ts'
+import type { PlatformNumber } from '../util/number-id.ts'
 
-function tool(name, description, properties, required, execute) {
+/** One JSON Schema node of a tool's parameter list. */
+type JsonSchemaNode = Record<string, unknown>
+
+/**
+ * One registered tool: the schema the model sees plus the execution the registry
+ * runs. Written structurally instead of importing DSH's own tool types, which
+ * this plugin does not depend on.
+ */
+export interface PluginToolDefinition {
+  name: string
+  description: string
+  parameters: {
+    type: 'object'
+    properties: Record<string, JsonSchemaNode>
+    required?: string[]
+    additionalProperties: false
+  }
+  output: {
+    schema: { type: 'object', additionalProperties: true }
+    render(args: unknown, value: unknown): { type: 'text', text: string }[]
+  }
+  execute(args: ToolArgs | null | undefined, exec: ToolExec): Promise<unknown>
+}
+
+function tool(
+  name: string,
+  description: string,
+  properties: Record<string, JsonSchemaNode>,
+  required: string[],
+  execute: (args: ToolArgs, exec: ToolExec) => unknown,
+): PluginToolDefinition {
   return {
     name,
     description,
@@ -20,15 +51,15 @@ function tool(name, description, properties, required, execute) {
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      render: (_args: unknown, value: unknown) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute(args, exec) {
+    async execute(args: ToolArgs | null | undefined, exec: ToolExec): Promise<unknown> {
       return await execute(args ?? {}, exec)
     },
   }
 }
 
-const str = description => ({ type: 'string', description })
+const str = (description: string): JsonSchemaNode => ({ type: 'string', description })
 
 /**
  * A tool source shaped like DSH's `AgentToolRegistry`: included once through
@@ -37,33 +68,84 @@ const str = description => ({ type: 'string', description })
  * them). Grants are keyed by the exact Agent object, so disposing an Agent or
  * a resolved Session drops its grant with the object.
  */
-export function createAgentToolRegistry() {
-  const definitions = new Map()
-  const granted = new WeakSet()
-  const all = () => [...definitions.values()]
+export interface AgentToolRegistry {
+  /** Add one tool; the second registration of a name is a load-time failure. */
+  register(definition: PluginToolDefinition): () => void
+  /** The tool one Agent sees, or `undefined` when it was not granted or has no such name. */
+  get(name: string, scope?: object): PluginToolDefinition | undefined
+  /** Every tool an Agent sees; without an Agent, every registered tool. */
+  getAll(scope?: object): readonly PluginToolDefinition[]
+  /** Grant every tool this registry holds to one Agent. */
+  grant(agent: object): void
+  /** Remove every tool grant from one Agent (a borrowed host Agent returns clean). */
+  revoke(agent: object): void
+}
+
+export function createAgentToolRegistry(): AgentToolRegistry {
+  const definitions = new Map<string, PluginToolDefinition>()
+  const granted = new WeakSet<object>()
+  const all = (): PluginToolDefinition[] => [...definitions.values()]
   return {
-    register(definition) {
+    register(definition: PluginToolDefinition): () => void {
       if (definitions.has(definition.name)) throw new Error(`tool "${definition.name}" is already registered`)
       definitions.set(definition.name, definition)
       return () => { definitions.delete(definition.name) }
     },
-    get(name, scope) {
+    get(name: string, scope?: object): PluginToolDefinition | undefined {
       if (scope !== undefined && !granted.has(scope)) return undefined
       return definitions.get(name)
     },
-    getAll(scope) {
+    getAll(scope?: object): readonly PluginToolDefinition[] {
       if (scope === undefined) return all()
       return granted.has(scope) ? all() : []
     },
     /** Grant every tool this registry holds to one Agent. */
-    grant(agent) {
+    grant(agent: object): void {
       granted.add(agent)
     },
     /** Remove every tool grant from one Agent (a borrowed host Agent returns clean). */
-    revoke(agent) {
+    revoke(agent: object): void {
       granted.delete(agent)
     },
   }
+}
+
+/**
+ * The DSH tools service, as this module includes its registry into it: an
+ * inclusion is answered with the disposer that removes it.
+ */
+export interface PluginToolsService {
+  include(registry: Pick<AgentToolRegistry, 'get' | 'getAll'>): (() => void) | undefined
+}
+
+/** What `registerTools` needs of the host Context: the tools service only. */
+export interface ToolsContext {
+  tools: PluginToolsService
+}
+
+/**
+ * The tool entries `registerTools` registers, one per tool: the same functions
+ * the assembly filled into its cross-module object, so a tool call and an
+ * internal call take the identical path. A tool answers whatever its handler
+ * answers, which the registry serializes for the model.
+ */
+export interface ToolRegistryDeps {
+  reply(ref: unknown, text: unknown, exec: ToolExec): Promise<unknown> | unknown
+  searchIssues(query: string, exec: ToolExec): Promise<unknown> | unknown
+  createIssue(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  updateIssue(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  getTicket(number: PlatformNumber | '', objectType: string, exec: ToolExec): Promise<unknown> | unknown
+  startTask(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  release(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  cancelTask(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  report(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  push(exec: ToolExec): Promise<unknown> | unknown
+  createPr(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  comment(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  epicPlan(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  epicReview(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  epicMerge(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
+  epicSub(args: ToolArgs, exec: ToolExec): Promise<unknown> | unknown
 }
 
 /**
@@ -72,9 +154,9 @@ export function createAgentToolRegistry() {
  * lists these tools only after the Agent was granted them, and a GUI Session
  * never is. Returns the disposer that drops the inclusion and all tools.
  */
-export function registerTools(ctx, deps, registry) {
-  const disposers = []
-  const register = (definition) => {
+export function registerTools(ctx: ToolsContext, deps: ToolRegistryDeps, registry: AgentToolRegistry): () => void {
+  const disposers: (() => void)[] = []
+  const register = (definition: PluginToolDefinition): void => {
     const off = registry.register(definition)
     if (typeof off === 'function') disposers.push(off)
   }
@@ -87,7 +169,7 @@ export function registerTools(ctx, deps, registry) {
       text: str('Plain text reply for the user.'),
     },
     ['replyTargetRef', 'text'],
-    async (args, exec) => deps.reply(args.replyTargetRef, args.text, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.reply(args.replyTargetRef, args.text, exec),
   ))
 
   register(tool(
@@ -95,7 +177,7 @@ export function registerTools(ctx, deps, registry) {
     'Search issues and pull requests in this workspace project (read-only) to avoid creating duplicates.',
     { query: str('Search text (title/body).') },
     ['query'],
-    async (args, exec) => deps.searchIssues(String(args.query ?? ''), exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.searchIssues(String(args.query ?? ''), exec),
   ))
 
   register(tool(
@@ -107,7 +189,7 @@ export function registerTools(ctx, deps, registry) {
       body: str('Issue body: goal, scope, acceptance for features; reproduction, actual, expected, environment for bugs.'),
     },
     ['kind', 'title', 'body'],
-    async (args, exec) => deps.createIssue(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.createIssue(args, exec),
   ))
 
   register(tool(
@@ -120,7 +202,7 @@ export function registerTools(ctx, deps, registry) {
       labels: { type: 'array', items: { type: 'string' }, description: 'Complete replacement label set (optional).' },
     },
     ['number'],
-    async (args, exec) => deps.updateIssue(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.updateIssue(args, exec),
   ))
 
   register(tool(
@@ -128,7 +210,7 @@ export function registerTools(ctx, deps, registry) {
     'Read one Ticket (issue or pull request) with its runs and reports from this workspace.',
     { objectType: { type: 'string', enum: ['issue', 'pr'] }, number: { oneOf: [{ type: 'string' }, { type: 'number' }], description: 'Ticket number (a positive integer or the platform issue id).' } },
     ['objectType', 'number'],
-    async (args, exec) => deps.getTicket(canonicalNumber(args.number) ?? '', String(args.objectType), exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.getTicket(canonicalNumber(args.number) ?? '', String(args.objectType), exec),
   ))
 
   register(tool(
@@ -139,7 +221,7 @@ export function registerTools(ctx, deps, registry) {
       instruction: str('What the task must accomplish, with any context and constraints (name the repository or project there when the task concerns one).'),
     },
     ['instruction'],
-    async (args, exec) => deps.startTask(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.startTask(args, exec),
   ))
 
   register(tool(
@@ -150,7 +232,7 @@ export function registerTools(ctx, deps, registry) {
       taskId: str('Release task id (optional; defaults to the project\'s open task).'),
     },
     ['action'],
-    async (args, exec) => deps.release(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.release(args, exec),
   ))
 
   register(tool(
@@ -158,7 +240,7 @@ export function registerTools(ctx, deps, registry) {
     'Cancel a one-off task this IM conversation started (queued or running). Its result message will say it was cancelled.',
     { taskId: str('Task id (optional; defaults to the conversation\'s unfinished task).') },
     [],
-    async (args, exec) => deps.cancelTask(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.cancelTask(args, exec),
   ))
 
   register(tool(
@@ -174,7 +256,7 @@ export function registerTools(ctx, deps, registry) {
       next: str('What should happen next.'),
     },
     ['status', 'summary'],
-    async (args, exec) => deps.report(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.report(args, exec),
   ))
 
   register(tool(
@@ -182,7 +264,7 @@ export function registerTools(ctx, deps, registry) {
     'Push the current Run branch to origin through the plugin (records the push). Never pushes the base branch.',
     {},
     [],
-    async (_args, exec) => deps.push(exec),
+    async (_args: ToolArgs, exec: ToolExec) => deps.push(exec),
   ))
 
   register(tool(
@@ -194,7 +276,7 @@ export function registerTools(ctx, deps, registry) {
       base: str('Target base branch (defaults to the project base branch).'),
     },
     ['title', 'body'],
-    async (args, exec) => deps.createPr(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.createPr(args, exec),
   ))
 
   register(tool(
@@ -202,7 +284,7 @@ export function registerTools(ctx, deps, registry) {
     'Post one comment on the pull request or issue of this Run through the plugin (echo-suppressed). Use it for review findings; do not repeat an existing comment.',
     { body: str('Comment body (plain text or markdown).') },
     ['body'],
-    async (args, exec) => deps.comment(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.comment(args, exec),
   ))
 
   // ---- Epic orchestration (ADR 0036) --------------------------------------
@@ -230,7 +312,7 @@ export function registerTools(ctx, deps, registry) {
       },
     },
     ['subs'],
-    async (args, exec) => deps.epicPlan(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.epicPlan(args, exec),
   ))
 
   register(tool(
@@ -242,7 +324,7 @@ export function registerTools(ctx, deps, registry) {
       summary: str('The review conclusion: findings and next steps.'),
     },
     ['key', 'verdict', 'summary'],
-    async (args, exec) => deps.epicReview(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.epicReview(args, exec),
   ))
 
   register(tool(
@@ -250,7 +332,7 @@ export function registerTools(ctx, deps, registry) {
     'Merge a sub issue pull request of this Epic into the Epic branch. Only allowed when the sub passed its review for its current commit and the platform reports the pull request ready (open, not a draft, no conflict, checks passed). This never merges the Epic branch into the project base branch.',
     { key: str('Plan key of the sub ("01").') },
     ['key'],
-    async (args, exec) => deps.epicMerge(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.epicMerge(args, exec),
   ))
 
   register(tool(
@@ -262,7 +344,7 @@ export function registerTools(ctx, deps, registry) {
       reason: str('Why: what went wrong and what the retry should do differently.'),
     },
     ['key', 'action'],
-    async (args, exec) => deps.epicSub(args, exec),
+    async (args: ToolArgs, exec: ToolExec) => deps.epicSub(args, exec),
   ))
 
   // Registering after the definitions exist also makes a name conflict fail

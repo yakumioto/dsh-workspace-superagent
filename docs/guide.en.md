@@ -397,15 +397,28 @@ Issues and pull requests are welcome.
 ```
 src/index.ts          plugin entry (apply/inject/Config), surface
 src/config.ts         Config schema
-src/host/admin.ts     operator RPC (config, grants, requeue, review)
-src/host/update.ts    plugin self-update (Git remote HEAD / npm registry version vs lockfile, dsh plugin update / add)
-src/host/release/     release tasks (release.ts)
+src/host/admin/       operator RPC (config, grants, requeue, review), split by domain:
+                      errors/normalize/status/describe/update/ilink/mutations/resolve,
+                      re-exported by index.ts and by a compatibility src/host/admin.ts
+src/host/update.ts    compatibility entry of plugin self-update (re-exports ./update/index.ts)
+src/host/update/      plugin self-update (Git remote HEAD / npm registry version vs lockfile, dsh plugin update / add):
+                      sources, lockfile, git, registry, describe, command, updater
+src/host/release/     release tasks, split by stage: index assembles, state is the pure
+                      state machine (version parsing/bumping, state predicates), plus
+                      manager, version-pr, publish, pr-identity, tick (the release timer),
+                      notes and shared; src/host/release/release.ts is a compatibility
+                      re-export
 src/host/store/       storage domain (zod) + repo access
 src/host/im/          IM contract + DingTalk Stream and WeChat iLink adapters
 src/host/forge/       GitHub/Gitea/GitLab/Gitee ForgePorts + poll event synthesis
-src/host/core/        service, router/admission, runner, worktrees, session host, prompts,
-                      provenance (CallIntent matching)
-src/host/tools/       plugin tools (per-Agent `superagent_*` tool registration)
+src/host/core/        service (the only assembly root; its cross-call contract is core/assembly.ts),
+                      router/admission, runner/, worktrees, session host, prompts, provenance
+                      (CallIntent matching); service's duties are split by domain in core/grants,
+                      core/inbound/{queue,handle,session}, core/tasks, core/scheduler, core/recovery,
+                      core/bindings, core/lifecycle, plus core/service-{types,ops,surface,state} (the
+                      outward contract, the assembly's own reads, the status snapshot and tool
+                      surface, and the per-instance shared state)
+src/host/tools/       plugin tools (register wires them, handlers implement `superagent_*`)
 src/host/util/        shared helpers (duration and host are re-exported from src/shared/)
 src/shared/           pure helpers shared by the host and the browser bundle (must not import Node built-ins)
 src/client/           browser bundle sources (index.tsx module entry, page.tsx, components/,

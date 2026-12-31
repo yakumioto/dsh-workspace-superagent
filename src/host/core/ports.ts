@@ -117,7 +117,12 @@ export interface RepoPort {
 /** One Issue or PR as a ForgePort reports it (`snapshotOfIssue`/`prSnapshot`). */
 export interface ForgeObject {
   objectType: 'issue' | 'pr'
-  number: string | number
+  /**
+   * Passed through from the platform payload, as `SnapshotFields` declares it:
+   * a snapshot whose source carried no identifier leaves it absent rather than
+   * inventing one. A caller that needs the number checks it is there.
+   */
+  number?: string | number
   title?: string
   body?: string
   state?: string
@@ -400,5 +405,5 @@ export interface HostContext {
     event: K,
     listener: (...args: HostEventMap[K]) => void,
   ): (() => void) | void
-  effect?(setup: () => () => void): void
+  effect?(setup: () => (() => void) | Promise<() => void>, label?: string): unknown
 }

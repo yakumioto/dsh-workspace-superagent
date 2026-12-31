@@ -94,3 +94,16 @@ export type LedgerCall = Omit<CallIntent, 'receipt' | 'expectedExternal'> & {
   receipt?: CallReceipt
   expectedExternal?: LedgerExpectation
 }
+
+/**
+ * The CallIntent ledger as its readers use it: reads answer the named
+ * `LedgerCall`, a write still takes the stored `CallIntent`. The store's `calls`
+ * table has exactly these three members, and the modules that read the ledger
+ * (`router`, `processed`, `recovery`, the runner scope) all declare this one
+ * shape instead of repeating it.
+ */
+export interface LedgerTable {
+  get(callId: string): LedgerCall | undefined
+  entries(): Iterable<[string, LedgerCall]>
+  put(callId: string, value: CallIntent): Promise<void>
+}
