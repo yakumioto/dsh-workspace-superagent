@@ -493,7 +493,7 @@ export function makePage(ctx: PageContext) {
       ? (saveError?.details?.issues ?? []) : []
     const issueMessages: string[] = issues
       .map(issue => issue.message)
-      .filter((message): message is string => typeof message === 'string')
+      .filter((message): message is string => typeof message === 'string' && message !== '')
 
     const credentialBadge = (ref: unknown) => {
       const trimmed = String(ref ?? '').trim()
