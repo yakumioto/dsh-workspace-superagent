@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Poll Git platforms for changes instead of accepting inbound webhooks.
 //
 // Each workspace keeps a durable cursor (last successful poll start) and a
@@ -12,7 +11,98 @@ import { buildPollEvents, isTerminalIssue, isTerminalPr, snapshotId } from '../f
 import { pollSnapshotKey } from '../store/domain.ts'
 import { redact } from '../util/redact.ts'
 import { selfCreatedIssueNumbers } from './provenance.ts'
+import type { CallRef } from './provenance.ts'
 import { numberSetHas } from '../util/number-id.ts'
+import { errorText } from './session-host.ts'
+import type { Binding, PollSnapshot, PollState, Ticket } from './records.ts'
+import type { ForgePollChanges, ForgeResolver } from './ports.ts'
+
+/**
+ * The storage this module reads. `repo` in the service is the whole store, but
+ * a test builds a poller over only these tables, so the poller names exactly
+ * what it touches: the poll cursor and snapshots, the Tickets that decide what
+ * is still tracked, and the CallIntent ledger that proves which Issues the
+ * plugin created itself.
+ */
+export interface PollStore {
+  poll_state: { get(key: string): PollState | undefined, put(key: string, value: PollState): Promise<void> }
+  poll_snapshots: { put(key: string, value: PollSnapshot): Promise<void> }
+  snapshotsOfWorkspace(workspaceId: string): PollSnapshot[]
+  allBindings(): Binding[]
+  allCalls(): Iterable<CallRef>
+  ticketOf(workspaceId: string, repository: string, objectType: 'issue' | 'pr', number: string | number): Ticket | undefined
+  ticketsOfWorkspace(workspaceId: string): Ticket[]
+}
+
+/**
+ * One Issue or PR the platform must keep being polled for. It is deliberately
+ * only the identity, because all an adapter does with it is re-read comments
+ * for an object the updated-since list did not return.
+ */
+export interface PollTrackedObject {
+  objectType: 'issue' | 'pr'
+  number: string | number
+}
+
+/**
+ * One internal PR whose reviews, approvals and CI are polled per head commit.
+ * `internal` marks a PR this plugin owns (a Run's or the release flow's); an
+ * external PR is read-only and never costs these calls.
+ */
+export interface PollTrackedPr {
+  number: string | number
+  headSha: string
+  internal: boolean
+  state?: string
+  externalState?: string
+}
+
+/** What one round asks the platform for: every non-terminal object, plus the PRs needing per-head reads. */
+export interface PollTracked {
+  objects: PollTrackedObject[]
+  prs: PollTrackedPr[]
+}
+
+/**
+ * One normalized event a round derived. The poller only reads its kind and
+ * number (to admit a self-created Issue); the router is the module that knows
+ * the rest of the shape.
+ */
+export interface PollEvent {
+  kind: string
+  number: string | number
+  objectType?: 'issue' | 'pr'
+  [field: string]: unknown
+}
+
+/** A snapshot as `buildPollEvents` derives it: everything but the workspace id the key already carries. */
+export type PollSnapshotInput = Omit<PollSnapshot, 'workspaceId'>
+
+/** The poller the service keeps: one tick over every enabled workspace, and a bounded stop. */
+export interface EventPoller {
+  poll(): Promise<void>
+  stop(): Promise<void>
+}
+
+/** Everything `createEventPoller` accepts. */
+export interface EventPollerOptions {
+  repo: PollStore
+  forgeFor: ForgeResolver
+  ingest: (binding: Binding, event: PollEvent) => Promise<unknown> | unknown
+  log?: (message: string) => void
+  now?: () => number
+  /**
+   * The interval, or a getter for the current one: the service passes a getter
+   * so a saved interval change also moves this workspace's backoff ceiling.
+   */
+  intervalMs?: number | (() => number)
+  drainTimeoutMs?: number
+}
+
+/** Whether property reads are meaningful on a value (a thrown value may be a function). */
+function isObject(value: unknown): value is Record<PropertyKey, unknown> {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function'
+}
 
 export const POLL_OVERLAP_MS = 120_000
 export const MAX_BACKOFF_MS = 15 * 60_000
@@ -30,8 +120,8 @@ const STORE_GONE = Symbol('store gone')
 export function createEventPoller({
   repo, forgeFor, ingest, log = () => {}, now = () => Date.now(), intervalMs = 60_000,
   drainTimeoutMs = DRAIN_TIMEOUT_MS,
-}) {
-  const currentIntervalMs = () => {
+}: EventPollerOptions): EventPoller {
+  const currentIntervalMs = (): number => {
     const value = Number(typeof intervalMs === 'function' ? intervalMs() : intervalMs)
     // `0` keeps its meaning (the base of a 0 ms backoff); only an unusable value
     // falls back to the constructor default.
@@ -40,13 +130,13 @@ export function createEventPoller({
   // One in-flight poll per workspace, keyed by workspaceId. Different
   // workspaces poll in parallel; a slow or failing workspace never blocks
   // another, and a new tick does not overlap a workspace still being polled.
-  const running = new Map()
+  const running = new Map<string, Promise<void>>()
   // Set by stop(): no new round starts and no further business state is read
   // or written, so a round still in flight cannot touch a closed domain.
   let stopping = false
 
-  function domainClosed(error) {
-    return error?.code === 'closed'
+  function domainClosed(error: unknown): boolean {
+    return isObject(error) && error.code === 'closed'
   }
 
   /**
@@ -56,7 +146,7 @@ export function createEventPoller({
    * collections, which would derive spurious events or replay a baseline. Next
    * start re-polls from the persisted cursor.
    */
-  function readStore(read) {
+  function readStore<T>(read: () => T): T | typeof STORE_GONE {
     if (stopping) return STORE_GONE
     try {
       return read()
@@ -67,7 +157,7 @@ export function createEventPoller({
   }
 
   /** Write business state unless this poller is stopping or the domain is gone. */
-  async function writeStore(write) {
+  async function writeStore(write: () => Promise<unknown>): Promise<boolean> {
     if (stopping) return false
     try {
       await write()
@@ -84,7 +174,9 @@ export function createEventPoller({
    * next start re-derives the batch from the persisted cursor. Returns false as
    * soon as a write is no longer possible.
    */
-  async function persistRound(workspaceId, snapshots, state) {
+  async function persistRound(
+    workspaceId: string, snapshots: PollSnapshotInput[], state: PollState,
+  ): Promise<boolean> {
     for (const snapshot of snapshots) {
       const written = await writeStore(() => repo.poll_snapshots.put(
         pollSnapshotKey(workspaceId, snapshot.objectType, snapshot.number),
@@ -95,8 +187,8 @@ export function createEventPoller({
     return await writeStore(() => repo.poll_state.put(workspaceId, state))
   }
 
-  function snapshotsOf(workspaceId) {
-    const map = new Map()
+  function snapshotsOf(workspaceId: string): Map<string, PollSnapshot> {
+    const map = new Map<string, PollSnapshot>()
     for (const snapshot of repo.snapshotsOfWorkspace(workspaceId)) {
       map.set(snapshotId(snapshot.objectType, snapshot.number), snapshot)
     }
@@ -111,7 +203,7 @@ export function createEventPoller({
    * the Issue was created), and also when the baseline already stored their
    * snapshot without an event.
    */
-  function selfCreatedIssues(binding) {
+  function selfCreatedIssues(binding: Binding): Set<string> {
     const numbers = selfCreatedIssueNumbers(repo.allCalls(), binding.workspaceId, binding.project.repository)
     for (const number of numbers) {
       if (repo.ticketOf(binding.workspaceId, binding.project.repository, 'issue', number)) numbers.delete(number)
@@ -126,7 +218,7 @@ export function createEventPoller({
    * derived from it; the snapshot is replaced by a fresh one when the platform
    * does list it.
    */
-  function withSelfCreated(binding, observations, numbers) {
+  function withSelfCreated(binding: Binding, observations: ForgePollChanges, numbers: Set<string>): ForgePollChanges {
     if (numbers.size === 0) return observations
     const objects = [...(observations.objects ?? [])]
     const seen = new Set(objects.map(o => snapshotId(o.objectType === 'pr' ? 'pr' : 'issue', o.number)))
@@ -139,10 +231,10 @@ export function createEventPoller({
     return { ...observations, objects }
   }
 
-  function trackedFor(binding) {
+  function trackedFor(binding: Binding): PollTracked {
     const snapshots = snapshotsOf(binding.workspaceId)
-    const objects = []
-    const prs = []
+    const objects: PollTrackedObject[] = []
+    const prs: PollTrackedPr[] = []
     for (const ticket of repo.ticketsOfWorkspace(binding.workspaceId)) {
       // Terminal objects are never polled again: a merged/closed PR and a
       // closed Issue can only produce late review/check/comment noise, which
@@ -166,7 +258,7 @@ export function createEventPoller({
     return { objects, prs }
   }
 
-  async function baseline(binding) {
+  async function baseline(binding: Binding): Promise<void> {
     const workspaceId = binding.workspaceId
     const forge = forgeFor(binding)
     const stamp = new Date(now()).toISOString()
@@ -197,7 +289,7 @@ export function createEventPoller({
     log(`poll: baseline ${objects.length} open object(s) for ${binding.project.repository}`)
   }
 
-  async function pollWorkspace(binding) {
+  async function pollWorkspace(binding: Binding): Promise<void> {
     // A round that was admitted just before stop() began still checks here
     // before touching the store or the platform.
     if (stopping) return
@@ -258,11 +350,11 @@ export function createEventPoller({
    * (issue #217). While stopping, no backoff is written at all: the round is
    * abandoned deliberately, no cursor advanced, and the next start re-polls.
    */
-  async function pollWorkspaceSafely(binding) {
+  async function pollWorkspaceSafely(binding: Binding): Promise<void> {
     try {
       await pollWorkspace(binding)
     } catch (error) {
-      const message = redact(String(error?.message ?? error))
+      const message = redact(errorText(error))
       if (stopping) {
         log(`poll failed for ${binding.project.repository} while stopping: ${message}`)
         return
@@ -281,18 +373,18 @@ export function createEventPoller({
         })
         log(`poll failed for ${binding.project.repository} (retry in ${Math.round(delay / 1000)}s): ${message}`)
       } catch (recordError) {
-        log(`poll failed for ${binding.project.repository}: ${message} (backoff not recorded: ${redact(String(recordError?.message ?? recordError))})`)
+        log(`poll failed for ${binding.project.repository}: ${message} (backoff not recorded: ${redact(errorText(recordError))})`)
       }
     }
   }
 
-  async function poll() {
+  async function poll(): Promise<void> {
     if (stopping) return
     // The binding list is a store read like any other: a domain that is
     // already closed ends the tick instead of rejecting out of the timer.
     const bindings = readStore(() => repo.allBindings())
     if (bindings === STORE_GONE) return
-    const pending = []
+    const pending: Promise<void>[] = []
     for (const binding of bindings) {
       if (stopping) break
       if (binding.enabled === false) continue
@@ -310,7 +402,7 @@ export function createEventPoller({
    * the storage domain after this resolves, so nothing here may still be
    * reading or writing business state when it does.
    */
-  async function stop() {
+  async function stop(): Promise<void> {
     stopping = true
     if (running.size === 0) return
     const drain = Promise.allSettled([...running.values()])

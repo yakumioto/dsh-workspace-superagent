@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Plugin-managed git worktrees under `<project>/.worktrees/<slug>`. The plugin
 // creates/removes trees itself (design §3, §6.1): never via the experimental
 // worktree runtime, never creating a tree inside another tree.
@@ -6,11 +5,182 @@ import { stat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, resolve as resolvePath } from 'node:path'
 import { withProxyRun } from '../util/proxy.ts'
 import { redact } from '../util/redact.ts'
+import { errorText } from './session-host.ts'
 import { isReleaseTaskInFlight } from '../release/release.ts'
 import { isIssueNumber } from '../util/number-id.ts'
 import { isTaskBranch } from './task.ts'
+import type { Binding, Policy, Project, Ticket, Worktree } from './records.ts'
+import type { RepoPort, Table } from './ports.ts'
 
-function slugFor(branch) {
+/** One command invocation's outcome, as `createCommandRunner` reports it. */
+export interface CommandOutput {
+  code: number
+  stdout: string
+  stderr: string
+}
+
+/** Run one command in a directory; `withProxyRun` adds the workspace proxy. */
+export type CommandRunner = (argv: string[], options: { cwd: string }) => Promise<CommandOutput>
+
+/** The workspace proxy an admin normalization may add to the policy record. */
+export interface WorkspaceProxy {
+  url: string
+  noProxy?: string
+}
+
+/**
+ * The binding this module reads: the stored one plus the policy's `proxy`,
+ * which `admin.ts` normalization writes and the schema does not name.
+ */
+export type WorktreeBinding = Omit<Binding, 'policy'> & {
+  policy: Policy & { proxy?: WorkspaceProxy }
+}
+
+/** One commit in a range, with its full message. */
+export interface CommitInfo {
+  sha: string
+  message: string
+}
+
+/** The result of a commit-range query; a failure says why, never a guess. */
+export interface CommitRange {
+  ok: boolean
+  commits: CommitInfo[]
+  error?: string
+}
+
+/** A range measured from the latest base tip, which the caller needs reported. */
+export interface BaseCommitRange extends CommitRange {
+  baseCommit: string | null
+}
+
+/** The result of one base-branch fetch: the commit a Run starts from. */
+export interface BaseSyncResult {
+  ok: boolean
+  baseBranch: string
+  commit: string | null
+  source: 'origin' | 'local-head' | 'none'
+  fetchedAt: string
+  error?: string
+}
+
+/** The workspace HEAD and how it relates to the freshly fetched base branch. */
+export interface WorkspaceHeadInfo {
+  localHead: string | null
+  relation: { ahead: number, behind: number } | null
+}
+
+/** A read-only base checkout for an IM-triggered Session. */
+export interface BaseSnapshotResult extends WorkspaceHeadInfo {
+  ok: boolean
+  baseBranch: string
+  commit: string | null
+  path: string | null
+  created: boolean
+  error?: string
+  sync: BaseSyncResult
+}
+
+/** What `createWorktreeManager` hands back for a branch or a review copy. */
+export interface WorktreeHandle {
+  worktreeId: string
+  path: string
+  branch: string | undefined
+  baseCommit: string | undefined
+  created: boolean
+  baseSync?: BaseSyncResult
+}
+
+/** Whether a tree still exists, and its uncommitted state when it does. */
+export interface WorktreeInspection {
+  exists: boolean
+  clean?: boolean
+  head?: string | null
+}
+
+/** The verdict of one reclaim evaluation. */
+export interface ReclaimVerdict {
+  state: Worktree['state']
+  reason: string
+}
+
+/**
+ * A worktree record as this module writes it: the stored record plus the
+ * `baseSync`/`baseSnapshot` fields the manager records on it. The schema names
+ * only the stored shape, so these stay a manager-side view of the same row.
+ */
+export type WorktreeRecord = Worktree & {
+  baseSync?: BaseSyncResult
+  baseSnapshot?: boolean
+}
+
+/**
+ * The storage this module reads. `RepoPort` covers it, except the worktree
+ * rows, which this module also annotates with `baseSync`/`baseSnapshot` (see
+ * `WorktreeRecord`), so its worktree side is declared with that view.
+ */
+export interface WorktreeStore extends Omit<
+  RepoPort,
+  'worktrees' | 'worktreeOf' | 'activeWorktreeOfBranch' | 'worktreesOfWorkspace'
+> {
+  worktrees: Table<WorktreeRecord>
+  worktreeOf(key: string): WorktreeRecord | undefined
+  activeWorktreeOfBranch(workspaceId: string, branch: string): WorktreeRecord | undefined
+  worktreesOfWorkspace(workspaceId: string): WorktreeRecord[]
+}
+
+/** Everything `createWorktreeManager` accepts. */
+export interface WorktreeManagerOptions {
+  run: CommandRunner
+  repo: WorktreeStore
+  log?: (message: string) => void
+  isPathInUse?: (path: string) => boolean
+  reviewRefs?: (project: Project, number: string | number | undefined) => string[]
+}
+
+/** The worktree manager the service keeps. */
+export interface WorktreeManager {
+  ensure(
+    binding: WorktreeBinding,
+    ticket: Ticket | null,
+    branch: string,
+    baseCommit: string | null | undefined,
+    options?: { baseBranch?: string },
+  ): Promise<WorktreeHandle>
+  ensureReview(
+    binding: WorktreeBinding,
+    ticket: Ticket,
+    headSha: string | undefined,
+    headRef: string | undefined,
+  ): Promise<WorktreeHandle>
+  ensureBaseSnapshot(
+    binding: WorktreeBinding,
+    options?: { throttleMs?: number, holder?: string | null },
+  ): Promise<BaseSnapshotResult>
+  syncBase(binding: WorktreeBinding, options?: { throttleMs?: number }): Promise<BaseSyncResult>
+  commitsSince(
+    binding: WorktreeBinding,
+    options?: { sinceSha?: string | null, sinceTag?: string | null },
+  ): Promise<BaseCommitRange>
+  commitsBetween(
+    binding: WorktreeBinding,
+    options: { from?: string | null, to?: string | null },
+  ): Promise<CommitRange>
+  mergedBaseCommits(
+    binding: WorktreeBinding,
+    options?: { base?: string | null, merge?: string | null, head?: string | null },
+  ): Promise<CommitRange>
+  inspect(worktree: WorktreeRecord, binding: WorktreeBinding): Promise<WorktreeInspection>
+  retain(worktreeId: string, state?: Worktree['state']): Promise<void>
+  evaluateReclaim(binding: WorktreeBinding, worktree: WorktreeRecord): Promise<ReclaimVerdict>
+  reclaimWorkspace(binding: WorktreeBinding): Promise<Record<string, ReclaimVerdict>>
+  releaseSnapshot(workspaceId: string, holder: string | null | undefined): void
+}
+
+/** The Ticket fields a branch's lifecycle is decided from. */
+type LifecyclePr = Pick<Ticket, 'externalState' | 'state'> & { updatedAt?: string }
+
+function slugFor(branch: string): string {
   return branch.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'work'
 }
 
@@ -29,17 +199,29 @@ const SNAPSHOT_DIR_RE = /^base-[0-9a-f]{7,40}$/
 const PLUGIN_DIR_RE = /^(?:issue-[A-Za-z0-9][A-Za-z0-9_-]*|pr-\d+|release-v\d+\.\d+\.\d+|base-[0-9a-f]{7,40}|task-[0-9a-f]{8})$/
 
 /** A base snapshot record, including legacy `base-*` records without the flag. */
-function isSnapshotRecord(worktree) {
+function isSnapshotRecord(worktree: WorktreeRecord): boolean {
   if (worktree.baseSnapshot === true) return true
   return worktree.detached === true && !worktree.review && SNAPSHOT_DIR_RE.test(basename(String(worktree.path ?? '')))
 }
 
-export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse = () => false, reviewRefs = (project, number) => number ? [`refs/pull/${number}/head`] : [] }) {
-  async function git(binding, args, cwd) {
+/** One workspace's shared base fetch: the promise in flight and the last result. */
+interface FetchState {
+  inflight: Promise<BaseSyncResult> | null
+  last: { at: number, baseBranch: string, result: BaseSyncResult } | null
+}
+
+export function createWorktreeManager({
+  run, repo, log = () => {}, isPathInUse = () => false, reviewRefs = (project, number) => number ? [`refs/pull/${number}/head`] : [],
+}: WorktreeManagerOptions): WorktreeManager {
+  async function git(
+    binding: WorktreeBinding | null | undefined,
+    args: string[],
+    cwd: string,
+  ): Promise<CommandOutput> {
     return withProxyRun(run, binding?.policy?.proxy)(['git', ...args], { cwd })
   }
 
-  async function headCommit(binding, cwd) {
+  async function headCommit(binding: WorktreeBinding, cwd: string): Promise<string | null> {
     try {
       const head = await git(binding, ['rev-parse', 'HEAD'], cwd)
       return head.code === 0 ? head.stdout.trim() || null : null
@@ -48,14 +230,14 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
     }
   }
 
-  async function isLinkedTree(projectRoot, binding) {
+  async function isLinkedTree(projectRoot: string, binding: WorktreeBinding): Promise<boolean> {
     const gitDir = await git(binding, ['rev-parse', '--absolute-git-dir'], projectRoot)
     const common = await git(binding, ['rev-parse', '--path-format=absolute', '--git-common-dir'], projectRoot)
     if (gitDir.code !== 0 || common.code !== 0) return false
     return resolvePath(gitDir.stdout.trim()) !== resolvePath(common.stdout.trim())
   }
 
-  async function ensureExcluded(projectRoot, dirName) {
+  async function ensureExcluded(projectRoot: string, dirName: string): Promise<void> {
     // Prefer the local exclude file (.git/info/exclude) so the tracked
     // .gitignore is untouched and the main tree stays clean.
     try {
@@ -69,7 +251,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
         await writeFile(excludePath, `${text.trimEnd()}\n${entry}\n`)
       }
     } catch (error) {
-      log(`worktree: exclude update failed: ${String(error?.message ?? error)}`)
+      log(`worktree: exclude update failed: ${errorText(error)}`)
     }
   }
 
@@ -79,32 +261,32 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
   // from the latest base commit and an IM Session can read it. Fetches for
   // one workspace share one in-flight promise, so concurrent Runs and IM
   // Sessions do not race on the shared `.git`.
-  const fetchStates = new Map() // workspaceId -> { inflight, last }
-  const snapshotQueues = new Map() // workspaceId -> promise chain
+  const fetchStates = new Map<string, FetchState>() // workspaceId -> { inflight, last }
+  const snapshotQueues = new Map<string, Promise<unknown>>() // workspaceId -> promise chain
   // IM Sessions currently reading a base snapshot: `${workspaceId}|${holder}`
   // -> { workspaceId, path }. The snapshot is only reclaimed once the last
   // holder releases it (the Session is disposed), because the Session cwd is
   // the workspace path and cannot be detected through workingDirectory alone.
-  const snapshotHolds = new Map()
+  const snapshotHolds = new Map<string, { workspaceId: string, path: string }>()
 
-  function holdSnapshot(workspaceId, holder, path) {
+  function holdSnapshot(workspaceId: string, holder: string | null | undefined, path: string): void {
     if (!holder) return
     snapshotHolds.set(`${workspaceId}|${holder}`, { workspaceId, path })
   }
 
   /** Release a holder's snapshot reference (Session disposed or never started). */
-  function releaseSnapshot(workspaceId, holder) {
+  function releaseSnapshot(workspaceId: string, holder: string | null | undefined): void {
     snapshotHolds.delete(`${workspaceId}|${holder}`)
   }
 
-  function snapshotIsHeld(workspaceId, path) {
+  function snapshotIsHeld(workspaceId: string, path: string): boolean {
     for (const hold of snapshotHolds.values()) {
       if (hold.workspaceId === workspaceId && hold.path === path) return true
     }
     return false
   }
 
-  function fetchState(workspaceId) {
+  function fetchState(workspaceId: string): FetchState {
     let state = fetchStates.get(workspaceId)
     if (!state) {
       state = { inflight: null, last: null }
@@ -113,10 +295,14 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
     return state
   }
 
-  async function fallbackBase(binding, fetchedAt, error) {
+  async function fallbackBase(
+    binding: WorktreeBinding,
+    fetchedAt: string,
+    error: string,
+  ): Promise<BaseSyncResult> {
     const baseBranch = binding.policy.baseBranch
     const localHead = await headCommit(binding, binding.workspacePath)
-    const result = {
+    const result: BaseSyncResult = {
       ok: false, baseBranch, commit: localHead, source: localHead ? 'local-head' : 'none',
       fetchedAt, error,
     }
@@ -124,7 +310,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
     return result
   }
 
-  async function runBaseFetch(binding) {
+  async function runBaseFetch(binding: WorktreeBinding): Promise<BaseSyncResult> {
     const baseBranch = binding.policy.baseBranch
     const projectRoot = binding.workspacePath
     const fetchedAt = new Date().toISOString()
@@ -141,25 +327,27 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
       const detail = redact(resolved.stderr.trim()).slice(0, 200)
       return await fallbackBase(binding, fetchedAt, `origin/${baseBranch} is not resolvable after fetch${detail ? `: ${detail}` : ''}`)
     } catch (error) {
-      return await fallbackBase(binding, fetchedAt, `git fetch origin ${baseBranch} failed: ${redact(String(error?.message ?? error))}`)
+      return await fallbackBase(binding, fetchedAt, `git fetch origin ${baseBranch} failed: ${redact(errorText(error))}`)
     }
   }
 
   /**
    * The commits from the latest base branch tip back to `sinceSha` (exclusive),
    * oldest first, with their full messages. The base branch is fetched first;
-   * a tag SHA that is not present locally is fetched with its tag. Returns
-   * `{ ok, baseCommit, commits, error? }`.
+   * a tag SHA that is not present locally is fetched with its tag.
    */
-  async function commitsSince(binding, { sinceSha = null, sinceTag = null } = {}) {
+  async function commitsSince(
+    binding: WorktreeBinding,
+    { sinceSha = null, sinceTag = null }: { sinceSha?: string | null, sinceTag?: string | null } = {},
+  ): Promise<BaseCommitRange> {
     const projectRoot = binding.workspacePath
     const sync = await syncBase(binding)
     if (!sync.ok || !sync.commit) {
       return { ok: false, baseCommit: sync.commit ?? null, commits: [], error: sync.error ?? 'base sync failed' }
     }
     const baseCommit = sync.commit
-    const resolve = async (ref) => ref ? (await git(binding, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], projectRoot)).code === 0 : false
-    let since = null
+    const resolve = async (ref: string) => ref ? (await git(binding, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], projectRoot)).code === 0 : false
+    let since: string | null = null
     if (sinceSha && await resolve(sinceSha)) since = sinceSha
     else if (sinceTag && await resolve(`refs/tags/${sinceTag}`)) since = `refs/tags/${sinceTag}`
     if ((sinceSha || sinceTag) && !since) {
@@ -200,13 +388,15 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
    *   `head` when it is known: a rebase rewrites commits, so the tree proves
    *   the merged content is exactly the reviewed PR content.
    * Any commit here — whatever its message — is a change the frozen version
-   * and notes did not cover. Returns `{ ok, commits, error? }`; a non-empty
-   * `commits` list or `ok: false` means the merged range cannot be proven to
-   * be within the confirmed range.
+   * and notes did not cover; a non-empty `commits` list or `ok: false` means
+   * the merged range cannot be proven to be within the confirmed range.
    */
-  async function mergedBaseCommits(binding, { base, merge, head } = {}) {
+  async function mergedBaseCommits(
+    binding: WorktreeBinding,
+    { base, merge, head }: { base?: string | null, merge?: string | null, head?: string | null } = {},
+  ): Promise<CommitRange> {
     const projectRoot = binding.workspacePath
-    const resolve = async (ref) => (await git(binding, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], projectRoot)).code === 0
+    const resolve = async (ref: string) => (await git(binding, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], projectRoot)).code === 0
     if (!base || !merge) return { ok: false, commits: [], error: 'both range ends are required' }
     if (!(await resolve(merge))) {
       await git(binding, ['fetch', 'origin', binding.policy.baseBranch], projectRoot)
@@ -264,11 +454,14 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
    * The commits in `from..to` (both must be commit SHAs known locally or
    * fetchable from origin). Used by release verification to compare the
    * merged version PR's actual commit range with the range the target version
-   * was frozen from. Returns `{ ok, commits, error? }`.
+   * was frozen from.
    */
-  async function commitsBetween(binding, { from, to } = {}) {
+  async function commitsBetween(
+    binding: WorktreeBinding,
+    { from, to }: { from?: string | null, to?: string | null } = {},
+  ): Promise<CommitRange> {
     const projectRoot = binding.workspacePath
-    const resolve = async (ref) => (await git(binding, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], projectRoot)).code === 0
+    const resolve = async (ref: string) => (await git(binding, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], projectRoot)).code === 0
     if (!from || !to) return { ok: false, commits: [], error: 'both range ends are required' }
     if (!(await resolve(to))) {
       const baseBranch = binding.policy.baseBranch
@@ -294,7 +487,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
   }
 
   /** Fetch `origin/<baseBranch>`, sharing one in-flight fetch and optionally a throttle window per workspace. */
-  function syncBase(binding, { throttleMs = 0 } = {}) {
+  function syncBase(binding: WorktreeBinding, { throttleMs = 0 }: { throttleMs?: number } = {}): Promise<BaseSyncResult> {
     const state = fetchState(binding.workspaceId)
     if (state.inflight) return state.inflight
     const baseBranch = binding.policy.baseBranch
@@ -313,10 +506,10 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
     return promise
   }
 
-  async function workspaceHeadInfo(binding, sync) {
+  async function workspaceHeadInfo(binding: WorktreeBinding, sync: BaseSyncResult): Promise<WorkspaceHeadInfo> {
     const baseBranch = binding.policy.baseBranch
     const localHead = await headCommit(binding, binding.workspacePath)
-    let relation = null
+    let relation: WorkspaceHeadInfo['relation'] = null
     if (sync.ok && localHead) {
       try {
         const count = await git(binding, ['rev-list', '--left-right', '--count', `HEAD...refs/remotes/origin/${baseBranch}`], binding.workspacePath)
@@ -329,7 +522,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
     return { localHead, relation }
   }
 
-  function withSnapshotLock(workspaceId, task) {
+  function withSnapshotLock<T>(workspaceId: string, task: () => Promise<T>): Promise<T> {
     const prior = snapshotQueues.get(workspaceId) ?? Promise.resolve()
     const next = prior.then(task)
     snapshotQueues.set(workspaceId, next.catch(() => {}))
@@ -343,14 +536,17 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
    * Snapshot paths are content-addressed by commit, so refreshing to a newer
    * base never mutates a tree a live Session may be reading.
    */
-  async function ensureBaseSnapshot(binding, { throttleMs = BASE_SYNC_TTL_MS, holder = null } = {}) {
+  async function ensureBaseSnapshot(
+    binding: WorktreeBinding,
+    { throttleMs = BASE_SYNC_TTL_MS, holder = null }: { throttleMs?: number, holder?: string | null } = {},
+  ): Promise<BaseSnapshotResult> {
     return await withSnapshotLock(binding.workspaceId, async () => {
       const baseBranch = binding.policy.baseBranch
       const projectRoot = binding.workspacePath
       const worktreeDir = binding.policy.worktreeDir || '.worktrees'
       const sync = await syncBase(binding, { throttleMs })
       const headInfo = await workspaceHeadInfo(binding, sync)
-      const failure = (error) => ({
+      const failure = (error: string): BaseSnapshotResult => ({
         ok: false, baseBranch, commit: sync.commit ?? null, path: null, created: false,
         error, ...headInfo, sync,
       })
@@ -408,7 +604,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
    * branch is cut from its Epic branch rather than the project base, so the
    * base commit is not the one `syncBase` already fetched (ADR 0036).
    */
-  async function resolveOriginBranch(binding, branch) {
+  async function resolveOriginBranch(binding: WorktreeBinding, branch: string): Promise<string> {
     const fetched = await git(binding, ['fetch', 'origin', branch], binding.workspacePath)
     if (fetched.code !== 0) {
       const detail = redact(fetched.stderr.trim()).slice(0, 300)
@@ -421,7 +617,13 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
   }
 
   /** Create (or reuse) the worktree for a branch. Returns its path and base commit. */
-  async function ensure(binding, ticket, branch, baseCommit, { baseBranch } = {}) {
+  async function ensure(
+    binding: WorktreeBinding,
+    ticket: Ticket | null,
+    branch: string,
+    baseCommit: string | null | undefined,
+    { baseBranch }: { baseBranch?: string } = {},
+  ): Promise<WorktreeHandle> {
     const workspaceId = binding.workspaceId
     const projectRoot = binding.workspacePath
     const worktreeDir = binding.policy.worktreeDir || '.worktrees'
@@ -444,7 +646,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
         return { worktreeId: existing.worktreeId, path: existing.path, branch, baseCommit: existing.baseCommit, created: false, baseSync }
       } catch {
         const now = new Date().toISOString()
-        const updated = { ...existing, state: 'unknown', updatedAt: now }
+        const updated: WorktreeRecord = { ...existing, state: 'unknown', updatedAt: now }
         await repo.worktrees.put(existing.worktreeId, updated)
         throw new Error(`worktree path missing for branch ${branch}; marked unknown`)
       }
@@ -460,7 +662,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
     await git(binding, ['worktree', 'prune'], projectRoot)
     // Verify the branch or create it from the base commit.
     const check = await git(binding, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], projectRoot)
-    let base = baseCommit
+    let base: string | null | undefined = baseCommit
     let created = false
     if (check.code === 0) {
       // The branch already exists: its tip is the worktree's actual base.
@@ -490,7 +692,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
     await ensureExcluded(projectRoot, worktreeDir)
     const now = new Date().toISOString()
     const id = `${workspaceId}|${branch}`
-    const record = {
+    const record: WorktreeRecord = {
       worktreeId: id, workspaceId, repository: binding.project.repository,
       ticketId: ticket?.ticketId, path, branch,
       baseCommit: base, baseSync, state: 'active', createdAt: now, updatedAt: now,
@@ -500,13 +702,18 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
   }
 
   /** Resolve a commit for review, fetching the PR head when it is not local. */
-  async function resolveReviewCommit(binding, ticket, headSha, headRef) {
+  async function resolveReviewCommit(
+    binding: WorktreeBinding,
+    ticket: Ticket | null,
+    headSha: string | undefined,
+    headRef: string | undefined,
+  ): Promise<string> {
     const projectRoot = binding.workspacePath
-    const probe = async () => (await git(binding, ['cat-file', '-t', headSha], projectRoot)).code === 0
+    const probe = async () => (await git(binding, ['cat-file', '-t', String(headSha)], projectRoot)).code === 0
     if (headSha && await probe()) return headSha
     // The platform's PR-head ref (GitHub/Gitea refs/pull/<n>/head, GitLab
     // refs/merge-requests/<n>/head) is supplied by the forge registry.
-    const fetches = []
+    const fetches: string[][] = []
     for (const ref of reviewRefs(binding.project, ticket?.number)) fetches.push(['fetch', 'origin', ref])
     if (headRef) fetches.push(['fetch', 'origin', headRef])
     if (headSha) fetches.push(['fetch', 'origin', headSha])
@@ -521,7 +728,12 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
   }
 
   /** Create (or reuse) a detached read-only review worktree pinned to `headSha`. */
-  async function ensureReview(binding, ticket, headSha, headRef) {
+  async function ensureReview(
+    binding: WorktreeBinding,
+    ticket: Ticket,
+    headSha: string | undefined,
+    headRef: string | undefined,
+  ): Promise<WorktreeHandle> {
     const workspaceId = binding.workspaceId
     const projectRoot = binding.workspacePath
     const worktreeDir = binding.policy.worktreeDir || '.worktrees'
@@ -560,7 +772,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
     const add = await git(binding, ['worktree', 'add', '--detach', path, commit], projectRoot)
     if (add.code !== 0) throw new Error(`git worktree add --detach failed: ${add.stderr.trim().slice(0, 300)}`)
     const now = new Date().toISOString()
-    const record = {
+    const record: WorktreeRecord = {
       worktreeId: id, workspaceId, repository: binding.project.repository,
       ticketId: ticket.ticketId, path, branch: `detached@${commit.slice(0, 12)}`,
       baseCommit: commit, headSha: commit, detached: true, review: true,
@@ -571,7 +783,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
   }
 
   /** Check whether the tree still exists and is clean; used before promising a resumable现场. */
-  async function inspect(worktree, binding) {
+  async function inspect(worktree: WorktreeRecord, binding: WorktreeBinding): Promise<WorktreeInspection> {
     try { await stat(worktree.path) } catch { return { exists: false } }
     const status = await git(binding, ['status', '--porcelain'], worktree.path)
     const head = await git(binding, ['rev-parse', 'HEAD'], worktree.path)
@@ -579,7 +791,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
   }
 
   /** Retain a tree after a run; reclaim only when explicitly asked and safe. */
-  async function retain(worktreeId, state = 'retained') {
+  async function retain(worktreeId: string, state: Worktree['state'] = 'retained'): Promise<void> {
     const record = repo.worktreeOf(worktreeId)
     if (!record) return
     await repo.worktrees.put(worktreeId, { ...record, state, updatedAt: new Date().toISOString() })
@@ -598,11 +810,10 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
    *   - no other open ticket still depends on the branch.
    * A dirty tree is always kept: committed work lives on the branch ref and
    * survives reclaiming the directory, uncommitted work does not.
-   * @returns {{state: string, reason: string}}
    */
-  async function evaluateReclaim(binding, worktree) {
+  async function evaluateReclaim(binding: WorktreeBinding, worktree: WorktreeRecord): Promise<ReclaimVerdict> {
     const now = new Date().toISOString()
-    const setState = async (state, reason) => {
+    const setState = async (state: Worktree['state'], reason: string): Promise<ReclaimVerdict> => {
       await repo.worktrees.put(worktree.worktreeId, { ...worktree, state, reclaimReason: reason, updatedAt: now })
       return { state, reason }
     }
@@ -695,7 +906,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
       }
     }
     if (!isSnapshotRecord(worktree) && !worktree.review && branch) {
-      const ownIds = new Set()
+      const ownIds = new Set<string>()
       if (worktree.ticketId) ownIds.add(worktree.ticketId)
       for (const pr of tickets.filter(t => t.objectType === 'pr' && (t.branch === branch || t.headRef === branch))) ownIds.add(pr.ticketId)
       const dependent = tickets.find(t => !ownIds.has(t.ticketId) &&
@@ -712,10 +923,10 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
     return setState('reclaimed', 'lifecycle ended and clean')
   }
 
-  const reclaimQueues = new Map() // workspaceId -> promise chain
+  const reclaimQueues = new Map<string, Promise<unknown>>() // workspaceId -> promise chain
 
   /** Evaluate every live worktree of a workspace; returns outcomes by id. */
-  function reclaimWorkspace(binding) {
+  function reclaimWorkspace(binding: WorktreeBinding): Promise<Record<string, ReclaimVerdict>> {
     // Reclaiming touches git and the durable row; serialize per workspace so
     // two passes never both `worktree remove` the same directory.
     const prior = reclaimQueues.get(binding.workspaceId) ?? Promise.resolve()
@@ -724,8 +935,8 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
     return next
   }
 
-  async function reclaimWorkspaceNow(binding) {
-    const out = {}
+  async function reclaimWorkspaceNow(binding: WorktreeBinding): Promise<Record<string, ReclaimVerdict>> {
+    const out: Record<string, ReclaimVerdict> = {}
     // First drop registrations whose directory disappeared outside the plugin
     // (they would otherwise accumulate in `git worktree list`).
     try { await git(binding, ['worktree', 'prune'], binding.workspacePath) } catch {}
@@ -736,7 +947,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
         out[worktree.worktreeId] = await evaluateReclaim(binding, worktree)
         if (out[worktree.worktreeId].state === 'reclaimed') log(`worktree ${worktree.worktreeId}: reclaimed`)
       } catch (error) {
-        out[worktree.worktreeId] = { state: worktree.state, reason: String(error?.message ?? error) }
+        out[worktree.worktreeId] = { state: worktree.state, reason: errorText(error) }
       }
     }
     return out
@@ -747,7 +958,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
    * `git worktree add` and the record, or a format from before base snapshots
    * were flagged): without a record the sweep would never see them.
    */
-  async function adoptOrphans(binding) {
+  async function adoptOrphans(binding: WorktreeBinding): Promise<void> {
     const projectRoot = binding.workspacePath
     const worktreeRoot = resolvePath(join(projectRoot, binding.policy.worktreeDir || '.worktrees'))
     const listed = await git(binding, ['worktree', 'list', '--porcelain'], projectRoot)
@@ -792,6 +1003,9 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
       // long-abandoned directory can end its retry retention window at once.
       let createdAt = now
       try { createdAt = new Date((await stat(resolved)).mtimeMs).toISOString() } catch {}
+      // `git worktree list --porcelain` reports HEAD for a live tree; keeping
+      // the listing's value verbatim (rather than normalizing it) leaves the
+      // stored row exactly as this function has always written it.
       const record = {
         worktreeId: id, workspaceId: binding.workspaceId, repository: binding.project.repository,
         ...(reviewTicket ? { ticketId: reviewTicket.ticketId } : {}),
@@ -802,7 +1016,7 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
         state: 'retained', reclaimReason: 'adopted from an existing directory with no record',
         createdAt, updatedAt: now,
       }
-      await repo.worktrees.put(id, record)
+      await repo.worktrees.put(id, record as WorktreeRecord)
       known.add(resolved)
       log(`worktree ${id}: adopted existing directory ${path}`)
     }
@@ -814,27 +1028,27 @@ export function createWorktreeManager({ run, repo, log = () => {}, isPathInUse =
   }
 }
 
-function isReleaseBranch(branch) {
+function isReleaseBranch(branch: string | undefined): boolean {
   return /^release\/v\d+\.\d+\.\d+$/.test(String(branch ?? ''))
 }
 
 /** The PR that currently decides a branch's lifecycle: an open one first,
  *  otherwise the most recently updated (a closed one ends the branch). */
-function pickPr(prs) {
+function pickPr(prs: LifecyclePr[]): LifecyclePr | undefined {
   if (prs.length === 0) return undefined
   const open = prs.find(isOpenPr)
   if (open) return open
   return [...prs].sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))[0]
 }
 
-function isOpenPr(pr) {
+function isOpenPr(pr: LifecyclePr): boolean {
   return pr.externalState === 'open' || (pr.externalState === undefined && pr.state !== 'closed')
 }
 
-function isClosedPr(pr) {
+function isClosedPr(pr: LifecyclePr): boolean {
   return pr.externalState === 'closed' || pr.externalState === 'merged' || pr.state === 'closed'
 }
 
-function isClosedTicket(ticket) {
+function isClosedTicket(ticket: Pick<Ticket, 'state' | 'externalState'>): boolean {
   return ticket.state === 'closed' || ticket.externalState === 'closed' || ticket.externalState === 'merged'
 }

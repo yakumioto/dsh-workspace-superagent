@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Host-side Session operations shared by every temporary Session: create a
 // plugin-owned Agent with its preset and model, title it, deliver a user
 // message and dispose it. Every temporary Session joins its Workspace after
@@ -7,6 +6,11 @@
 // mount and workingDirectory after creation or resume).
 import { randomUUID } from 'node:crypto'
 import { redact } from '../util/redact.ts'
+import type {
+  AgentHandle, AgentPresetService, AgentRegistryPort, AgentServicePort, CreateSessionOptions,
+  HostContext, MessageLike, OwnedSessionHandle, SessionRegistryPort, SessionTitleService,
+  SubagentService, WorkingDirectoryService, WorkspaceRegistryPort,
+} from './ports.ts'
 
 /** The message source kind every plugin Session delivers its prompts with. */
 export const SESSION_SOURCE_KIND = 'superagent'
@@ -18,9 +22,26 @@ export const SESSION_SOURCE_KIND = 'superagent'
  */
 export const ISSUE_UPDATE_SOURCE_KIND = 'user'
 
+/**
+ * What one delivered message carries beyond its text: the source kind the host
+ * shows, plus the fields that name the Run, Ticket or inbound message.
+ */
+export interface MessageSourceOptions {
+  kind?: string
+  fields?: Record<string, unknown>
+}
+
+/** The parts of a plugin Session title; only the summary is shortened. */
+export interface SessionTitleParts {
+  type?: string
+  object?: string
+  summary?: string
+  id?: string
+  maxBytes?: number
+}
 
 /** One user message in the shape both delivery paths send to an Agent. */
-function userMessage(text, source) {
+function userMessage(text: string, source: MessageSourceOptions): MessageLike {
   return {
     id: randomUUID(),
     role: 'user',
@@ -29,7 +50,7 @@ function userMessage(text, source) {
   }
 }
 /** Cap a title at the host's UTF-8 byte budget without splitting a character. */
-export function truncateSessionTitle(input, maxBytes = 80) {
+export function truncateSessionTitle(input: unknown, maxBytes = 80): string {
   const text = String(input ?? '').replace(/\s+/gu, ' ').trim()
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text
   let used = 0
@@ -53,7 +74,7 @@ export const SESSION_TITLE_SEPARATOR = ' · '
  * short id are fixed, and only the summary is shortened to fit the 80-byte
  * budget (a shortened summary ends with `…`).
  */
-export function formatSessionTitle({ type, object, summary, id, maxBytes = 80 }) {
+export function formatSessionTitle({ type, object, summary, id, maxBytes = 80 }: SessionTitleParts): string {
   const head = [type, object].filter(Boolean).join(SESSION_TITLE_SEPARATOR)
   const tail = String(id ?? '')
   const fixed = [head, tail].filter(Boolean).join(SESSION_TITLE_SEPARATOR)
@@ -68,14 +89,58 @@ export function formatSessionTitle({ type, object, summary, id, maxBytes = 80 })
   return [type, object, part, tail].filter(Boolean).join(SESSION_TITLE_SEPARATOR)
 }
 
+/**
+ * Whether property reads are meaningful on a value: any object, and a function
+ * (a thrown value may be one, and it can carry a `message`).
+ */
+function isObject(value: unknown): value is Record<PropertyKey, unknown> {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function'
+}
+
+/** `error?.message` for a thrown value of unknown shape. */
+function errorMessageOf(error: unknown): unknown {
+  return isObject(error) ? error.message : undefined
+}
+
+/** `error?.name` for a thrown value of unknown shape. */
+export function errorName(error: unknown): string | undefined {
+  const name = isObject(error) ? error.name : undefined
+  return typeof name === 'string' ? name : undefined
+}
+
+/** The text a log line shows for a thrown value: `String(error?.message ?? error)`. */
+export function errorText(error: unknown): string {
+  return String(errorMessageOf(error) ?? error)
+}
+
+/**
+ * Resolve one host service. `HostContext.get` answers `unknown`, and a port in
+ * `ports.ts` lists only the members this module calls, so answering with an
+ * object is the whole narrowing; every member read below stays guarded (`?.`,
+ * `typeof … === 'function'`) exactly as the untyped code guarded it.
+ *
+ * `isPort` is the predicate that does the narrowing: the host service is
+ * matched by the name it was requested under, which is the only structural
+ * evidence a plugin has for a service whose full shape lives in DSH.
+ */
+function isPort<T extends object>(value: unknown): value is T {
+  return isObject(value)
+}
+
+export function hostService<T extends object>(ctx: HostContext, name: string): T | undefined {
+  const value = ctx.get?.(name)
+  return isPort<T>(value) ? value : undefined
+}
+
 /** Whether the host has archived this Session (archive set only; the log stays). */
-export function sessionIsArchived(ctx, sessionId) {
-  return new Set(ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).has(String(sessionId))
+export function sessionIsArchived(ctx: HostContext, sessionId: string): boolean {
+  return new Set(hostService<WorkspaceRegistryPort>(ctx, 'workspaceRegistry')?.archivedSessionIds ?? [])
+    .has(String(sessionId))
 }
 
 /** Whether this or another process currently holds a live Agent for the Session. */
-export function sessionIsLive(ctx, sessions, sessionId) {
-  return Boolean(sessions.get(sessionId) || ctx.get('agents')?.get?.(sessionId))
+export function sessionIsLive(ctx: HostContext, sessions: SessionRegistryPort, sessionId: string): boolean {
+  return Boolean(sessions.get(sessionId) || hostService<AgentRegistryPort>(ctx, 'agents')?.get?.(sessionId))
 }
 
 /**
@@ -85,9 +150,11 @@ export function sessionIsLive(ctx, sessions, sessionId) {
  * next message, a running one is busy.
  * @returns the idle host Agent, or undefined when no Agent answers or it runs.
  */
-export function idleHostAgent(ctx, sessions, sessionId) {
+export function idleHostAgent(
+  ctx: HostContext, sessions: SessionRegistryPort, sessionId: string,
+): AgentHandle | undefined {
   if (sessions.get(sessionId)) return undefined
-  const agent = ctx.get('agents')?.get?.(sessionId)
+  const agent = hostService<AgentRegistryPort>(ctx, 'agents')?.get?.(sessionId)
   return agent?.status === 'idle' ? agent : undefined
 }
 
@@ -96,36 +163,94 @@ export function idleHostAgent(ctx, sessions, sessionId) {
  * Agent: a plugin-owned Agent, a running host Agent, or a write handle held by
  * another process (which this process cannot see as an Agent).
  */
-export function sessionInUse(ctx, sessions, sessionId) {
+export function sessionInUse(ctx: HostContext, sessions: SessionRegistryPort, sessionId: string): boolean {
   return sessionIsLive(ctx, sessions, sessionId) && idleHostAgent(ctx, sessions, sessionId) === undefined
 }
 
 /** Whether an open failure means another write handle already owns the Session. */
-export function isSessionOwnedError(error) {
-  const name = String(error?.name ?? '')
-  const message = String(error?.message ?? error ?? '')
+export function isSessionOwnedError(error: unknown): boolean {
+  const name = String((isObject(error) ? error.name : undefined) ?? '')
+  const message = String(errorMessageOf(error) ?? error ?? '')
   return name === 'SessionAlreadyOwnedError' || /already owned by an active write handle/i.test(message)
 }
 
-export function createSessionHost(ctx, { log = () => {} } = {}) {
-  const agents = ctx.get('agents')
-  const sessionController = ctx.get('sessionController')
-  const workingDirectory = ctx.get('workingDirectory')
-  const agentPresets = ctx.get('agentPresets')
-  const workspaceRegistry = ctx.get('workspaceRegistry')
+/**
+ * The turn-boundary facts `ensureMember` reads to tell a started Session from a
+ * blank one (the host's own boundary reader, `agents.turnBoundaryOf`).
+ */
+export interface TurnBoundary {
+  /** Sequence of the step-opening turn start, or null when no turn is open. */
+  openTurnStartSeq: number | null
+  /** Turns this Session has already completed. */
+  lastTurn: number
+}
+
+/**
+ * The `agents` service as this module reads it: the factory half and the
+ * registry half, plus the turn-boundary reader (not part of `ports.ts`, which
+ * only names the members the Session modules share).
+ */
+export interface PluginAgentService extends AgentServicePort, AgentRegistryPort {
+  turnBoundaryOf?(session: unknown): TurnBoundary | null | undefined
+}
+
+/** What one `createOwnedSession` call may carry; only the id is required. */
+export interface CreateOwnedSessionOptions {
+  sessionId: string
+  resume?: boolean
+  workspacePath?: string
+  preset?: string
+  model?: NonNullable<CreateSessionOptions['agentOptions']>
+  cwd?: string
+  title?: string
+  previousTitle?: string | null
+  setup?: (agentCtx: HostContext, agent: AgentHandle) => unknown
+}
+
+/**
+ * A Session as the launcher drives it: the host's handle plus what this module
+ * reports about it — whether the plugin's title is on it, and whether the Agent
+ * is a host-kept one the plugin only borrows for one turn.
+ */
+export interface SessionHandle extends OwnedSessionHandle {
+  titleApplied: boolean
+  adopted?: true
+}
+
+/** The host-side verbs `createSessionHost` hands every Session path. */
+export interface SessionHost {
+  sessionController: unknown
+  workingDirectory: WorkingDirectoryService | undefined
+  adopt(agent: AgentHandle, options?: { title?: string, previousTitle?: string | null }): Promise<SessionHandle>
+  detach(workspaceId: string, sessionId: string): Promise<void>
+  ensureMember(workspaceId: string, agent: AgentHandle): Promise<void>
+  ensureTitle(agent: AgentHandle, title: unknown, options?: { previousTitle?: string | null }): Promise<boolean>
+  createOwnedSession(options: CreateOwnedSessionOptions): Promise<SessionHandle>
+  deliver(agent: AgentHandle, text: string, source?: MessageSourceOptions): string
+  steer(agent: AgentHandle, text: string, source?: MessageSourceOptions): string
+}
+
+export function createSessionHost(
+  ctx: HostContext, { log = () => {} }: { log?: (message: string) => void } = {},
+): SessionHost {
+  const agents = hostService<PluginAgentService>(ctx, 'agents')
+  const sessionController = ctx.get?.('sessionController')
+  const workingDirectory = hostService<WorkingDirectoryService>(ctx, 'workingDirectory')
+  const agentPresets = hostService<AgentPresetService>(ctx, 'agentPresets')
+  const workspaceRegistry = hostService<WorkspaceRegistryPort>(ctx, 'workspaceRegistry')
   // Memberships deferred until the Session is no longer blank (its first
   // turn/start). DSH's GUI "New Session" reuses the first blank member of a
   // Workspace, so a plugin Session stays out until it has started a turn.
-  const pendingAttach = new Map() // sessionId -> workspaceId
+  const pendingAttach = new Map<string, string>() // sessionId -> workspaceId
 
-  async function attach(workspaceId, sessionId) {
+  async function attach(workspaceId: string, sessionId: string): Promise<boolean> {
     const workspace = workspaceRegistry?.get?.(workspaceId)
     if (!workspace?.attachSession) return false
     try {
       await workspace.attachSession(sessionId)
       return true
     } catch (error) {
-      log(`attach session ${sessionId} to workspace ${workspaceId} failed: ${String(error?.message ?? error)}`)
+      log(`attach session ${sessionId} to workspace ${workspaceId} failed: ${errorText(error)}`)
       return false
     }
   }
@@ -171,7 +296,7 @@ export function createSessionHost(ctx, { log = () => {} } = {}) {
       try {
         await workspace.detachSession(sessionId)
       } catch (error) {
-        log(`detach session ${sessionId} from workspace ${workspaceId} failed: ${String(error?.message ?? error)}`)
+        log(`detach session ${sessionId} from workspace ${workspaceId} failed: ${errorText(error)}`)
       }
     },
 
@@ -190,7 +315,7 @@ export function createSessionHost(ctx, { log = () => {} } = {}) {
         started = boundary !== undefined && boundary !== null
           && (boundary.openTurnStartSeq !== null || boundary.lastTurn > 0)
       } catch (error) {
-        log(`read turn boundary of session ${sessionId} failed: ${String(error?.message ?? error)}`)
+        log(`read turn boundary of session ${sessionId} failed: ${errorText(error)}`)
       }
       if (!started) {
         await this.detach(workspaceId, sessionId)
@@ -210,7 +335,7 @@ export function createSessionHost(ctx, { log = () => {} } = {}) {
     async ensureTitle(agent, title, { previousTitle } = {}) {
       const clean = truncateSessionTitle(title)
       if (!clean || !agent?.session) return false
-      const titles = ctx.get('sessionTitle')
+      const titles = hostService<SessionTitleService>(ctx, 'sessionTitle')
       try {
         const current = titles?.get?.(agent.session)
         // A human rename pins the title. The plugin only replaces its own
@@ -222,27 +347,33 @@ export function createSessionHost(ctx, { log = () => {} } = {}) {
           return true
         }
       } catch (error) {
-        log(`title session ${agent.id} failed: ${String(error?.message ?? error)}`)
+        log(`title session ${agent.id} failed: ${errorText(error)}`)
         return false
       }
       return false
     },
 
     /** Create a plugin-owned Agent with its disposable handle. */
-    async createOwnedSession({ sessionId, resume = false, workspacePath, preset, model, cwd, title, previousTitle, setup }) {
+    async createOwnedSession({
+      sessionId, resume = false, workspacePath, preset, model, cwd, title, previousTitle, setup,
+    }) {
       const agentOptions = model?.provider && model?.model
         ? { provider: model.provider, model: model.model, ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}) }
         : undefined
-      const options = {
+      const options: Pick<CreateSessionOptions, 'agentOptions' | 'setup'> = {
         ...(agentOptions ? { agentOptions } : {}),
         setup: async (agentCtx, agent) => {
           if (preset && agentPresets?.mount) await agentPresets.mount(agentCtx, preset)
           if (setup) await setup(agentCtx, agent)
         },
       }
+      // The Agent service is a core host service: a host without it fails here,
+      // before any Session exists to dispose.
+      const agentService = agents
+      if (agentService === undefined) throw new TypeError('the host provides no agents service')
       const handle = resume
-        ? await agents.resume({ resumeSessionId: sessionId, ...options })
-        : await agents.create({
+        ? await agentService.resume({ resumeSessionId: sessionId, ...options })
+        : await agentService.create({
           sessionId, meta: { cwd: workspacePath, ...(preset ? { agentPreset: preset } : {}) }, ...options,
         })
       try {
@@ -252,7 +383,10 @@ export function createSessionHost(ctx, { log = () => {} } = {}) {
         // rename, and a Worker resume passes no previous title.
         const titled = title && (!resume || previousTitle !== undefined)
           ? await this.ensureTitle(handle.agent, title, { previousTitle }) : false
-        if (cwd) await workingDirectory.set(handle.agent, cwd)
+        if (cwd) {
+          if (workingDirectory === undefined) throw new TypeError('the host provides no workingDirectory service')
+          await workingDirectory.set(handle.agent, cwd)
+        }
         return Object.assign(handle, { titleApplied: titled })
       } catch (error) {
         await handle.dispose()
@@ -291,20 +425,22 @@ export function createSessionHost(ctx, { log = () => {} } = {}) {
  * Returns an empty list when the host cannot answer (a subagent service that
  * cannot list descendants must never block every report; ADR 0040).
  */
-export async function runningDescendantSessions(ctx, sessionId, log = () => {}) {
+export async function runningDescendantSessions(
+  ctx: HostContext, sessionId: string, log: (message: string) => void = () => {},
+): Promise<string[]> {
   try {
-    const subagents = ctx.get('subagents')
+    const subagents = hostService<SubagentService>(ctx, 'subagents')
     if (typeof subagents?.listDescendants !== 'function') return []
     const descendants = await subagents.listDescendants(sessionId)
     const ids = new Set((Array.isArray(descendants) ? descendants : [])
       .filter(entry => entry?.kind === 'child')
       .map(entry => String(entry.id)))
     if (ids.size === 0) return []
-    return (ctx.get('agents')?.list?.() ?? [])
+    return (hostService<AgentRegistryPort>(ctx, 'agents')?.list?.() ?? [])
       .filter(agent => ids.has(String(agent.id)) && agent.status === 'running')
       .map(agent => String(agent.id))
   } catch (error) {
-    log(`session ${sessionId}: could not read subagent descendants: ${redact(String(error?.message ?? error))}`)
+    log(`session ${sessionId}: could not read subagent descendants: ${redact(errorText(error))}`)
     return []
   }
 }

@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Optional automatic archiving of plugin-created Sessions. Every temporary
 // Session is recorded durably (managed_sessions) when it starts and touched
 // when it ends. When the operator opts in, one hourly tick archives managed
@@ -9,13 +8,82 @@
 // open internal PR are never archived (ADR 0020, ADR 0023).
 import { developmentSessionId, isOpenDevelopmentPr, latestContinuations } from './development-session.ts'
 import { redact } from '../util/redact.ts'
+import { errorName, errorText, hostService } from './session-host.ts'
+import type { ImConversation, ManagedSession, Run, Ticket } from './records.ts'
+import type { HostContext, WorkspaceRegistryPort } from './ports.ts'
 
 export const SESSION_ARCHIVE_INTERVAL_MS = 60 * 60 * 1000
 export const SESSION_ARCHIVE_IDLE_MS = 24 * 60 * 60 * 1000
 
-const iso = ms => new Date(ms).toISOString()
-const toMillis = value => {
-  const ms = typeof value === 'number' ? value : Date.parse(value)
+/** The slice of the plugin config the archive switch is read from. */
+export interface SessionArchiveConfig {
+  autoArchiveSessions?: boolean | null
+}
+
+/** The host's `sessionQuery` service: the persisted Session log for one Session. */
+export interface SessionQueryService {
+  readSession?(sessionId: string): Promise<{ session?: { createdAt?: unknown }, header?: { createdAt?: unknown }, events?: { time?: unknown }[] } | null | undefined>
+}
+
+/** The host's `sessions` service: live Sessions with their header. */
+export interface LiveSessionService {
+  get?(sessionId: string): { header?: { createdAt?: unknown } } | null | undefined
+}
+
+/**
+ * The storage the archive reads: `repo` in the service is the full store, but
+ * a test passes only the tables below, so the archive names exactly what it
+ * touches (the ticket and run tables, the IM conversation list and the managed
+ * Session table).
+ */
+export interface SessionArchiveRepo {
+  tickets: { get(key: string): Ticket | undefined, entries(): Iterable<[string, Ticket]> }
+  runs: { get(key: string): Run | undefined, entries(): Iterable<[string, Run]> }
+  runOf(runId: string): Run | undefined
+  allImConversations(): ImConversation[]
+  managedSessions: {
+    get(key: string): ManagedSession | undefined
+    put(key: string, value: ManagedSession): Promise<void>
+    delete(key: string): Promise<boolean>
+  }
+  allManagedSessions(): ManagedSession[]
+}
+
+/** A timer handle as the archive uses it: Node's own interval timer (a test may inject its own double in place of it). */
+export type ArchiveTimer = ReturnType<typeof setInterval>
+
+/** The interval functions a test may inject in place of the real clock. */
+export type SetIntervalFn = (callback: () => void, ms: number) => ArchiveTimer
+export type ClearIntervalFn = (handle: ArchiveTimer) => void
+
+/** Everything `createSessionArchive` accepts. */
+export interface SessionArchiveOptions {
+  ctx?: HostContext
+  repo: SessionArchiveRepo
+  config?: SessionArchiveConfig | null
+  log?: (message: string) => void
+  now?: () => number
+  intervalMs?: number
+  idleMs?: number
+  setIntervalFn?: SetIntervalFn
+  clearIntervalFn?: ClearIntervalFn
+  enabled?: (() => boolean) | null
+}
+
+/** What `createSessionArchive` returns. */
+export interface SessionArchive {
+  record(input: { sessionId?: unknown, workspaceId?: unknown }): Promise<void>
+  touch(sessionId: unknown, at?: unknown): Promise<void>
+  tick(): Promise<string[]>
+  schedule(): boolean
+  sync(): boolean
+  stop(): void
+  enabled(): boolean
+}
+
+const iso = (ms: number) => new Date(ms).toISOString()
+const toMillis = (value: unknown): number => {
+  const ms = typeof value === 'number' ? value : Date.parse(String(value))
   return Number.isFinite(ms) ? ms : 0
 }
 export function createSessionArchive({
@@ -29,14 +97,14 @@ export function createSessionArchive({
   // committed in place while it runs (issue #218); without one, the config
   // object it was constructed with is read.
   enabled: enabledFn = null,
-}) {
-  let timer = null
-  let ticking = null
+}: SessionArchiveOptions): SessionArchive {
+  let timer: ArchiveTimer | null = null
+  let ticking: Promise<string[]> | null = null
 
   const enabled = () => (typeof enabledFn === 'function' ? enabledFn() === true : config?.autoArchiveSessions === true)
 
   /** Remember one plugin-created Session so it can be archived later. */
-  async function record({ sessionId }) {
+  async function record({ sessionId }: { sessionId?: unknown, workspaceId?: unknown }) {
     const id = String(sessionId ?? '')
     if (id === '') return
     if (repo.managedSessions.get(id)) return touch(id)
@@ -49,7 +117,7 @@ export function createSessionArchive({
   }
 
   /** Refresh the plugin-side last-activity fallback. */
-  async function touch(sessionId, at = now()) {
+  async function touch(sessionId: unknown, at: unknown = now()) {
     const id = String(sessionId ?? '')
     const record = repo.managedSessions.get(id)
     if (!record) return
@@ -58,7 +126,7 @@ export function createSessionArchive({
     await repo.managedSessions.put(id, { ...record, lastActivityAt: iso(millis) })
   }
 
-  function lastEventTime(snapshot) {
+  function lastEventTime(snapshot: Awaited<ReturnType<NonNullable<SessionQueryService['readSession']>>>) {
     const header = snapshot?.session ?? snapshot?.header
     let last = toMillis(header?.createdAt)
     for (const event of snapshot?.events ?? []) {
@@ -69,50 +137,54 @@ export function createSessionArchive({
   }
 
   /** The host's persisted Session header and events, when the host can read them. */
-  async function hostLastActivity(sessionId) {
-    const query = ctx?.get?.('sessionQuery')
+  async function hostLastActivity(sessionId: string): Promise<number | null> {
+    const query = hostService<SessionQueryService>(ctx ?? {}, 'sessionQuery')
     if (typeof query?.readSession === 'function') {
       try {
         const last = lastEventTime(await query.readSession(sessionId))
         if (last !== null) return last
       } catch {}
     }
-    const live = ctx?.get?.('sessions')?.get?.(sessionId)
+    const live = hostService<LiveSessionService>(ctx ?? {}, 'sessions')?.get?.(sessionId)
     const created = toMillis(live?.header?.createdAt)
     return created > 0 ? created : null
   }
 
   /** Last activity in ms: the host's Session record, falling back to plugin records. */
-  async function lastActivityOf(record) {
+  async function lastActivityOf(record: ManagedSession) {
     const host = await hostLastActivity(record.sessionId)
     if (host !== null) return host
     return Math.max(toMillis(record.lastActivityAt), toMillis(record.createdAt))
   }
 
-  function isActive(sessionId) {
+  function isActive(sessionId: string): boolean {
     try {
-      return ctx?.get?.('agents')?.get?.(sessionId)?.status === 'running'
+      return hostService<{ get?(sessionId: string): { status?: string } | undefined }>(ctx ?? {}, 'agents')
+        ?.get?.(sessionId)?.status === 'running'
     } catch {
       return false
     }
   }
 
   /** Check every managed Session now; returns the Session ids archived by this tick. */
-  async function tick() {
+  async function tick(): Promise<string[]> {
     if (!enabled()) return []
     if (ticking) return ticking
     ticking = (async () => {
-      const registry = ctx?.get?.('workspaceRegistry')
+      const registry = hostService<WorkspaceRegistryPort>(ctx ?? {}, 'workspaceRegistry')
       if (typeof registry?.archiveSession !== 'function') return []
       const archivedIds = new Set(registry.archivedSessionIds ?? [])
-      const protectedIds = new Set()
+      const protectedIds = new Set<string>()
       const continuations = latestContinuations(repo)
       for (const [, pr] of repo.tickets.entries()) {
-        if (isOpenDevelopmentPr(pr)) protectedIds.add(developmentSessionId(repo, pr, pr.worktreeId, continuations))
+        if (isOpenDevelopmentPr(pr)) {
+          const id = developmentSessionId(repo, pr, pr.worktreeId, continuations)
+          if (id) protectedIds.add(id)
+        }
       }
       // IM conversation Sessions stay resumable for their conversation.
       for (const binding of repo.allImConversations()) protectedIds.add(binding.sessionId)
-      const archived = []
+      const archived: string[] = []
       for (const record of repo.allManagedSessions()) {
         if (record.archivedAt || protectedIds.has(record.sessionId)) continue
         if (archivedIds.has(record.sessionId)) continue
@@ -126,14 +198,14 @@ export function createSessionArchive({
           archivedIds.add(record.sessionId)
           archived.push(record.sessionId)
         } catch (error) {
-          if (error?.name === 'WorkspaceUnknownSessionError') {
+          if (errorName(error) === 'WorkspaceUnknownSessionError') {
             await repo.managedSessions.delete(record.sessionId)
             continue
           }
           // The host also rejects Sessions that still have other activity
           // (jobs, subagents, schedule); skip them until a later tick.
-          if (error?.name === 'WorkspaceActiveSessionError') continue
-          log(`auto-archive session ${record.sessionId} failed: ${redact(String(error?.message ?? error))}`)
+          if (errorName(error) === 'WorkspaceActiveSessionError') continue
+          log(`auto-archive session ${record.sessionId} failed: ${redact(errorText(error))}`)
         }
       }
       return archived
@@ -149,7 +221,7 @@ export function createSessionArchive({
   function schedule() {
     if (!enabled() || timer) return false
     timer = setIntervalFn(() => {
-      void tick().catch(error => log(`auto-archive tick failed: ${redact(String(error?.message ?? error))}`))
+      void tick().catch(error => log(`auto-archive tick failed: ${redact(errorText(error))}`))
     }, intervalMs)
     timer?.unref?.()
     return true

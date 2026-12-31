@@ -11,10 +11,37 @@ const read = (name) => readFileSync(join(root, name), 'utf8')
 const manifest = JSON.parse(read('package.json'))
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+// The browser half is a build artifact: `npm run build` emits `lib/client.js`
+// from `src/client/`, and `exports["./client"]` addresses it.
+const clientBundle = read('lib/client.js')
+
 test('package declares the DSH bundle patch next to a matching cordis patch row', () => {
   assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml')
   assert.ok(existsSync(join(root, 'cordis.patch.yml')))
   assert.match(read('cordis.patch.yml'), new RegExp(`name:\\s*['"]?${escapeRegExp(manifest.name)}['"]?`))
+})
+
+test('the browser bundle is a build artifact addressed by exports["./client"]', () => {
+  assert.equal(manifest.exports?.['./client'], './lib/client.js')
+  assert.equal(manifest.files?.includes('client.js'), false, 'the old hand-written client.js is no longer shipped')
+  assert.ok(manifest.files?.includes('lib'), 'the tarball ships the built lib/ directory')
+  // The bundle keeps the module-loader shape: one registration the host can
+  // execute, with the factory receiving the loader's own require.
+  assert.match(clientBundle, /^window\.__ModuleLoader__\.load\(\{/)
+  assert.match(clientBundle, /factory\(require\)/)
+})
+
+test('every module the browser bundle requires is one the host page provides', () => {
+  // `scripts/build.mjs` derives esbuild's `external` list from the same
+  // declaration, so a require that is not listed here would ship a bundle the
+  // DSH web client cannot load — and nothing else would notice until a browser
+  // opened the page.
+  const provided = new Set(['react', 'react/jsx-runtime', ...(manifest.dsh?.client?.inject ?? [])])
+  const required = [...clientBundle.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((match) => match[1])
+  assert.ok(required.length > 0, 'the bundle requires its host modules through the loader')
+  for (const id of required) {
+    assert.ok(provided.has(id), `the bundle requires ${id}, which neither React nor dsh.client.inject provides`)
+  }
 })
 
 test('official @deepseek-ai packages are peers, never runtime dependencies', () => {
@@ -51,7 +78,7 @@ test('package uses a public npm name shared by the update code, client module an
   assert.equal(manifest.name, '@yakumioto/dsh-workspace-superagent')
   assert.notEqual(manifest.private, true)
   assert.equal(PACKAGE_NAME, manifest.name)
-  assert.match(read('client.js'), new RegExp(`id: '${escapeRegExp(manifest.name)}'`))
+  assert.match(clientBundle, new RegExp(`id: ['"]${escapeRegExp(manifest.name)}['"]`))
   const lock = JSON.parse(read('package-lock.json'))
   assert.equal(lock.name, manifest.name)
   assert.equal(lock.packages[''].name, manifest.name)
@@ -61,7 +88,7 @@ test('the client requires the DSH ui primitives and declares them as an injected
   // The page renders Button/Switch/Tag/StateDot/icons from the DSH client
   // primitives (ADR 0027); the module must be listed in dsh.client.inject so
   // its immediately: true row loads before this bundle.
-  assert.match(read('client.js'), /require\('@deepseek-ai\/dsh-client-ui-primitives'\)/)
+  assert.match(clientBundle, /require\(['"]@deepseek-ai\/dsh-client-ui-primitives['"]\)/)
   assert.ok(
     Array.isArray(manifest.dsh?.client?.inject) && manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-primitives'),
     'dsh.client.inject lists @deepseek-ai/dsh-client-ui-primitives',
