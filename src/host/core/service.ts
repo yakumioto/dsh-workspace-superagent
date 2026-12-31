@@ -1,4 +1,3 @@
-// @ts-nocheck
 // The SuperAgent service: the one assembly root of the plugin. It opens the
 // storage domain, builds the collaborators every module speaks to (the repo,
 // the Session host, the launcher, the worktree manager, the forge registry, the

@@ -1,4 +1,3 @@
-// @ts-nocheck
 // dsh-workspace-superagent — Host plugin entry.
 //
 // One Workspace = one Git project = at most one IM Bot, and one long-lived
@@ -9,6 +8,15 @@
 //
 // See docs/design/workspace-superagent-design.md §1.3, §10 阶段 1.
 import { Config } from './config.ts'
+import type { PluginContext } from './host/plugin-context.ts'
+import type { CredentialServicePort, ConfigEditorPort, HmrPort, ProfileContextPort } from './host/plugin-services.ts'
+import type { RuntimeConfigInput } from './host/core/runtime-config.ts'
+import type { Service } from './host/core/service.ts'
+import type { PluginUpdater } from './host/update/index.ts'
+import type { IlinkQrLogin } from './host/im/ilink-qr.ts'
+import type { AgentToolRegistry } from './host/tools/register.ts'
+import type { ImAdapter } from './host/im/types.ts'
+import type { AdminScope } from './host/admin.ts'
 import { createService } from './host/core/service.ts'
 import { createRuntimeConfig } from './host/core/runtime-config.ts'
 import { createDingtalkAdapter } from './host/im/dingtalk.ts'
@@ -19,9 +27,10 @@ import { registeredWorkspaces } from './host/util/workspace-path.ts'
 import { redact } from './host/util/redact.ts'
 import { createCommandRunner } from './host/util/command.ts'
 import { ADMIN_CHANNEL, createAdmin, createAdminRpc, registerAdminChannel, revisionOf } from './host/admin.ts'
+import type { AdminCredentialInfo, AdminUpdateSnapshot, AdminUpdaterPort } from './host/admin.ts'
 import { PACKAGE_NAME, createPluginUpdater, defaultDshCommand, parseSource, profileSource } from './host/update.ts'
 import { appendFileSync } from 'node:fs'
-function require_append(path, text) { appendFileSync(path, `[${new Date().toISOString()}] ${text}\n`) }
+function requireAppend(path: string, text: string): void { appendFileSync(path, `[${new Date().toISOString()}] ${text}\n`) }
 
 export const name = 'workspace-superagent'
 export const inject = [
@@ -30,36 +39,37 @@ export const inject = [
   'webServer', 'sessionController', 'agents', 'storageDomain', 'workingDirectory', 'tools', 'agentPresets', 'workspaceRegistry',
 ]
 
-export function apply(ctx, config) {
-  const logText = (message) => {
+export function apply(ctx: PluginContext, config: unknown): void {
+  const logText = (message: string): void => {
     const line = `[workspace-superagent] ${message}`
     try { ctx.logger?.info?.(line) } catch {}
   }
-  const log = (message) => {
+  const log = (message: string): void => {
     const text = redact(message)
     logText(text)
     if (process.env.DSH_WORKSPACE_SUPERAGENT_DEBUG_LOG) {
-      try { require_append(process.env.DSH_WORKSPACE_SUPERAGENT_DEBUG_LOG, text) } catch {}
+      try { requireAppend(process.env.DSH_WORKSPACE_SUPERAGENT_DEBUG_LOG, text) } catch {}
     }
   }
-  let service
-  let updater
-  let ilinkQr
+  let service: Service | undefined
+  let updater: PluginUpdater | undefined
+  let ilinkQr: IlinkQrLogin | undefined
   let disposed = false
 
   // Read through the live view: a volatile field arrives as a reference the
   // Loader commits in place, so nothing here may snapshot its value.
-  const runtime = createRuntimeConfig(config ?? {})
+  const liveConfig = (config ?? {}) as RuntimeConfigInput
+  const runtime = createRuntimeConfig(liveConfig)
 
   const ready = (async () => {
-    const adapters = new Map()
+    const adapters = new Map<string, ImAdapter>()
     const dingtalk = createDingtalkAdapter({
-      loadCredentials: bot => service.loadCredentials(bot),
+      loadCredentials: bot => service?.loadCredentials(bot) ?? {},
       log,
     })
     adapters.set('dingtalk', dingtalk)
     const ilink = createIlinkAdapter({
-      loadCredentials: bot => service.loadCredentials(bot),
+      loadCredentials: bot => service?.loadCredentials(bot) ?? {},
       log,
     })
     adapters.set('ilink', ilink)
@@ -68,8 +78,8 @@ export function apply(ctx, config) {
     // Per-Agent tool surface: every plugin Session is granted these tools for
     // the turn it runs; a GUI Session never is (the registry is included but
     // lists its tools only for granted Agent objects).
-    const agentTools = createAgentToolRegistry()
-    service = await createService({ ctx, config: config ?? {}, log, adapters, agentTools })
+    const agentTools: AgentToolRegistry = createAgentToolRegistry()
+    service = await createService({ ctx, config: liveConfig, log, adapters, agentTools })
     if (disposed) return
 
     // Tool surface: IM-message tools + Worker tools.
@@ -95,10 +105,11 @@ export function apply(ctx, config) {
 
     // Programmatic surface for operators and automated tests (no UI yet):
     // status snapshot, inbound IM message injection and event ingestion.
+    const bound = service
     const disposeSurface = ctx.provide('workspaceSuperagent', {
-      status: () => service.status(),
-      inbound: message => service.handleInbound(message),
-      ingest: (workspaceId, event) => service.ingestById(workspaceId, event),
+      status: () => bound.status(),
+      inbound: (message: unknown) => bound.handleInbound(message),
+      ingest: (workspaceId: string, event: unknown) => bound.ingestById(workspaceId, event),
     })
     if (typeof disposeSurface === 'function') ctx.effect(() => disposeSurface)
 
@@ -106,12 +117,13 @@ export function apply(ctx, config) {
     // checked against the remote HEAD, and an npm install against the registry's
     // latest version, periodically; either can be updated from the configuration
     // page. A linked or commit-pinned install is unsupported.
-    const profile = typeof ctx.get === 'function' ? ctx.get('profileContext') : undefined
+    const profile = ctx.get('profileContext')
     if (profile?.dir) {
       const profileDir = profile.dir
       const profileName = profile.name ?? 'web'
       const source = profileSource(profileDir, PACKAGE_NAME)
-      const repository = parseSource(source)?.label
+      const parsed = parseSource(source)
+      const repository = parsed?.kind === 'git' ? parsed.label : undefined
       const workspace = runtime.workspaces()
         .find(row => repository && row?.repository === repository)
       const ghCommand = typeof workspace?.ghCommand === 'string' && workspace.ghCommand.trim() !== ''
@@ -180,22 +192,25 @@ export function apply(ctx, config) {
         presets: async () => {
           try { return await ctx.agentPresets.list() } catch { return [] }
         },
-        credentials: async (ref) => {
+        credentials: async (ref): Promise<AdminCredentialInfo | undefined> => {
           const credentials = ctx.get('credentials')
           if (!credentials?.describe) return undefined
-          try { return await credentials.describe(ref) } catch { return undefined }
+          try {
+            const info = await credentials.describe(ref)
+            return isAdminObject(info) ? info : undefined
+          } catch { return undefined }
         },
-        updater: () => updater,
+        updater: (): AdminUpdaterPort | undefined => updaterOf(updater),
         ilinkQr,
       })
       // connection.rpc.handle mounts the channel on the WebServer of the
       // Context that reads `rpc`; the scope must therefore also provide it.
       ctx.inject(['connection', 'webServer'], scope => {
-        scope.effect(() => {
+        scope.effect((): (() => void) | void => {
           try {
             return registerAdminChannel(scope, ADMIN_CHANNEL, createAdminRpc(admin, { log }))
           } catch (error) {
-            log(`admin rpc handle failed: ${String(error?.stack ?? error)}`)
+            log(`admin rpc handle failed: ${stackText(error)}`)
             throw error
           }
         }, 'workspace-superagent: admin rpc')
@@ -213,7 +228,7 @@ export function apply(ctx, config) {
     disposed = true
     updater?.stop()
     try { await ready } catch {}
-    try { await service?.stop() } catch (error) { log(`stop failed: ${String(error?.message ?? error)}`) }
+    try { await service?.stop() } catch (error) { log(`stop failed: ${errorText(error)}`) }
     ilinkQr?.dispose()
   })
 }

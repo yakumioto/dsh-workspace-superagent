@@ -4,11 +4,32 @@
 // call and passes them to every module factory. Nothing here is module state:
 // the object is created per service, so two services in one process never see
 // each other's Runs, conversations or timers (issue #217).
-/** One IM conversation's dispatch slot. */
+import type { AgentHandle } from './ports.ts'
+import type { BotBinding, InboundMessage } from './records.ts'
+import type { ImAdapter } from '../im/types.ts'
+
+/**
+ * The turn currently dispatched or answering in one IM conversation. A newer
+ * message supersedes it: `interrupt()` flags the supersession and, once the
+ * turn's Agent is known and its turn has not ended, cancels it exactly once
+ * with a legal DSH `user` cause (see `inbound/queue.ts`).
+ */
+export interface ActiveInboundTurn {
+  recordKey: string
+  agent: AgentHandle | null
+  turnEnded: boolean
+  superseded: boolean
+  cancelSent: boolean
+  /** Flag the supersession, and cancel the running turn at most once. */
+  interrupt(): void
+}
+
+/** One IM conversation's dispatch slot: at most one turn runs at a time. */
 export interface ConversationQueue {
   busy: boolean
-  pending: unknown[]
-  active: unknown | null
+  /** Messages waiting their turn, oldest first (a fresh message goes to the head). */
+  pending: InboundMessage[]
+  active: ActiveInboundTurn | null
 }
 
 /** What one of this process's Runs needs tracking: its promise. */
@@ -17,10 +38,10 @@ export type InFlightRuns = Map<string, Promise<unknown>>
 /** A timer handle as this plugin's runtime hands it back. */
 export type TimerHandle = ReturnType<typeof setInterval>
 
-/** What one IM bot is running as. */
+/** What one IM bot is running as: its stored record and the adapter serving it. */
 export interface RunningBot {
-  bot: unknown
-  adapter: unknown
+  bot: BotBinding
+  adapter: ImAdapter | undefined
 }
 
 /**
@@ -35,13 +56,21 @@ export interface ServiceState {
   inFlight: InFlightRuns
   /** Timer-driven rounds running right now; `stop()` drains them. */
   backgroundTasks: Set<Promise<unknown>>
-  /** Waiters for the idle window (a plugin reload waits for them). */
+  /**
+   * Waiters for the idle window (a plugin reload waits for them). Each entry
+   * only signals: the waiter resolves its own promise, so the set carries the
+   * waiters themselves and not a signature one of them would not match.
+   */
   idleWaiters: Set<() => void>
   /** forge/host/repository/tokenRef -> the authenticated login. */
   selfLogins: Map<string, string | null>
   /** conversation key -> its dispatch slot. */
   conversationQueues: Map<string, ConversationQueue>
-  /** Timer and listener handles the lifecycle owns. */
+  /**
+   * The timer and listener handles `start()` arms and `stop()` releases. They
+   * live here rather than in one module's closure because two modules touch
+   * them: the lifecycle arms every timer, and the release tick re-arms its own.
+   */
   retryTimer: TimerHandle | null
   readinessTimer: TimerHandle | null
   releaseTimer: TimerHandle | null

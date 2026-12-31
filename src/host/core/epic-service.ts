@@ -491,7 +491,10 @@ export function createEpicOrchestrator({
 
   async function findEpicPr(binding: Binding, epic: EpicRecord): Promise<{ number: PlatformNumber, url?: string } | null> {
     const found = await findSubPr(binding, epic.branch)
-    return found ? { number: found.number, url: found.url } : null
+    // A platform list may omit the number of a PR it reports; such a PR cannot
+    // be recorded on the Epic (nor merged into it), so it is not an Epic PR.
+    if (!found || found.number === undefined) return null
+    return { number: found.number, url: found.url }
   }
 
   /**
