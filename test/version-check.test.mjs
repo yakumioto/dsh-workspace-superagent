@@ -22,7 +22,7 @@ async function git(cwd, ...args) {
 
 async function makeFixture() {
   const root = await mkdtemp(join(tmpdir(), 'wsa-version-check-'))
-  await cp(join(repoRoot, 'lib'), join(root, 'lib'), { recursive: true })
+  await cp(join(repoRoot, 'src'), join(root, 'src'), { recursive: true })
   await cp(join(repoRoot, '.github/scripts'), join(root, '.github/scripts'), { recursive: true })
   await symlink(join(repoRoot, 'node_modules'), join(root, 'node_modules'), 'dir')
   await git(root, 'init', '-q', '-b', 'main')

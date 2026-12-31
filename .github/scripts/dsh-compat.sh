@@ -27,6 +27,16 @@ actual="$(dsh --version | tail -n 1 | tr -d '\r')"
 echo "Installed DSH version: $actual (expected $expected)"
 [ "$actual" = "$expected" ] || fail "installed DSH version $actual does not match $expected"
 
+# The sources are TypeScript and `lib/` is not versioned, so the checkout has to
+# be built before it is installed. A `file:` install may only be a symlink to
+# this directory, in which case the host reads `$src/lib/` directly.
+echo "Building the checkout..."
+if [ ! -d "$src/node_modules" ]; then
+  ( cd "$src" && npm ci --no-audit --no-fund ) || fail "npm ci failed in the checkout"
+fi
+( cd "$src" && npm run build ) || fail "npm run build failed in the checkout"
+[ -f "$src/lib/index.js" ] || fail "the build did not produce $src/lib/index.js"
+
 echo "Installing the plugin into a fresh web profile..."
 if ! dsh plugin --profile web add "file:$src" >"$install_log" 2>&1; then
   cat "$install_log"

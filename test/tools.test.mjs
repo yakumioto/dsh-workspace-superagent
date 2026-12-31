@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createAgentToolRegistry, registerTools } from '../lib/tools/register.js'
-import { createSessionLauncher } from '../lib/core/session-lifecycle.js'
-import { createSessionRegistry } from '../lib/core/session-registry.js'
+import { createAgentToolRegistry, registerTools } from '../src/host/tools/register.ts'
+import { createSessionLauncher } from '../src/host/core/session-lifecycle.ts'
+import { createSessionRegistry } from '../src/host/core/session-registry.ts'
 
 const TOOL_NAMES = [
   'superagent_reply', 'superagent_search_issues', 'superagent_create_issue', 'superagent_update_issue',

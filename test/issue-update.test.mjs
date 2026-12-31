@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createService } from '../lib/core/service.js'
-import { createSessionHost, ISSUE_UPDATE_SOURCE_KIND } from '../lib/core/session-host.js'
-import { buildIssueUpdateMessage, DEFAULT_PROMPTS } from '../lib/core/worker-prompt.js'
+import { createService } from '../src/host/core/service.ts'
+import { createSessionHost, ISSUE_UPDATE_SOURCE_KIND } from '../src/host/core/session-host.ts'
+import { buildIssueUpdateMessage, DEFAULT_PROMPTS } from '../src/host/core/worker-prompt.ts'
 
 function memoryDomain() {
   const tables = new Map()

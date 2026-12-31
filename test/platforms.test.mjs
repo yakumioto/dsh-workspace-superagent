@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createGiteaForge } from '../lib/forge/gitea.js'
-import { createGitlabForge } from '../lib/forge/gitlab.js'
-import { createGithubForge } from '../lib/forge/github.js'
-import { createGiteeForge } from '../lib/forge/gitee.js'
-import { resolveTokenValue } from '../lib/util/token-ref.js'
+import { createGiteaForge } from '../src/host/forge/gitea.ts'
+import { createGitlabForge } from '../src/host/forge/gitlab.ts'
+import { createGithubForge } from '../src/host/forge/github.ts'
+import { createGiteeForge } from '../src/host/forge/gitee.ts'
+import { resolveTokenValue } from '../src/host/util/token-ref.ts'
 
 // ---- ForgePorts: assert the exact REST calls against a recording fetch ----
 
@@ -415,7 +415,7 @@ test('forge updateIssue: GitHub clears labels with DELETE and reads the issue ba
 })
 
 test('review conclusion comment: all three forges post one PR comment with the conclusion text', async () => {
-  const { reviewCommentText } = await import('../lib/core/review-comment.js')
+  const { reviewCommentText } = await import('../src/host/core/review-comment.ts')
   const body = reviewCommentText({ reviewedHead: 'abc123', report: { status: 'succeeded', summary: 'No issues found.' } })
   assert.match(body, /Review passed for commit `abc123`/)
 
@@ -571,8 +571,8 @@ test('gitlab, gitea and gitee forges: commitCiState returns unknown on a failed 
 // ---- issue #177 review (round 2): release CI requires an explicit success ----
 
 test('release CI classification: all-skipped is none, an unrecognized result is unknown, and skipped/neutral may accompany a success', async () => {
-  const { githubReleaseCommitCiState, giteeReleaseCiState, giteaReleaseCiState } = await import('../lib/forge/readiness.js')
-  const { gitlabCiState } = await import('../lib/forge/readiness.js')
+  const { githubReleaseCommitCiState, giteeReleaseCiState, giteaReleaseCiState } = await import('../src/host/forge/readiness.ts')
+  const { gitlabCiState } = await import('../src/host/forge/readiness.ts')
   const runs = (...items) => ({ total_count: items.length, check_runs: items })
   const check = (status, conclusion) => ({ status, conclusion })
 
@@ -622,4 +622,23 @@ test('gitlab forge: release commitCiState reads the pipeline jobs; an all-skippe
   assert.equal(await make([{ name: 'test', status: 'weird' }]).commitCiState('g/p', 'sha-1'), 'unknown')
   const noJobs = make([])
   assert.equal(await noJobs.commitCiState('g/p', 'sha-1'), 'none', 'a pipeline with no jobs has no valid CI')
+})
+
+test('gitlab forge: the private-token header carries exactly what the token resolves to', async () => {
+  // A pure refactor must not change the bytes on the wire. `fetch` stringifies
+  // a header value, so an unresolvable token has always gone out as the literal
+  // string `undefined` — pinned here so a later "tidy-up" cannot quietly turn
+  // it into an empty header or drop it without deciding to.
+  const withToken = recorder(() => ({ body: { username: 'bot' } }))
+  await createGitlabForge({ baseUrl: 'http://l/api/v4', token: async () => 'gltok', fetchImpl: withToken.fetchImpl }).whoami()
+  assert.equal(withToken.calls[0].headers['private-token'], 'gltok')
+
+  const noToken = recorder(() => ({ body: { username: 'bot' } }))
+  await createGitlabForge({ baseUrl: 'http://l/api/v4', token: async () => undefined, fetchImpl: noToken.fetchImpl }).whoami()
+  assert.equal(noToken.calls[0].headers['private-token'], 'undefined', 'an unresolvable token stringifies, as before the types')
+
+  // No token resolver at all is the one case that sends no header.
+  const noResolver = recorder(() => ({ body: { username: 'bot' } }))
+  await createGitlabForge({ baseUrl: 'http://l/api/v4', fetchImpl: noResolver.fetchImpl }).whoami()
+  assert.equal('private-token' in noResolver.calls[0].headers, false)
 })

@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRepo } from '../lib/store/repo.js'
-import { createRouter } from '../lib/core/router.js'
-import { createProcessedMarker, createReadinessWatcher } from '../lib/core/processed.js'
-import { evaluateAdmission } from '../lib/core/ticket-logic.js'
-import { createService } from '../lib/core/service.js'
+import { createRepo } from '../src/host/store/repo.ts'
+import { createRouter } from '../src/host/core/router.ts'
+import { createProcessedMarker, createReadinessWatcher } from '../src/host/core/processed.ts'
+import { evaluateAdmission } from '../src/host/core/ticket-logic.ts'
+import { createService } from '../src/host/core/service.ts'
 
 function memoryDomain() {
   const tables = new Map()
@@ -411,7 +411,7 @@ test('readiness watcher: a PR already merged on the first read skips repair work
 })
 
 test('readiness watcher: a repeat poll of an already recorded (head, base) costs no confirmation read', async () => {
-  const { baseSyncEvent } = await import('../lib/core/readiness.js')
+  const { baseSyncEvent } = await import('../src/host/core/readiness.ts')
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)
@@ -574,7 +574,7 @@ test('router: a developer-created Issue ticket is external', async () => {
   assert.equal(repo.ticketOf('w1', 'o/r', 'issue', 43).source.kind, 'external')
 })
 
-import { latestInboundKey, inboundKeyFromEvents } from '../lib/core/inbound-key.js'
+import { latestInboundKey, inboundKeyFromEvents } from '../src/host/core/inbound-key.ts'
 
 test('inbound key: the latest IM message the IM-triggered Session is answering is used', () => {
   assert.equal(latestInboundKey([
@@ -680,7 +680,7 @@ test('readiness watcher: an empty CI result is not treated as "no CI" before the
 })
 
 test('afterRunEnd: a processed Issue stays processed even when an in-flight Run ends', async () => {
-  const { afterRunEnd } = await import('../lib/core/ticket-logic.js')
+  const { afterRunEnd } = await import('../src/host/core/ticket-logic.ts')
   const ticket = { ticketId: 't', objectType: 'issue', state: 'processed' }
   for (const run of [{ status: 'succeeded' }, { status: 'failed', error: 'x' }, { status: 'waiting' }, { status: 'interrupted' }]) {
     assert.equal(afterRunEnd(ticket, run, { retryLimit: 3 }).state, 'processed')
@@ -688,7 +688,7 @@ test('afterRunEnd: a processed Issue stays processed even when an in-flight Run 
 })
 
 test('afterRunEnd: a closed or merged PR ticket is not put back to waiting_external', async () => {
-  const { afterRunEnd } = await import('../lib/core/ticket-logic.js')
+  const { afterRunEnd } = await import('../src/host/core/ticket-logic.ts')
   const tickets = [
     { ticketId: 't', objectType: 'pr', state: 'closed', externalState: 'merged' },
     { ticketId: 't', objectType: 'pr', state: 'waiting_external', externalState: 'merged' },
@@ -777,7 +777,7 @@ test('readiness watcher: a ticket already marked merged but still waiting is rep
 })
 
 test('router: a detected conflict starts one work Run on the PR branch; identical repeated polls are deduped', async () => {
-  const { conflictFixEvent } = await import('../lib/core/readiness.js')
+  const { conflictFixEvent } = await import('../src/host/core/readiness.ts')
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)
@@ -808,7 +808,7 @@ test('router: a detected conflict starts one work Run on the PR branch; identica
 })
 
 test('router: a base-sync event starts one work Run on the PR branch and dedupes the same (head, base)', async () => {
-  const { baseSyncEvent, BASE_SYNC_EVENT_KIND } = await import('../lib/core/readiness.js')
+  const { baseSyncEvent, BASE_SYNC_EVENT_KIND } = await import('../src/host/core/readiness.ts')
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)
@@ -843,7 +843,7 @@ test('router: a base-sync event starts one work Run on the PR branch and dedupes
 })
 
 test('router: a base-sync event on a merged PR is never scheduled', async () => {
-  const { baseSyncEvent } = await import('../lib/core/readiness.js')
+  const { baseSyncEvent } = await import('../src/host/core/readiness.ts')
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)
@@ -861,7 +861,7 @@ test('router: a base-sync event on a merged PR is never scheduled', async () => 
 })
 
 test('router: a synthetic event reporting a terminal PR is refused and repairs the local Ticket', async () => {
-  const { baseSyncEvent, conflictFixEvent } = await import('../lib/core/readiness.js')
+  const { baseSyncEvent, conflictFixEvent } = await import('../src/host/core/readiness.ts')
   for (const [kind, facts, expected] of [
     ['base-sync', { state: 'open', merged: false, headRefOid: 'head-1', baseRefOid: 'base-1', baseRefName: 'main' }, 'merged'],
     ['conflict', { state: 'open', merged: false, headRefOid: 'head-1', baseRefOid: 'base-1', baseRefName: 'main' }, 'closed'],
@@ -891,7 +891,7 @@ test('router: a synthetic event reporting a terminal PR is refused and repairs t
 })
 
 test('router: a base-sync Run on a branch shared by two tickets waits (branch-busy) instead of racing', async () => {
-  const { baseSyncEvent } = await import('../lib/core/readiness.js')
+  const { baseSyncEvent } = await import('../src/host/core/readiness.ts')
   const repo = createRepo(memoryDomain())
   await repo.bindings.put('w1', binding)
   const { issue, pr } = seedTickets(repo)

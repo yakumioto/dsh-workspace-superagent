@@ -6,7 +6,7 @@ import {
   dispatchableSubs, blockedSubs, epicSettled, pendingReviewSubs, failedSubs, epicTurnNeeded,
   applyPlan, applySubRun, applySubResult, applyReview, canMergeSub, reworkSub, abandonSub,
   markMerged, applySubHead, epicStateAfterRun, epicProgress, epicPromptSection, subPromptSection,
-} from '../lib/core/epic.js'
+} from '../src/host/core/epic.ts'
 
 // The plan from the Issue/ADR example: 01 and 02 independent, 03 after 01,
 // 04 after 01 and 03.

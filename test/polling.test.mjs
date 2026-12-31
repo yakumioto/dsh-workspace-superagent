@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPollEvents, snapshotId } from '../lib/forge/poll-events.js'
-import { createEventPoller, POLL_OVERLAP_MS } from '../lib/core/poller.js'
-import { createRouter } from '../lib/core/router.js'
-import { createRepo } from '../lib/store/repo.js'
+import { buildPollEvents, snapshotId } from '../src/host/forge/poll-events.ts'
+import { createEventPoller, POLL_OVERLAP_MS } from '../src/host/core/poller.ts'
+import { createRouter } from '../src/host/core/router.ts'
+import { createRepo } from '../src/host/store/repo.ts'
 
 const BASE = '2026-12-19T00:00:00.000Z'
 
@@ -124,6 +124,41 @@ test('poll events: a new issue/PR created after the baseline is opened once', ()
   })
   assert.equal(old.events.length, 0)
   assert.equal(old.snapshots.length, 1)
+})
+
+test('poll events: an object with no identifier is not snapshotted but still emits its event', () => {
+  // `poll_snapshots` requires `number` to be a string or an integer, and the
+  // write path does not validate, so recording an object without one would
+  // leave a record that makes the NEXT `storageDomain.open()` throw — the
+  // plugin would not start again. Such an object cannot be keyed either, so the
+  // round drops it from the snapshots. Its events are unaffected: an event is
+  // not stored under the snapshot key.
+  const noNumber = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: new Map(),
+    observations: { objects: [{ ...issue(), number: undefined, createdAt: '2026-12-19T00:00:01.000Z' }] },
+  })
+  assert.equal(noNumber.snapshots.length, 0, 'an object with no number is never snapshotted')
+  assert.equal(noNumber.events.length, 1, 'the event is still derived')
+  assert.equal(noNumber.events[0].kind, 'issue_opened')
+  assert.equal(noNumber.events[0].number, undefined)
+
+  const nullNumber = buildPollEvents({
+    forge: 'github', repository: 'o/r', baselineAt: BASE, previous: new Map(),
+    observations: { objects: [{ ...issue(), number: null, createdAt: '2026-12-19T00:00:01.000Z' }] },
+  })
+  assert.equal(nullNumber.snapshots.length, 0, 'a null number is not a key either')
+
+  // An empty string and a zero are different matters: both are legal, storable,
+  // readable keys, so they must survive — dropping either would lose a record
+  // the baseline kept.
+  for (const number of ['', 0]) {
+    const kept = buildPollEvents({
+      forge: 'github', repository: 'o/r', baselineAt: BASE, previous: new Map(),
+      observations: { objects: [{ ...issue(), number, createdAt: '2026-12-19T00:00:01.000Z' }] },
+    })
+    assert.deepEqual(kept.snapshots.map(snapshot => snapshot.number), [number], `the identifier ${JSON.stringify(number)} is storable and stays`)
+    assert.equal(kept.events[0].number, number)
+  }
 })
 
 test('poll events: a confirmed superagent_create_issue Issue is opened even when the baseline is later', () => {
@@ -534,7 +569,7 @@ test('poll events: history older than the baseline is not replayed as a comment/
 })
 
 test('storage domain: every table name satisfies the backend naming rule', async () => {
-  const { superagentDomain } = await import('../lib/store/domain.js')
+  const { superagentDomain } = await import('../src/host/store/domain.ts')
   for (const name of Object.keys(superagentDomain.tables)) {
     assert.match(name, /^[a-z][a-z0-9_]*$/, `table ${name} must match the storage backend UNIT_NAME_RE`)
   }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   isReadyForMerge, processedCommentText, processedReplyText, withClosingReference,
   PROCESSED_LABEL,
-} from '../lib/core/readiness.js'
+} from '../src/host/core/readiness.ts'
 
 test('readiness: a PR is ready only when CI passed (or none) and there is no conflict', () => {
   const base = { state: 'open', merged: false, draft: false, hasConflicts: false, ciState: 'pass' }
@@ -54,9 +54,9 @@ test('readiness: the PR body gets a closing reference to its Issue exactly once'
 
 // ---- readiness facts normalized by each ForgePort -------------------------
 
-import { createGithubForge } from '../lib/forge/github.js'
-import { createGiteaForge } from '../lib/forge/gitea.js'
-import { createGitlabForge } from '../lib/forge/gitlab.js'
+import { createGithubForge } from '../src/host/forge/github.ts'
+import { createGiteaForge } from '../src/host/forge/gitea.ts'
+import { createGitlabForge } from '../src/host/forge/gitlab.ts'
 
 function recorder(respond) {
   const calls = []
