@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Stylesheet the plugin injects once as a <style> element. The CSS is moved
  * verbatim from the old browser bundle.

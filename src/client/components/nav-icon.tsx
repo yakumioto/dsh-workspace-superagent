@@ -1,11 +1,16 @@
-// @ts-nocheck
 /**
  * Sidebar row icon: a shield with a check mark.
  */
 
 import { createElement as h } from 'react'
 
-export function NavIcon(props = {}) {
+/** The props the sidebar row passes to its icon. */
+export interface NavIconProps {
+  size?: number | string
+  active?: boolean
+}
+
+export function NavIcon(props: NavIconProps = {}) {
   const size = typeof props.size === 'number' ? props.size : 16
   return h('svg', {
     width: size, height: size, viewBox: '0 0 16 16', fill: 'none',

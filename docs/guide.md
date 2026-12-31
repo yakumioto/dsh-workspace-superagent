@@ -414,6 +414,10 @@ src/host/update/      插件自更新（Git 远程 HEAD / npm registry 版本与
 src/host/release/     发布任务；按阶段拆分：index 汇总、state（纯状态机：版本解析/推进、
                       状态判定）、manager、version-pr、publish、pr-identity、tick（发布定时器）、
                       notes、shared，src/host/release/release.ts 为兼容再导出
+src/host/plugin-context.ts
+                      插件入口用到的 Cordis Context 成员（其余模块只收窄端口）
+src/host/plugin-services.ts
+                      插件入口经 ctx.get 读取的宿主服务（最小结构化形状）
 src/host/store/       存储域（zod）+ 仓库访问
 src/host/im/          IM 契约 + DingTalk Stream 与微信 iLink 适配器
 src/host/forge/       GitHub/Gitea/GitLab/Gitee ForgePort + 轮询事件合成
@@ -426,14 +430,14 @@ src/host/core/        service（唯一装配根，装配契约见 core/assembly.
 src/host/tools/       插件工具（register 负责注册，handlers 实现 superagent_* 工具）
 src/host/util/        共享辅助函数（duration、host 经 re-export 均取自 src/shared/）
 src/shared/           host 与浏览器 bundle 共用的纯函数（不得 import Node 内置模块）
-src/client/           浏览器 bundle 源码（index.tsx 模块入口、page.tsx、components/、
-                      i18n/、styles.ts）
+src/client/           浏览器 bundle 源码（index.tsx 模块入口、page.tsx、form.ts 表单映射、
+                      types.ts RPC 读视图与页面契约、components/、i18n/、styles.ts）
+lib/index.js          宿主构建产物（`main` 与 `exports["."]`，不纳入版本控制）
 lib/client.js         浏览器 bundle 构建产物（exports["./client"]，不纳入版本控制）
 scripts/build.mjs     构建脚本（tsc 编译宿主 + esbuild 打包浏览器部分）
-test/                 单元测试（node --test）
-experiments/stage1/   stage-1 隔离 DSH_HOME harness + 假 gh
-experiments/stage2/   stage-2 harness：外部评审、异常、崩溃恢复（README.md）
-experiments/stage3/   stage-3 harness：真实本地 Gitea e2e、真实本地 GitLab CE e2e、GitLab stub
+tests/host/           宿主侧单元测试（node --test）
+tests/client/         浏览器 bundle 的单元测试（加载 lib/client.js）
+tests/shared/         两半共用辅助函数的单元测试（duration、host）
 ```
 
 `lib/` 是构建产物（不提交，由 `npm run build` 生成）。
@@ -451,13 +455,13 @@ npm run lint       # 使用 oxlint 的静态检查
 npm run check      # typecheck、构建、版本检查、单元测试与 lint
 ```
 
-CI 在推送到 `main` 和每个 Pull Request 上依次运行 `npm run typecheck`、`npm run build`、`npm run version:check`、`npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）；Pull Request 还会运行 `npm run commits:check`（`.github/scripts/check-commits.mjs`），校验 PR 标题与提交范围内的每个非合并提交符合 Conventional Commits，不合规时失败并指出不合规的文本；PR 标题被编辑（`edited`）后该任务会重新运行。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `src/`、`scripts/` 和 `test/`。`version:check`（`.github/scripts/check-version.mjs`）校验 `package.json` 与 `package-lock.json` 的版本一致；在 `release/vX.Y.Z` 的 Pull Request 上还要求两者都等于分支名中的目标版本（例如 `release/v0.38.0` → `0.38.0`），不满足时失败并输出期望版本与实际版本；普通 PR 不要求提升版本。该检查不需要仓库历史、base 分支或 tag。
+CI 在推送到 `main` 和每个 Pull Request 上依次运行 `npm run typecheck`、`npm run build`、`npm run version:check`、`npm test` 与 `npm run lint`（`.github/workflows/ci.yml`）；Pull Request 还会运行 `npm run commits:check`（`.github/scripts/check-commits.mjs`），校验 PR 标题与提交范围内的每个非合并提交符合 Conventional Commits，不合规时失败并指出不合规的文本；PR 标题被编辑（`edited`）后该任务会重新运行。Lint 使用仓库根目录的单一 `.oxlintrc.json` 配置，默认检查 `src/`、`scripts/` 和 `tests/`。`version:check`（`.github/scripts/check-version.mjs`）校验 `package.json` 与 `package-lock.json` 的版本一致；在 `release/vX.Y.Z` 的 Pull Request 上还要求两者都等于分支名中的目标版本（例如 `release/v0.38.0` → `0.38.0`），不满足时失败并输出期望版本与实际版本；普通 PR 不要求提升版本。该检查不需要仓库历史、base 分支或 tag。
 
 同一个工作流还有一个 `dsh-compat` 矩阵任务，在 `ubuntu-latest` 上用 `actions/setup-node` 安装 Node 24，验证插件对 DSH `0.3.0-rc.1`、`0.3.0-rc.5`、`0.4.0-rc.1` 共 3 个版本的兼容性：0.3.0 线的两端版本与当前开发与运行宿主 `0.4.0-rc.1`。每个矩阵任务先用 `npm install -g @deepseek-ai/dsh@<version> pnpm` 从 npm 安装该精确版本的 DSH 及 `dsh plugin add` 所需的 pnpm，再通过 `DSH_COMPAT_SOURCE`、`DSH_COMPAT_LOGS` 指定检出目录与日志目录后运行 `.github/scripts/dsh-compat.sh`。该脚本校验 `dsh --version` 与矩阵版本一致，先在该检出里执行 `npm ci`（`$src/node_modules` 已存在时跳过）与 `npm run build`，确认 `lib/index.js` 已生成——仓库不再提交 `lib/`，而 `file:` 安装可能只是一个符号链接，宿主直接读检出里的构建产物——再在全新的 `DSH_HOME` 中把当前检出以 `file:` 安装进 `web` profile，检查组合后的配置 schema 中 `workspace-superagent` 状态为 `schema`，启动 `dsh web --no-open`，用启动 URL 的 launch token 换取会话 cookie 后调用配置页的 `/workspace-superagent-admin/describe` RPC，确认插件服务 `ready` 且返回配置。单元测试同时校验 `engines.dsh` 覆盖该矩阵中的每个 DSH 版本（含预发布版本）。失败时任务会把安装、DSH web 与插件调试日志上传为 artifact。
 
 合并到 `main` 只运行 `test` 与 `dsh-compat` 检查，**不发布 npm**；只有推送正式版本 tag `vX.Y.Z`（发布任务合并版本 PR 后由插件创建）时，同一个工作流的 `publish` 任务才在 `test` 与 `dsh-compat` 都成功后运行（Pull Request 不发布）。它先运行 `npm run version:check`，要求 tag 名 `vX.Y.Z`、`package.json` 版本与 `package-lock.json` 根包版本三者一致，不一致或 tag 不是 `vX.Y.Z` 格式即拒绝；再查询 npm 上是否已有同一版本：已存在则跳过，否则通过 npm Trusted Publishing（OIDC，`id-token: write`）执行 `npm publish --access public --provenance`，保留 `ci.yml` 文件名以沿用 Trusted Publisher 配置。首次发布需要维护者完成：包在 npm 上尚不存在时无法配置 Trusted Publisher，先在本地对发布版本执行 `npm publish --access public`，再在 npmjs.com 该包的设置里登记 Trusted Publisher（仓库 `yakumioto/dsh-workspace-superagent`，工作流文件名 `ci.yml`）。同一版本不会重复发布。插件自身的发布任务照常创建 `vX.Y.Z` tag 与 GitHub Release。
 
-单元测试覆盖 GitHub 事件归一化、准入规则与 Ticket 状态、DingTalk 适配器契约（先 ACK、按帧 messageId 去重）、微信 iLink 适配器契约（长轮询游标、uint64 message id、context_token 回复）、提示词组装和 router。stage-1 集成 harness 见 [experiments/stage1/README.md](../experiments/stage1/README.md)。
+单元测试覆盖 GitHub 事件归一化、准入规则与 Ticket 状态、DingTalk 适配器契约（先 ACK、按帧 messageId 去重）、微信 iLink 适配器契约（长轮询游标、uint64 message id、context_token 回复）、提示词组装和 router。阶段 0–3 的宿主与集成 probe 脚本已从版本库移除；结论保留在 `docs/research/`，重跑方式见 [ADR 0042](adr/0042-remove-experiments.md)。
 
 ## 许可
 

@@ -22,4 +22,4 @@ Stage 1/2 implemented only GitHub (`gh` CLI + HMAC webhook). Requirement §1 and
 
 - Adding a platform is an adapter plus a route; the core model and state machine stay platform-neutral.
 - GitHub behaviour is unchanged (default `forge: github`).
-- Limits are documented in `docs/research/stage3-git-platforms.md` and `experiments/stage3/README.md`; they are explicit gaps, not silent passes.
+- Limits are documented in `docs/research/stage3-git-platforms.md`; they are explicit gaps, not silent passes. (The stage-3 verification harness that produced the GitLab and Gitea evidence was later removed from the repository — see ADR 0042.)

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Simplified Chinese dictionary for the configuration page. Keys and text are
  * moved verbatim from the old browser bundle.

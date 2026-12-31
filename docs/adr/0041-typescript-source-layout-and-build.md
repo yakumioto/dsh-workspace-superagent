@@ -9,6 +9,9 @@ sources live and how they become loadable code; until it, `lib/` and the root
 Related: ADR 0027 set the `engines.dsh` host floor — the language change does
 not move it, and `engines.node` stays `>=24.22.3`.
 
+Amended: 2026-12-31 (issue #233 — the suppression is gone and the suite lives
+under `tests/`; see item 10 and the Update note below)
+
 ## Context
 
 The plugin is a Node package the DSH host loads as a bundle: `main` and
@@ -141,7 +144,51 @@ left.
    `client.js`, `.gitignore` gains `/client.js`, and `lint` becomes
    `oxlint src test scripts`.
 
+10. **The suppression is gone and the suite moved under `tests/` (step 06, Issue
+    #233).** This is the step the earlier items deferred to, and it only closes
+    what they left open — no decision here changes one above it.
+    - `// @ts-nocheck` is removed from every `src/client/` file, so `typecheck`
+      now proves the whole client's types and its import graph, not just its
+      syntax (the first bullet of *Consequences* below is settled by this).
+      Removing the directive exposed what it had been hiding: the client reads
+      its slot and locale services through `@deepseek-ai/dsh-client-ui-primitives`,
+      which had no type resolution, so that package joins `devDependencies` as a
+      types-only entry. It stays a module the host page injects at runtime and
+      never a shipped dependency, which is why item 1's rule — no runtime
+      dependency is added — still holds. The range `>=0.3.0-rc.1 <0.5.0-0`
+      is the same range as `engines.dsh`, so the entry does not narrow the hosts
+      the plugin accepts; the types themselves resolve against the
+      lockfile-pinned version the `test` job installs.
+    - The suite moves from the flat `test/` to `tests/{host,client,shared}/`,
+      classified by what each file exercises, and the package scripts follow:
+      `test` becomes `node --test tests/*/*.test.mjs`, `pretest` keeps
+      rebuilding the client artifact, and `lint` becomes
+      `oxlint src tests scripts` (item 7 and item 9's `oxlint src test scripts`
+      are the earlier spellings of the same list). `test/` no longer exists, and
+      the four tests that derive the repository root from their own path
+      (`conventional-commit`, `issue-labels`, `manifest`, `version-check`) gain
+      the extra `dirname` the deeper location needs.
+    - The client gains `src/client/types.ts` for the RPC read views each page
+      surface consumes (`DescribeView`, `StatusView`, `EpicView`, the page and
+      slot contracts) and `src/client/form.ts` keeps the config/form mapping.
+      Both are types and pure functions, so they belong to neither half's
+      runtime work and need no test of their own: the existing
+      `tests/client/client.test.mjs` keeps exercising the built bundle, and the
+      mapping they describe is checked through it.
+
 ## Consequences
+
+> **Update (2026-12-31, issue #233):** step 06 removed the suppression, so the
+> first bullet below is settled: no file carries `// @ts-nocheck`, `typecheck`
+> covers the client's import graph, and `grep -rn "@ts-nocheck" src` is the
+> check that keeps it that way. Removing the directive exposed the untyped
+> `@deepseek-ai/dsh-client-ui-primitives` import the suppression had been
+> hiding, so that package joins the `devDependencies` list in item 1 as a
+> types-only entry — the shipped package still gains no dependency. The
+> suppression-list half of the last bullet also goes away with the directive,
+> leaving the two tsconfigs; the rule it adds is that a new browser dependency
+> needs a types entry. These bullets keep their recorded wording, and item 10
+> records the step itself.
 
 - `@ts-nocheck` hides real type errors until the typing steps remove it — steps
   02–05 from the host files, step 06 from `src/client/` too (item 9) — and it hides

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Panel constants shared by the entry module and the page: the locale namespace,
  * panel id, RPC channel and the fixed option lists.
