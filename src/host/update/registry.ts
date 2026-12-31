@@ -33,7 +33,7 @@ export function registryMetadataUrl(registry: unknown, name: unknown): string {
 export function latestFromRegistry(body: unknown, tag = 'latest'): string | null {
   const tags = field(parseJson(body), 'dist-tags')
   if (typeof tags !== 'object' || tags === null) return null
-  return normalizeVersion(field(tags, tag))
+  return normalizeVersion(String(field(tags, tag) ?? ''))
 }
 
 /** The options one Release list read runs with. */
@@ -75,7 +75,7 @@ export async function describeNpmUpdate({
   const releases = await publishedReleases({ run, repository, cwd, ghCommand, log })
   if (releases === null) return info
   const inRange = releases.filter((release) => {
-    const version = normalizeVersion(field(release, 'tag_name'))
+    const version = normalizeVersion(String(field(release, 'tag_name') ?? ''))
     if (!version) return false
     if (latest && compareVersions(version, latest) > 0) return false
     return current ? compareVersions(version, current) > 0 : true
