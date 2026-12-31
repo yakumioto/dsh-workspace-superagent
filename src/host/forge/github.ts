@@ -593,7 +593,13 @@ function tokenizeIssues(issues: readonly GhPayload[]): ForgeIssue[] {
   return issues.map(tokenizeIssue)
 }
 
-/** The commit one tag points at. GitHub's `tags` list reports `{ sha }`. */
+/**
+ * The commit one tag points at. GitHub's `tags` list reports `{ sha }` as a
+ * hex string, so a non-string there is not a commit id and reads as unknown.
+ * (The untyped original passed such a value through and the caller turned a
+ * missing one into `''`; a numeric sha is unreachable from this API, and every
+ * consumer treats the value as an opaque commit id.)
+ */
 function commitShaOf(commit: GhPayload['commit']): string | undefined {
   return typeof commit?.sha === 'string' ? commit.sha : undefined
 }

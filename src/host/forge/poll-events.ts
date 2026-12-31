@@ -149,10 +149,15 @@ export interface PollResult {
 }
 
 /**
- * A snapshot as it leaves the diff: addressable, so the poller can key it. An
- * object the platform reported without an identifier never becomes one — it
- * could not be stored (the domain schema requires a number) and could not be
- * looked up again, so the round simply does not record it.
+ * A snapshot as it leaves the diff: addressable, so the poller can key it. The
+ * only thing the diff drops is an object with no identifier at all
+ * (`undefined`/`null`): `poll_snapshots` requires a string or an integer, and
+ * because the write path does not validate, such a record would sit in the
+ * domain until the NEXT open rejected it. An empty string is a different
+ * matter — it is a legal, storable, readable key, so it is kept.
+ *
+ * This is the snapshot half only. The same identifier reaches the Ticket write
+ * through the router, which is a pre-existing path and unchanged here.
  */
 export interface PolledSnapshot extends SnapshotFields {
   number: PlatformNumber
@@ -451,8 +456,11 @@ export function buildPollEvents({
 
   const snapshots: PolledSnapshot[] = []
   for (const [key, snapshot] of next) {
-    if (!dirty.has(key) || !snapshot?.objectType || snapshot.number === undefined) continue
-    snapshots.push({ ...snapshot, number: snapshot.number })
+    if (!dirty.has(key) || !snapshot?.objectType) continue
+    // Only an absent identifier is dropped here; `''` and `0` are valid keys.
+    const number = snapshot.number
+    if (number === undefined || number === null) continue
+    snapshots.push({ ...snapshot, number })
   }
   return { events, snapshots }
 }

@@ -116,11 +116,13 @@ const MERGE_METHODS: ReadonlySet<string> = new Set(['merge', 'squash', 'rebase']
 const NOT_MERGEABLE: ReadonlySet<number> = new Set([405, 406, 409])
 
 // Gitee Issues use opaque ids; a purely numeric id still normalizes to a
-// number so it compares equal to the other platforms' Issue numbers. A value
-// that is not a usable identifier (absent, `null`, a non-integer) stays
-// undefined: carrying it through as a value would name no object, and every
-// consumer keys on `canonicalNumber` anyway.
-const issueId = (value: unknown): PlatformNumber | undefined => canonicalNumber(value)
+// number so it compares equal to the other platforms' Issue numbers. Anything
+// canonicalization does not claim is passed through unchanged, exactly as the
+// untyped original did — an empty string is one such value, and it is both
+// storable and readable as a snapshot key, so it is not this function's job to
+// drop it. (A raw `null` from an unvalidated reply reaches here too and also
+// passes through; the snapshot diff is what refuses to store it.)
+const issueId = (value: PlatformNumber | undefined): PlatformNumber | undefined => canonicalNumber(value) ?? value
 
 export function createGiteeForge({ baseUrl, token, fetchImpl = fetch, proxy }: ForgeOptions): ForgePort {
   const root = String(baseUrl ?? '').replace(/\/+$/, '')
