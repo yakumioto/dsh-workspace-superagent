@@ -17,6 +17,9 @@ import { execute as pump } from './execute.ts'
 import { createRunnerState } from './types.ts'
 import type { Runner, RunnerOptions, RunnerScope } from './types.ts'
 
+// The module's vocabulary travels with the assembly: `runner.ts` re-exports
+// this module, so a caller keeps reading a Run's status, a call's outcome and
+// the service contract from one place, exactly as the single module named them.
 export * from './types.ts'
 
 /**
