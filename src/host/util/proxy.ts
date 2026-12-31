@@ -1,11 +1,32 @@
-// @ts-nocheck
 // Per-workspace outbound proxy helpers. A workspace may name an optional
 // HTTP or SOCKS5 proxy; only that workspace's forge requests and git/gh
 // subprocesses use it. Without a proxy every helper is a no-op so the
 // process environment and direct connections stay exactly as before.
 import { ProxyAgent } from 'undici'
 
-const PROXY_PROTOCOLS = new Set(['http:', 'socks5:'])
+const PROXY_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'socks5:'])
+
+/** One validated workspace proxy. */
+export interface NormalizedProxy {
+  url: string
+  noProxy?: string
+}
+
+/** The shape of a `fetch` response the proxy wrapper and forge adapters read. */
+export interface FetchResponseLike {
+  status: number
+  ok: boolean
+  headers: Headers
+  text(): Promise<string>
+}
+
+/** A `RequestInit` that may also carry an undici dispatcher. */
+export interface ProxyRequestInit extends RequestInit {
+  dispatcher?: unknown
+}
+
+/** A fetch implementation, compatible with the global `fetch`. */
+export type FetchLike = (url: string, init?: ProxyRequestInit) => Promise<FetchResponseLike>
 
 /**
  * Validate and normalize one workspace `proxy` config value. Accepts either
@@ -13,7 +34,7 @@ const PROXY_PROTOCOLS = new Set(['http:', 'socks5:'])
  * undefined for an unset/blank value. Throws an Error with a readable message
  * for invalid input (the admin page turns it into a config issue).
  */
-export function normalizeProxy(value) {
+export function normalizeProxy(value: unknown): NormalizedProxy | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value === 'string') {
     const url = value.trim()
@@ -24,22 +45,23 @@ export function normalizeProxy(value) {
   if (typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('proxy must be a URL string or an object with url and optional noProxy')
   }
-  if (value.url === undefined || value.url === null) throw new Error('proxy.url is required')
-  if (typeof value.url !== 'string') throw new Error('proxy.url must be a string')
-  const url = value.url.trim()
+  const candidate = value as { url?: unknown; noProxy?: unknown }
+  if (candidate.url === undefined || candidate.url === null) throw new Error('proxy.url is required')
+  if (typeof candidate.url !== 'string') throw new Error('proxy.url must be a string')
+  const url = candidate.url.trim()
   if (url === '') throw new Error('proxy.url is required')
   assertProxyUrl(url)
-  let noProxy
-  if (value.noProxy !== undefined && value.noProxy !== null) {
-    if (typeof value.noProxy !== 'string') throw new Error('proxy.noProxy must be a comma-separated string')
-    const trimmed = value.noProxy.trim()
+  let noProxy: string | undefined
+  if (candidate.noProxy !== undefined && candidate.noProxy !== null) {
+    if (typeof candidate.noProxy !== 'string') throw new Error('proxy.noProxy must be a comma-separated string')
+    const trimmed = candidate.noProxy.trim()
     if (trimmed !== '') noProxy = trimmed
   }
   return noProxy ? { url, noProxy } : { url }
 }
 
-function assertProxyUrl(url) {
-  let parsed
+function assertProxyUrl(url: string): void {
+  let parsed: URL
   try {
     parsed = new URL(url)
   } catch {
@@ -52,7 +74,7 @@ function assertProxyUrl(url) {
 }
 
 /** A display form of the proxy URL that never exposes credentials. */
-function displayProxyUrl(url) {
+function displayProxyUrl(url: string): string {
   try {
     const parsed = new URL(url)
     parsed.username = ''
@@ -64,7 +86,7 @@ function displayProxyUrl(url) {
 }
 
 /** Environment variables that route a child process through this proxy. */
-function proxyEnv(normalized) {
+function proxyEnv(normalized: NormalizedProxy): Record<string, string> {
   const noProxy = normalized.noProxy ?? ''
   return {
     HTTP_PROXY: normalized.url,
@@ -78,12 +100,30 @@ function proxyEnv(normalized) {
   }
 }
 
+/** The slice of a command result the proxy hint reads. */
+interface ProxyHintResult {
+  code: number
+  stderr?: unknown
+}
+
+/** The options the proxy wrapper forwards to a command runner. */
+export interface ProxyRunOptions {
+  cwd?: string
+  env?: Record<string, string | undefined>
+}
+
+/** The slice of the command runner the proxy wrapper decorates. */
+type ProxyHintRun<R extends ProxyHintResult> = (
+  argv: readonly string[],
+  options?: ProxyRunOptions,
+) => Promise<R>
+
 /**
  * Wrap a command runner so every command of one workspace carries the proxy
  * environment. A failed command gets a readable proxy hint on stderr; the
  * credentials (if any) are never printed.
  */
-export function withProxyRun(run, proxy) {
+export function withProxyRun<R extends ProxyHintResult>(run: ProxyHintRun<R>, proxy: unknown): ProxyHintRun<R> {
   const normalized = normalizeProxy(proxy)
   if (!normalized) return run
   const env = proxyEnv(normalized)
@@ -100,9 +140,9 @@ export function withProxyRun(run, proxy) {
 }
 
 /** Whether a target URL is excluded from the proxy by a comma-separated noProxy list. */
-function bypassesProxy(target, noProxy) {
+function bypassesProxy(target: string, noProxy: string | undefined): boolean {
   if (!noProxy) return false
-  let url
+  let url: URL
   try { url = new URL(target) } catch { return false }
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
   const port = url.port || (url.protocol === 'https:' ? '443' : url.protocol === 'http:' ? '80' : '')
@@ -131,7 +171,7 @@ function bypassesProxy(target, noProxy) {
 }
 
 /** A failed command mentions the proxy or a connection-level failure. */
-function looksProxyRelated(stderr) {
+function looksProxyRelated(stderr: unknown): boolean {
   return /proxy|connect tunnel|socks|407|unable to access|could not resolve|failed to connect|connection refused|timed out|network is unreachable|fetch failed/i
     .test(String(stderr ?? ''))
 }
@@ -142,7 +182,7 @@ function looksProxyRelated(stderr) {
  * closed after the response body is read; the returned response exposes the
  * same `status`/`ok`/`headers`/`text` surface the forge adapters use.
  */
-export function createProxyFetch(proxy, fetchImpl = fetch) {
+export function createProxyFetch(proxy: unknown, fetchImpl: FetchLike = fetch): FetchLike {
   const normalized = normalizeProxy(proxy)
   if (!normalized) return fetchImpl
   const label = displayProxyUrl(normalized.url)
@@ -161,7 +201,7 @@ export function createProxyFetch(proxy, fetchImpl = fetch) {
         text: async () => text,
       }
     } catch (error) {
-      const message = String(error?.message ?? error)
+      const message = String((error as { message?: unknown } | null)?.message ?? error)
       throw new Error(`request via workspace proxy ${label} failed: ${message}`, { cause: error })
     } finally {
       try { await dispatcher.close() } catch {}

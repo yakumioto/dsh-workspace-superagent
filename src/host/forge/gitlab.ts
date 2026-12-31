@@ -1,56 +1,142 @@
-// @ts-nocheck
 // GitLab ForgePort over the GitLab REST API (v4). Works with gitlab.com and
 // self-managed instances; the project is addressed by its URL-encoded path.
 import { redact } from '../util/redact.ts'
 import { isTerminalPr } from './poll-events.ts'
 import { gitlabCiState, gitlabReleaseJobsState } from './readiness.ts'
+import type { PipelineJob } from './readiness.ts'
 import { createProxyFetch } from '../util/proxy.ts'
+import type { FetchLike, ProxyRequestInit } from '../util/proxy.ts'
+import type { ForgeOptions, ForgePort, PollChangesResult, PollOpenObjectsResult } from './index.ts'
+import type { PolledApproval, PolledCheck, PolledComment, SnapshotFields } from './poll-events.ts'
 
-function parseJson(text) {
-  try { return JSON.parse(text) } catch { return null }
+/** One GitLab API object, as far as these methods read it. */
+interface GitlabPayload {
+  iid?: number
+  id?: number
+  username?: string
+  status?: string
+  title?: string
+  description?: string
+  web_url?: string
+  url?: string
+  state?: string
+  labels?: unknown
+  author?: { id?: number; username?: string; name?: string }
+  created_at?: string
+  updated_at?: string
+  closed_at?: string
+  merged_at?: string
+  merge_user?: { username?: string }
+  merged_by?: { username?: string }
+  sha?: string
+  diff_refs?: { head_sha?: string; base_sha?: string }
+  source_branch?: string
+  target_branch?: string
+  draft?: boolean
+  work_in_progress?: boolean
+  has_conflicts?: boolean | null
+  merge_status?: string
+  head_pipeline?: { status?: string } | null
+  pipeline?: { status?: string } | null
+  diverged_commits_count?: number | null
+  merge_commit_sha?: string | null
+  squash_commit_sha?: string | null
+  message?: string
+  access_level?: number
+  commit?: { id?: string }
+  name?: string
+  _links?: { self?: string }
+  approved_by?: unknown[]
+}
+
+/** One note, as the notes endpoints return it. */
+interface GitlabNote {
+  id?: number
+  body?: string
+  system?: boolean
+  type?: string
+  created_at?: string
+  updated_at?: string
+  author?: { username?: string; name?: string }
+}
+
+/** The tagged error the request helper throws, carrying the HTTP status. */
+interface HttpError extends Error {
+  status?: number
+}
+
+/** One `request()` result: the parsed body, the response, and the raw text. */
+interface RequestResult {
+  data: GitlabPayload | null
+  response: Awaited<ReturnType<FetchLike>>
+  text: string
+  missing?: boolean
+}
+
+const parseJson = (text: string): GitlabPayload | null => {
+  try {
+    const data = JSON.parse(text) as unknown
+    return data && typeof data === 'object' ? data as GitlabPayload : null
+  } catch { return null }
 }
 
 // The port's merge methods are exactly GitLab's equivalents; anything else is a
 // programming error, never a request to guess a method.
-const MERGE_METHODS = new Set(['merge', 'squash', 'rebase'])
+const MERGE_METHODS: ReadonlySet<string> = new Set(['merge', 'squash', 'rebase'])
 // GitLab refuses a merge with 405/406 when the MR is not mergeable (conflicts,
 // a draft, a pipeline still running, or a merge that already happened) and with
 // 409 when the source branch moved during the request.
-const NOT_MERGEABLE = new Set([405, 406, 409])
+const NOT_MERGEABLE: ReadonlySet<number> = new Set([405, 406, 409])
 
-export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) {
+export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }: ForgeOptions): ForgePort {
   const root = String(baseUrl ?? '').replace(/\/+$/, '')
-  const requestFetch = createProxyFetch(proxy, fetchImpl)
-  async function request(method, path, body, { optional = false } = {}) {
+  const requestFetch: FetchLike = createProxyFetch(proxy, fetchImpl)
+  async function request(
+    method: string,
+    path: string,
+    body?: Record<string, unknown>,
+    { optional = false }: { optional?: boolean } = {},
+  ): Promise<RequestResult> {
     if (!root) throw new Error('gitlab: apiUrl is not configured')
-    const headers = { accept: 'application/json' }
-    if (token) headers['private-token'] = await token()
+    const headers: Record<string, string> = { accept: 'application/json' }
+    // `fetch` stringifies an undefined header value, so an unresolvable token
+    // reaches the wire as the literal string `undefined` — that is what the
+    // untyped original sent, and this step is a pure refactor. `String()`
+    // reproduces those bytes under a `string`-valued header map; the wart
+    // itself (a missing token should mean no header at all) is its own ticket.
+    if (token) headers['private-token'] = String(await token())
     if (body !== undefined) headers['content-type'] = 'application/json'
-    const response = await requestFetch(`${root}${path}`, {
+    const init: ProxyRequestInit = {
       method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    })
+    }
+    const response = await requestFetch(`${root}${path}`, init)
     const text = await response.text()
     if (optional && response.status === 404) return { data: null, response, text, missing: true }
     const data = parseJson(text)
     if (!response.ok) {
-      const error = new Error(redact(`gitlab ${method} ${path.split('?')[0]} failed (${response.status}): ${String(data?.message ?? text).slice(0, 300)}`))
+      const error: HttpError = new Error(redact(`gitlab ${method} ${path.split('?')[0]} failed (${response.status}): ${String((data as { message?: unknown } | null)?.message ?? text).slice(0, 300)}`))
       error.status = response.status
       throw error
     }
     return { data, response, text }
   }
-  async function api(method, path, body) {
+  async function api(method: string, path: string, body?: Record<string, unknown>): Promise<GitlabPayload | null> {
     return (await request(method, path, body)).data
   }
-  async function listAll(path) {
-    const items = []
+  /** The next page GitLab's `x-next-page` header reports, or 0 at the end. */
+  function nextPageOf(response: RequestResult['response']): number {
+    const header = response?.headers?.get?.('x-next-page')
+    const nextPage = header === undefined || header === null || header === '' ? 0 : Number(header)
+    return Number.isFinite(nextPage) ? nextPage : 0
+  }
+  async function listAll<T = GitlabPayload>(path: string): Promise<T[]> {
+    const items: T[] = []
     const separator = path.includes('?') ? '&' : '?'
     for (let page = 1; page <= 100; page += 1) {
       const { data, response } = await request('GET', `${path}${separator}per_page=100&page=${page}`)
       if (!Array.isArray(data)) throw new Error(`gitlab ${path.split('?')[0]} returned a non-list response`)
-      items.push(...data)
-      const header = response?.headers?.get?.('x-next-page')
-      const nextPage = header === undefined || header === null || header === '' ? 0 : Number(header)
+      items.push(...data as T[])
+      const nextPage = nextPageOf(response)
       if (!nextPage) return items
       page = nextPage - 1
     }
@@ -60,35 +146,35 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
    * Notes newer than `since`, newest first. GitLab has no `since` filter on
    * notes, so pages stop at the first note older than the cursor window.
    */
-  async function notesSince(path, since) {
-    const items = []
+  async function notesSince(path: string, since?: string): Promise<GitlabNote[]> {
+    const items: GitlabNote[] = []
     const separator = path.includes('?') ? '&' : '?'
     for (let page = 1; page <= 100; page += 1) {
       const { data, response } = await request('GET', `${path}${separator}sort=desc&order_by=created_at&per_page=100&page=${page}`)
       if (!Array.isArray(data)) throw new Error(`gitlab ${path.split('?')[0]} returned a non-list response`)
       let reachedOld = false
-      for (const note of data) {
+      for (const note of data as GitlabNote[]) {
         const created = iso(note.created_at)
         if (since && created && created < since) reachedOld = true
         else items.push(note)
       }
       if (reachedOld) return items
-      const header = response?.headers?.get?.('x-next-page')
-      const nextPage = header === undefined || header === null || header === '' ? 0 : Number(header)
+      const nextPage = nextPageOf(response)
       if (!nextPage) return items
       page = nextPage - 1
     }
     throw new Error(`gitlab ${path.split('?')[0]} exceeded 100 pages; cursor not advanced`)
   }
-  const project = repo => encodeURIComponent(String(repo ?? ''))
+  const project = (repo: string): string => encodeURIComponent(String(repo ?? ''))
   // Trust of an Issue creator is the project role the member endpoint
   // reports: Developer (30) and above can write to the repository, which is
   // the same bar as GitHub's MEMBER/COLLABORATOR. An unknown or failed lookup
   // is never trusted.
-  const memberTrust = new Map()
-  async function isTrustedMember(repo, userId) {
+  const memberTrust = new Map<string, boolean>()
+  async function isTrustedMember(repo: string, userId: unknown): Promise<boolean> {
     const key = `${repo}:${userId}`
-    if (memberTrust.has(key)) return memberTrust.get(key)
+    const cached = memberTrust.get(key)
+    if (cached !== undefined) return cached
     let trusted = false
     try {
       const { data } = await request('GET', `/projects/${project(repo)}/members/all/${encodeURIComponent(String(userId))}`, undefined, { optional: true })
@@ -99,10 +185,10 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
     memberTrust.set(key, trusted)
     return trusted
   }
-  async function withIssueTrust(repo, issues) {
-    const byIid = new Map()
+  async function withIssueTrust(repo: string, issues: GitlabPayload[]): Promise<SnapshotFields[]> {
+    const byIid = new Map<number | undefined, boolean | undefined>()
     for (const issue of issues) {
-      const id = issue?.author?.id
+      const id = issue.author?.id
       byIid.set(issue.iid, id === undefined || id === null ? undefined : await isTrustedMember(repo, id))
     }
     return issues.map(issue => gitlabIssueSnapshot(issue, byIid.get(issue.iid)))
@@ -134,12 +220,21 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
     async searchIssues(repo, query) {
       const q = String(query ?? '').replace(/^in:title\s+/i, '')
       const list = await api('GET', `/projects/${project(repo)}/issues?state=all&per_page=50&search=${encodeURIComponent(q)}`)
-      return (list ?? []).map(i => ({ number: i.iid, title: i.title, url: i.web_url, state: String(i.state).toUpperCase(), body: i.description }))
+      return (Array.isArray(list) ? list : []).map(i => ({
+        number: i.iid, title: i.title, url: i.web_url,
+        state: String(i.state).toUpperCase(),
+        ...(i.description !== undefined ? { body: i.description } : {}),
+      }))
     },
 
     async getIssue(repo, number) {
       const i = await api('GET', `/projects/${project(repo)}/issues/${number}`)
-      return { number: i.iid, title: i.title, url: i.web_url, state: String(i.state).toUpperCase(), body: i.description, updatedAt: iso(i.updated_at) }
+      if (!i) return null
+      return {
+        number: i.iid, title: i.title, url: i.web_url,
+        state: String(i.state).toUpperCase(),
+        body: i.description, updatedAt: iso(i.updated_at),
+      }
     },
 
     async createPr(repo, { head, base, title, body }) {
@@ -152,22 +247,26 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
 
     async findPrForBranch(repo, branch) {
       const list = await api('GET', `/projects/${project(repo)}/merge_requests?state=all&per_page=50&source_branch=${encodeURIComponent(branch)}`)
-      return (list ?? []).filter(p => p.source_branch === branch).map(p => ({
-        number: p.iid, url: p.web_url, state: p.state === 'opened' ? 'open' : p.state,
-        headRefName: p.source_branch, headRefOid: p.sha, merged: Boolean(p.merged_at),
-      }))
+      return (Array.isArray(list) ? list : [])
+        .filter(p => p.source_branch === branch)
+        .map(p => ({
+          number: p.iid, url: p.web_url,
+          state: p.state === 'opened' ? 'open' : p.state,
+          headRefName: p.source_branch, headRefOid: p.sha, merged: Boolean(p.merged_at),
+        }))
     },
 
     async viewPr(repo, number) {
       // include_diverged_commits_count reports how many commits the source
       // branch is behind the target branch; without it the MR is never
       // recognized as out of date (GitLab has no `behind` merge_status).
-      let p
+      let p: GitlabPayload | null
       try {
         p = await api('GET', `/projects/${project(repo)}/merge_requests/${number}?include_diverged_commits_count=true`)
       } catch {
         p = await api('GET', `/projects/${project(repo)}/merge_requests/${number}`)
       }
+      if (!p) return null
       // diff_refs.base_sha is the merge-base, not the target branch head; the
       // branch head is what moves when the base branch makes the MR conflict.
       let baseRefOid = ''
@@ -177,12 +276,13 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
           baseRefOid = branch?.commit?.id ?? ''
         } catch { baseRefOid = p.diff_refs?.base_sha ?? '' }
       }
+      const diverged = p.diverged_commits_count
       return {
         number: p.iid, title: p.title, url: p.web_url, state: p.state,
         merged: Boolean(p.merged_at), headRefName: p.source_branch, headRefOid: p.sha,
         baseRefName: p.target_branch, baseRefOid,
-        behindBase: Number.isFinite(Number(p.diverged_commits_count)) && p.diverged_commits_count !== undefined && p.diverged_commits_count !== null
-          ? Number(p.diverged_commits_count) > 0
+        behindBase: diverged !== undefined && diverged !== null && Number.isFinite(Number(diverged))
+          ? Number(diverged) > 0
           : null,
         body: p.description, updatedAt: p.updated_at,
         draft: p.draft === true || p.work_in_progress === true,
@@ -210,7 +310,6 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
         undefined, { optional: true })
       return missing ? null : text
     },
-
 
     async listTags(repo) {
       const tags = await listAll(`/projects/${project(repo)}/repository/tags`)
@@ -245,7 +344,7 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
         // A pipeline status of `success` can cover a pipeline whose jobs were
         // all skipped or manual: the release rule reads the jobs themselves
         // and requires at least one explicit successful job.
-        const jobs = await listAll(`/projects/${project(repo)}/pipelines/${pipeline.id}/jobs`)
+        const jobs = await listAll<PipelineJob>(`/projects/${project(repo)}/pipelines/${pipeline.id}/jobs`)
         return gitlabReleaseJobsState(jobs)
       } catch {
         return 'unknown'
@@ -268,13 +367,16 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
      */
     async mergePr(repo, number, { method = 'merge' } = {}) {
       if (!MERGE_METHODS.has(method)) throw new Error(`gitlab: unsupported merge method ${JSON.stringify(method)}`)
-      let data
+      let data: GitlabPayload | null
       try {
         data = await api('PUT', `/projects/${project(repo)}/merge_requests/${number}/merge`, {
           squash: method === 'squash', should_remove_source_branch: false,
         })
       } catch (error) {
-        if (NOT_MERGEABLE.has(error.status)) return { merged: false, message: error.message }
+        const status = (error as HttpError).status
+        if (status !== undefined && NOT_MERGEABLE.has(status)) {
+          return { merged: false, message: String((error as Error).message) }
+        }
         throw error
       }
       if (data?.state !== 'merged') {
@@ -284,25 +386,25 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
       return { merged: true, ...(sha ? { sha } : {}), ...(data.message ? { message: data.message } : {}) }
     },
 
-    async pollOpenObjects(repo) {
+    async pollOpenObjects(repo): Promise<PollOpenObjectsResult> {
       const p = project(repo)
       const issues = await listAll(`/projects/${p}/issues?state=opened&order_by=updated_at&sort=asc`)
       const mrs = await listAll(`/projects/${p}/merge_requests?state=opened&order_by=updated_at&sort=asc`)
       return { objects: [...await withIssueTrust(repo, issues), ...mrs.map(gitlabMrSnapshot)] }
     },
 
-    async pollChanges(repo, { since, tracked = {} } = {}) {
+    async pollChanges(repo, { since, tracked = {} } = {}): Promise<PollChangesResult> {
       const p = project(repo)
-      const issues = await listAll(`/projects/${p}/issues?state=all&updated_after=${encodeURIComponent(since)}&order_by=updated_at&sort=asc`)
-      const mrs = await listAll(`/projects/${p}/merge_requests?state=all&updated_after=${encodeURIComponent(since)}&order_by=updated_at&sort=asc`)
-      const objects = [...await withIssueTrust(repo, issues), ...mrs.map(gitlabMrSnapshot)]
-      const targets = new Map()
+      const issues = await listAll(`/projects/${p}/issues?state=all&updated_after=${encodeURIComponent(String(since))}&order_by=updated_at&sort=asc`)
+      const mrs = await listAll(`/projects/${p}/merge_requests?state=all&updated_after=${encodeURIComponent(String(since))}&order_by=updated_at&sort=asc`)
+      const objects: SnapshotFields[] = [...await withIssueTrust(repo, issues), ...mrs.map(gitlabMrSnapshot)]
+      const targets = new Map<string, SnapshotFields>()
       for (const object of objects) targets.set(`${object.objectType}:${object.number}`, object)
       for (const trackedObject of tracked.objects ?? []) {
         const key = `${trackedObject.objectType}:${trackedObject.number}`
         if (!targets.has(key)) targets.set(key, trackedObject)
       }
-      const comments = []
+      const comments: PolledComment[] = []
       for (const target of targets.values()) {
         const base = target.objectType === 'issue'
           ? `/projects/${p}/issues/${target.number}/notes`
@@ -318,8 +420,8 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
           })
         }
       }
-      const approvals = []
-      const checks = []
+      const approvals: PolledApproval[] = []
+      const checks: PolledCheck[] = []
       for (const pr of tracked.prs ?? []) {
         if (!pr.internal) continue
         // A merged/closed PR is terminal: its reviews, checks and statuses can
@@ -328,10 +430,13 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
         const data = await api('GET', `/projects/${p}/merge_requests/${pr.number}/approvals`)
         approvals.push({
           number: pr.number,
-          approvedBy: (data?.approved_by ?? []).map(entry => entry?.user?.username ?? entry?.username).filter(Boolean),
+          approvedBy: (data?.approved_by ?? []).map((entry: unknown) => {
+            const user = entry as { user?: { username?: string }; username?: string } | null
+            return user?.user?.username ?? user?.username
+          }).filter(Boolean) as string[],
         })
         if (!pr.headSha) continue
-        const pipelines = await listAll(`/projects/${p}/pipelines?sha=${encodeURIComponent(pr.headSha)}&updated_after=${encodeURIComponent(since)}&order_by=updated_at&sort=asc`)
+        const pipelines = await listAll(`/projects/${p}/pipelines?sha=${encodeURIComponent(pr.headSha)}&updated_after=${encodeURIComponent(String(since))}&order_by=updated_at&sort=asc`)
         for (const pipeline of pipelines) {
           const conclusion = gitlabConclusion(pipeline.status)
           if (!conclusion) continue
@@ -347,17 +452,21 @@ export function createGitlabForge({ baseUrl, token, fetchImpl = fetch, proxy }) 
   }
 }
 
-function iso(value) {
+function iso(value: string | undefined): string {
   if (!value) return ''
   const time = new Date(value)
   return Number.isNaN(time.getTime()) ? String(value) : time.toISOString()
 }
 
-const labelNames = list => (Array.isArray(list) ? list : [])
-  .map(label => (typeof label === 'string' ? label : label?.title ?? label?.name))
-  .filter(Boolean)
+const labelNames = (list: unknown): string[] => (Array.isArray(list) ? list : [])
+  .map((label: unknown) => {
+    if (typeof label === 'string') return label
+    const entry = label as { title?: string; name?: string } | null
+    return entry?.title ?? entry?.name
+  })
+  .filter((label: string | undefined): label is string => Boolean(label))
 
-function gitlabIssueSnapshot(issue, trusted) {
+function gitlabIssueSnapshot(issue: GitlabPayload, trusted: boolean | undefined): SnapshotFields {
   return {
     objectType: 'issue', number: issue.iid,
     title: issue.title ?? '', body: issue.description ?? '',
@@ -370,7 +479,7 @@ function gitlabIssueSnapshot(issue, trusted) {
   }
 }
 
-function gitlabMrSnapshot(mr) {
+function gitlabMrSnapshot(mr: GitlabPayload): SnapshotFields {
   return {
     objectType: 'pr', number: mr.iid,
     title: mr.title ?? '', body: mr.description ?? '',
@@ -387,7 +496,7 @@ function gitlabMrSnapshot(mr) {
 }
 
 /** Terminal pipeline status → the normalized conclusion vocabulary. */
-function gitlabConclusion(status) {
+function gitlabConclusion(status: unknown): string | null {
   switch (String(status ?? '').toLowerCase()) {
     case 'success': return 'success'
     case 'failed': return 'failure'

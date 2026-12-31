@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Host values for a workspace project. The operator may write a bare host,
 // or include an http(s) scheme, port and subpath (the GitLab instance behind a
 // reverse proxy). normalizeHost keeps the scheme when given, lowercases the
@@ -18,7 +17,7 @@ const ANY_SCHEME = /^[a-z][a-z0-9+.-]*:(.*)$/i
  * Normalized host, '' for an empty value, or null when the value is not an
  * http(s) host with an optional port and path.
  */
-export function normalizeHost(value) {
+export function normalizeHost(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const text = value.trim()
   if (text === '') return ''
@@ -30,7 +29,7 @@ export function normalizeHost(value) {
   // make it a port, so a single-slash pseudo scheme (`http:/x`) is rejected.
   if (colon && !SCHEME_PREFIX.test(text) && !/^\d+([/?#]|$)/.test(colon[1])) return null
   const hasScheme = SCHEME_PREFIX.test(text)
-  let url
+  let url: URL
   try {
     url = new URL(hasScheme ? text : `https://${text}`)
   } catch {
@@ -46,12 +45,12 @@ export function normalizeHost(value) {
 // END host helpers
 
 /** The http(s) base of a normalized host: scheme from the host, else https. */
-export function hostBaseUrl(host) {
+export function hostBaseUrl(host: string): string {
   return hostHasScheme(host) ? host : `https://${host}`
 }
 
 /** True when a non-empty value is a valid http(s) URL (apiUrl override). */
-export function isHttpUrl(value) {
+export function isHttpUrl(value: unknown): boolean {
   if (typeof value !== 'string' || value.trim() === '') return false
   try {
     const url = new URL(value.trim())
@@ -61,6 +60,6 @@ export function isHttpUrl(value) {
   }
 }
 
-export function hostHasScheme(host) {
+export function hostHasScheme(host: string): boolean {
   return HTTP_SCHEME.test(host)
 }

@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Plugin configuration schema. The workspace rows are the operator's source of
 // truth for project and bot bindings; the storage domain keeps the mutable
 // state (tickets, runs, trees, sessions).
@@ -35,7 +34,8 @@ const proxySchema = Schema.union([
   }),
 ]).description('Optional outbound proxy (http:// or socks5://) for this workspace')
 
-const botSchema = Schema.object({
+// The fields of one IM bot, also the property map of the single bound bot.
+const botFields = {
   botId: Schema.string().default(''),
   platform: Schema.string().default('dingtalk'),
   // DingTalk AppKey / AppSecret, stored as the actual values. The legacy
@@ -43,7 +43,7 @@ const botSchema = Schema.object({
   clientId: Schema.string().default(''),
   clientSecret: Schema.string().default(''),
   enabled: Schema.boolean().default(true),
-})
+}
 
 const workspaceSchema = Schema.object({
   workspacePath: Schema.string().required(),
@@ -73,7 +73,7 @@ const workspaceSchema = Schema.object({
   reclaimWorktrees: Schema.boolean(),
   release: Schema.boolean(),
   model: modelSchema,
-  bot: Schema.object(botSchema.dict).description('Optional IM bot bound to this workspace'),
+  bot: Schema.object(botFields).description('Optional IM bot bound to this workspace'),
 })
 
 const promptsSchema = Schema.object({
@@ -126,15 +126,15 @@ export const DEFAULT_CONFIG = {
   workspaces: [],
 }
 
-const API_PATH = new Map([['gitea', '/api/v1'], ['gitlab', '/api/v4'], ['gitee', '/api/v5']])
+const API_PATH: ReadonlyMap<string, string> = new Map([['gitea', '/api/v1'], ['gitlab', '/api/v4'], ['gitee', '/api/v5']])
 
 /**
  * Default API base URL for a project when the operator did not configure one.
  * The scheme comes from the host when given (http/https), else https; ports
  * and subpaths are kept, so `http://x/gitlab/` yields `http://x/gitlab/api/v4`.
  */
-export function defaultApiUrl(forge, host) {
-  const path = API_PATH.get(forge)
+export function defaultApiUrl(forge: unknown, host: unknown): string {
+  const path = API_PATH.get(String(forge))
   if (!path) return ''
   const normalized = normalizeHost(host)
   if (!normalized) return ''
