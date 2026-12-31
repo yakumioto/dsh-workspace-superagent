@@ -9,14 +9,12 @@
 // See docs/design/workspace-superagent-design.md §1.3, §10 阶段 1.
 import { Config } from './config.ts'
 import type { PluginContext } from './host/plugin-context.ts'
-import type { CredentialServicePort, ConfigEditorPort, HmrPort, ProfileContextPort } from './host/plugin-services.ts'
 import type { RuntimeConfigInput } from './host/core/runtime-config.ts'
-import type { Service } from './host/core/service.ts'
+import type { ServiceHandle } from './host/core/service.ts'
 import type { PluginUpdater } from './host/update/index.ts'
 import type { IlinkQrLogin } from './host/im/ilink-qr.ts'
 import type { AgentToolRegistry } from './host/tools/register.ts'
 import type { ImAdapter } from './host/im/types.ts'
-import type { AdminScope } from './host/admin.ts'
 import { createService } from './host/core/service.ts'
 import { createRuntimeConfig } from './host/core/runtime-config.ts'
 import { createDingtalkAdapter } from './host/im/dingtalk.ts'
@@ -25,12 +23,33 @@ import { createIlinkQrLogin } from './host/im/ilink-qr.ts'
 import { createAgentToolRegistry, registerTools } from './host/tools/register.ts'
 import { registeredWorkspaces } from './host/util/workspace-path.ts'
 import { redact } from './host/util/redact.ts'
+import { errorText } from './host/core/session-host.ts'
 import { createCommandRunner } from './host/util/command.ts'
 import { ADMIN_CHANNEL, createAdmin, createAdminRpc, registerAdminChannel, revisionOf } from './host/admin.ts'
-import type { AdminCredentialInfo, AdminUpdateSnapshot, AdminUpdaterPort } from './host/admin.ts'
+import type { AdminCredentialInfo, AdminUpdaterPort } from './host/admin.ts'
 import { PACKAGE_NAME, createPluginUpdater, defaultDshCommand, parseSource, profileSource } from './host/update.ts'
 import { appendFileSync } from 'node:fs'
 function requireAppend(path: string, text: string): void { appendFileSync(path, `[${new Date().toISOString()}] ${text}\n`) }
+
+/** A thrown value's stack when it has one, else its text (a log line's detail). */
+function stackText(error: unknown): string {
+  const stack = typeof error === 'object' && error !== null ? (error as { stack?: unknown }).stack : undefined
+  return typeof stack === 'string' && stack !== '' ? stack : errorText(error)
+}
+
+/** Whether a host answer is an object this plugin's admin types can read. */
+function isAdminObject(value: unknown): value is AdminCredentialInfo {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * The updater, as the admin surface declares it. The plugin's own updater
+ * answers the same three verbs with richer result types; the port names only
+ * what the page reads.
+ */
+function updaterOf(updater: PluginUpdater | undefined): AdminUpdaterPort | undefined {
+  return updater as AdminUpdaterPort | undefined
+}
 
 export const name = 'workspace-superagent'
 export const inject = [
@@ -51,7 +70,7 @@ export function apply(ctx: PluginContext, config: unknown): void {
       try { requireAppend(process.env.DSH_WORKSPACE_SUPERAGENT_DEBUG_LOG, text) } catch {}
     }
   }
-  let service: Service | undefined
+  let service: ServiceHandle | undefined
   let updater: PluginUpdater | undefined
   let ilinkQr: IlinkQrLogin | undefined
   let disposed = false
@@ -141,17 +160,20 @@ export function apply(ctx: PluginContext, config: unknown): void {
         // next metadata read without a reload.
         registry: () => runtime.updateRegistry(),
         run: createCommandRunner(ctx, profileDir),
-        isBusy: () => service?.isBusy?.() === true,
-        waitForIdle: () => service?.waitForIdle?.() ?? Promise.resolve(),
+        isBusy: () => service?.isBusy() === true,
+        waitForIdle: () => service?.waitForIdle() ?? Promise.resolve(),
         reload: async () => {
           const hmr = ctx.get('hmr')
           if (typeof hmr?.runExclusive === 'function' && typeof hmr?.reconcileProfile === 'function') {
+            // Bound once: the guard proved both verbs exist, so the calls below
+            // need no second check.
+            const reconcileProfile = hmr.reconcileProfile.bind(hmr)
             const result = await hmr.runExclusive(async () => {
               // Re-check inside the exclusive section: a Run or turn may have
               // started after the updater saw the idle window. Reloading now
               // would cancel it, so defer instead.
-              if (service?.isBusy?.() === true) return { deferred: true }
-              return await hmr.reconcileProfile()
+              if (service?.isBusy() === true) return { deferred: true }
+              return await reconcileProfile()
             })
             if (result?.deferred === true) return { deferred: true }
             if (result?.restartReason !== undefined || (result?.pending?.length ?? 0) > 0) {
@@ -190,7 +212,7 @@ export function apply(ctx: PluginContext, config: unknown): void {
         },
         workspaces: () => registeredWorkspaces(ctx.workspaceRegistry),
         presets: async () => {
-          try { return await ctx.agentPresets.list() } catch { return [] }
+          try { return await ctx.agentPresets.list?.() ?? [] } catch { return [] }
         },
         credentials: async (ref): Promise<AdminCredentialInfo | undefined> => {
           const credentials = ctx.get('credentials')
@@ -206,9 +228,12 @@ export function apply(ctx: PluginContext, config: unknown): void {
       // connection.rpc.handle mounts the channel on the WebServer of the
       // Context that reads `rpc`; the scope must therefore also provide it.
       ctx.inject(['connection', 'webServer'], scope => {
-        scope.effect((): (() => void) | void => {
+        scope.effect((): () => void => {
           try {
-            return registerAdminChannel(scope, ADMIN_CHANNEL, createAdminRpc(admin, { log }))
+            // `registerAdminChannel` answers the RPC handle, which is the
+            // disposer the host calls on teardown; the admin module keeps that
+            // answer opaque, so the shape is asserted here.
+            return registerAdminChannel(scope, ADMIN_CHANNEL, createAdminRpc(admin, { log })) as () => void
           } catch (error) {
             log(`admin rpc handle failed: ${stackText(error)}`)
             throw error

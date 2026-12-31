@@ -16,19 +16,21 @@
 //   - `recovery.ts`           startup recovery and Run side effects
 //   - `bindings.ts`           config rows to durable bindings
 //   - `lifecycle.ts`          start, stop and the config-driven timers
+//   - `service-ops.ts`        the small reads that belong to the assembly itself
+//   - `service-surface.ts`    the outward status snapshot and the tool surface
 //
 // Cross-module calls go through the `api` object this root fills in once every
 // module exists (each module receives it before its own functions are called),
-// so no module imports another and the import graph stays a tree.
+// so no module imports another and the import graph stays a tree. `assembly.ts`
+// names that object.
 import { createCommandRunner } from '../util/command.ts'
 import { createRepo } from '../store/repo.ts'
 import { superagentDomain } from '../store/domain.ts'
-import { createSessionHost, ISSUE_UPDATE_SOURCE_KIND } from './session-host.ts'
+import { createSessionHost } from './session-host.ts'
 import { createWorktreeManager } from './worktrees.ts'
 import { createRunner } from './runner.ts'
 import { createRouter } from './router.ts'
 import { createForgeRegistry, reviewHeadRefs } from '../forge/index.ts'
-import { buildIssueUpdateMessage } from './worker-prompt.ts'
 import { createUnattendedAnswerer } from './unattended.ts'
 import { createProcessedMarker, createReadinessWatcher } from './processed.ts'
 import { createEventPoller } from './poller.ts'
@@ -39,8 +41,8 @@ import { createSessionLauncher } from './session-lifecycle.ts'
 import { createSessionArchive } from './session-archive.ts'
 import { createRuntimeConfig } from './runtime-config.ts'
 import { redact } from '../util/redact.ts'
-import { resolveTokenValue } from '../util/token-ref.ts'
 import { newId } from '../util/ids.ts'
+import { errorText } from './session-host.ts'
 import { createBindings } from './bindings.ts'
 import { createGrants } from './grants.ts'
 import { createImCommands } from '../im/commands.ts'
@@ -53,43 +55,77 @@ import { createScheduler } from './scheduler.ts'
 import { createReleaseTick } from '../release/tick.ts'
 import { createRecovery } from './recovery.ts'
 import { createLifecycle } from './lifecycle.ts'
+import { createServiceOps } from './service-ops.ts'
+import { serviceStatus, serviceTools } from './service-surface.ts'
+import { createServiceFlags, createServiceState } from './service-state.ts'
+import type { ServiceHandle } from './service-types.ts'
+import type { AssemblyApi } from './assembly.ts'
+import type { HostContext } from './ports.ts'
+import type { RuntimeConfigInput } from './runtime-config.ts'
+import type { StorageDomain } from '../store/repo.ts'
+import type { ImAdapter } from '../im/types.ts'
+import type { AgentToolRegistry } from '../tools/register.ts'
+import type { Binding, Run } from './records.ts'
+import type { ProcessedStore } from './processed.ts'
+import type { PollStore } from './poller.ts'
+import type { RouterStore } from './router.ts'
+import type { ReleaseBinding, ReleaseForge } from '../release/shared.ts'
+import type { ForgeResolver } from './ports.ts'
+import type { LauncherSessionRegistry } from './session-lifecycle.ts'
+import type { WorktreeBinding } from './worktrees.ts'
 
 export { ISSUE_KIND_LABEL } from '../tools/handlers.ts'
+export type * from './service-types.ts'
 
-/**
- * The shared mutable state of one service instance: the maps and sets the
- * modules cooperate through, plus the timer and listener handles `stop()` owns.
- * One object per `createService` call — never module state.
- */
-function createServiceState() {
-  return {
-    // botId -> { bot, adapter } for every started IM bot
-    imByBot: new Map(),
-    // runId -> the promise of the Run this process is executing
-    inFlight: new Map(),
-    // Timer-driven rounds running right now (drained before the domain closes)
-    backgroundTasks: new Set(),
-    // Waiters for the idle window (a plugin reload waits for them)
-    idleWaiters: new Set(),
-    // forge/host/repository/tokenRef -> the authenticated login
-    selfLogins: new Map(),
-    // conversation key -> { busy, pending: [...], active }
-    conversationQueues: new Map(),
-    // Timer and listener handles the lifecycle owns
-    retryTimer: null,
-    readinessTimer: null,
-    releaseTimer: null,
-    pollTimer: null,
-    reclaimTimer: null,
-    offDisposed: null,
-    offVolatile: null,
-    offUnattendedQuestions: null,
-  }
+/** The Context members the assembly root itself reads. */
+interface ServiceContext extends HostContext {
+  storageDomain: { open(spec: unknown): Promise<StorageDomain> }
+  /** The host's live Agents; every field is read defensively (see `isPathInUse`). */
+  agents: { list?(): unknown[] }
+  workspaceRegistry?: unknown
 }
 
-/** The one mutable flag pair `stop()` and `start()` publish to every module. */
-function createServiceFlags() {
-  return { stopping: false, started: false }
+/**
+ * The Context as the root's two extra listeners see it: besides the events
+ * `HostContext` declares, the plugin listens to the Loader's
+ * `loader/volatile-update` (ADR 0039) and the host's `user-questions/request`
+ * (issue #221), and a listener registered first passes `{ prepend: true }`.
+ */
+interface ListenerContext {
+  on(event: string, listener: (...args: unknown[]) => void, options?: { prepend?: boolean }): (() => void) | void
+}
+
+/** The Context as this plugin's one event listener (see above) needs it. */
+function listenerContextOf(ctx: HostContext): ListenerContext {
+  return ctx as unknown as ListenerContext
+}
+
+/**
+ * One module's narrower view of a collaborator the root built.
+ *
+ * The root owns one concrete `Repo` and one concrete forge registry; each
+ * module declares only the slice it uses, and some of those slices are
+ * deliberately *narrower in a way the wider value cannot satisfy structurally*:
+ * the CallIntent ledger's `receipt`/`expectedExternal` are opaque in the schema
+ * and named in the reader's view, and a `ReleaseBinding` is a projection of a
+ * stored `Binding`. The plugin is the only writer of both fields, and every
+ * stored binding is handed to the release task whole, so the narrowing is sound
+ * and happens here, once, instead of at each module boundary. `runner/scope.ts`
+ * narrows the same ledger the same way (`ledgerOf`).
+ */
+function narrow<T>(value: unknown): T {
+  return value as T
+}
+
+/** What `createService` accepts. `setIntervalFn`/`clearIntervalFn` are a test seam. */
+export interface CreateServiceOptions {
+  ctx: ServiceContext
+  config: RuntimeConfigInput
+  log: (message: string) => void
+  adapters?: ReadonlyMap<string, ImAdapter>
+  agentTools?: AgentToolRegistry | null
+  setIntervalFn?: typeof setInterval
+  clearIntervalFn?: typeof clearInterval
 }
 
 // `setIntervalFn`/`clearIntervalFn` are a test seam: a test that asserts which
@@ -97,7 +133,7 @@ function createServiceFlags() {
 export async function createService({
   ctx, config, log, adapters = new Map(), agentTools = null,
   setIntervalFn = setInterval, clearIntervalFn = clearInterval,
-}) {
+}: CreateServiceOptions): Promise<ServiceHandle> {
   const domain = await ctx.storageDomain.open(superagentDomain)
   const repo = createRepo(domain)
   const runCommand = createCommandRunner(ctx, process.cwd())
@@ -119,7 +155,11 @@ export async function createService({
     setIntervalFn,
     clearIntervalFn,
   })
-  const launcher = createSessionLauncher({ ctx, host, sessions, log, archive: sessionArchive, agentTools })
+  // The launcher writes the same entries the registry stores, but declares the
+  // narrower entry shape it is given (no `binding`, no `runId` beyond `runId`).
+  const launcher = createSessionLauncher({
+    ctx, host, sessions: narrow<LauncherSessionRegistry>(sessions), log, archive: sessionArchive, agentTools,
+  })
   const worktrees = createWorktreeManager({
     run: runCommand, repo, log,
     reviewRefs: (project, number) => reviewHeadRefs(project, number),
@@ -129,9 +169,9 @@ export async function createService({
     // transient: they may linger after their Run ended, and must not hold
     // the directory forever (issue #51).
     isPathInUse: (path) => {
-      const wd = ctx.get('workingDirectory')
+      const wd = ctx.get?.('workingDirectory') as { get?(session: unknown): string | undefined } | undefined
       if (!wd?.get) return false
-      for (const agent of ctx.agents.list?.() ?? []) {
+      for (const agent of (ctx.agents.list?.() ?? []) as { session?: { header?: { origin?: string } } }[]) {
         try {
           if (agent?.session?.header?.origin === 'subagent') continue
           if (wd.get(agent.session) === path) return true
@@ -142,7 +182,7 @@ export async function createService({
   })
   // The ForgePort per project lives behind the forge registry; core never
   // imports a platform adapter (design §8).
-  let resolveCredential = async () => undefined
+  let resolveCredential = async (_ref: string | undefined): Promise<string | undefined> => undefined
   const forgeFor = createForgeRegistry(runCommand, ref => resolveCredential(ref))
   const forge = forgeFor({ project: { forge: 'github' }, policy: {} })
 
@@ -150,139 +190,65 @@ export async function createService({
   const flags = createServiceFlags()
   // Filled below, once every module has been built: the modules call into each
   // other through this object instead of importing one another.
-  const api = {}
+  const api = {} as AssemblyApi
 
-  // ---- the service's own small operations -------------------------------
-  /**
-   * Steer an Issue change into the Run that is already working on it. Only a
-   * Session owned by this process can be steered; a Run whose Session lives in
-   * another host process returns false so the caller keeps the event pending.
-   * The message carries `source.kind = 'user'` so the DSH GUI shows it as a
-   * steering message instead of a folded context injection; the Run, Ticket
-   * and event identity ride along as extra source fields.
-   */
-  async function steerIssueUpdate({ ticket, event, activeRun }) {
-    const entry = activeRun.sessionId ? sessions.get(activeRun.sessionId) : null
-    if (!entry?.agent) return false
-    const binding = repo.bindingOf(ticket.workspaceId)
-    if (!binding) return false
-    await host.steer(
-      entry.agent,
-      buildIssueUpdateMessage({ ticket, event, repository: binding.project.repository }),
-      { kind: ISSUE_UPDATE_SOURCE_KIND, fields: { runId: activeRun.runId, ticketId: ticket.ticketId, eventKind: event.kind } },
-    )
-    log(`steered ${event.kind} on ${ticket.ticketId} into ${activeRun.runId}`)
-    return true
-  }
-
-  async function resolveCredentialRef(ref) {
-    return await resolveTokenValue(ref, {
-      credentials: ctx.get('credentials'),
-      env: process.env,
-      log,
-    })
-  }
-
-  /** The authenticated platform login, used to filter our own comment echoes. */
-  async function selfLoginFor(binding) {
-    const project = binding.project ?? {}
-    const key = `${project.forge}:${project.host}:${project.repository}:${project.tokenRef ?? ''}`
-    if (state.selfLogins.has(key)) return state.selfLogins.get(key)
-    let login = null
-    try { login = await forgeFor(binding).whoami?.() ?? null } catch (error) {
-      log(`whoami failed for ${project.repository}: ${redact(String(error?.message ?? error))}`)
-    }
-    state.selfLogins.set(key, login)
-    return login
-  }
-
-  function bindingOfWorkspace(workspaceId) { return repo.bindingOf(workspaceId) }
-
-  function workspaceOfSession(sessionId) {
-    return sessions.get(sessionId)
-  }
+  // ---- the assembly's own operations -----------------------------------
+  const ops = createServiceOps({ ctx, log, repo, host, sessions, state, forgeFor, api })
+  resolveCredential = ops.resolveCredentialRef
 
   // ---- the collaborators the modules are given ---------------------------
   const marker = createProcessedMarker({
-    repo, forgeFor, log,
+    repo: narrow<ProcessedStore>(repo), forgeFor: narrow<ForgeResolver>(forgeFor), log,
     sendReply: (...args) => api.sendReply(...args),
   })
   const readiness = createReadinessWatcher({
-    repo, forgeFor, marker, log,
+    repo: narrow<ProcessedStore>(repo), forgeFor: narrow<ForgeResolver>(forgeFor), marker, log,
     ingest: (binding, event) => api.ingest(binding, event),
   })
   const poller = createEventPoller({
-    repo, forgeFor, ingest: (binding, event) => api.ingest(binding, event), log,
+    repo: narrow<PollStore>(repo), forgeFor: narrow<ForgeResolver>(forgeFor),
+    ingest: (binding, event) => api.ingest(binding, event as Parameters<AssemblyApi['ingest']>[1]), log,
     // A getter: a saved interval also moves this workspace's backoff ceiling.
     intervalMs: () => runtime.pollIntervalMs(),
   })
   const releases = createReleaseManager({
-    repo, forgeFor, log, startVersionRun: (...args) => api.scheduleVersionRun(...args),
+    repo, forgeFor: narrow<(binding: ReleaseBinding) => ReleaseForge>(forgeFor), log,
+    // The release starter hands a release projection of the binding; every
+    // stored binding is that same record whole, so the wider call is the same
+    // call (see `narrow`).
+    startVersionRun: (binding, task, options) =>
+      api.scheduleVersionRun(narrow<Binding>(binding), task, options),
+    // A release task reads a workspace binding as its release projection: the
+    // same stored record, seen through the four policy fields and the project
+    // identity the stages name.
     listCommits: async (binding, options) => {
-      const read = await worktrees.commitsSince(binding, options)
+      const read = await worktrees.commitsSince(narrow<WorktreeBinding>(binding), options)
       if (!read.ok) throw new Error(read.error ?? 'base commit range could not be read')
-      return { baseCommit: read.baseCommit, commits: read.commits }
+      // The worktree read reports "no base commit resolved" as null; the release
+      // stages test it for truthiness, so absent and null are the same answer.
+      return { baseCommit: read.baseCommit ?? undefined, commits: read.commits }
     },
-    listMergeCommits: async (binding, options) => await worktrees.mergedBaseCommits(binding, options),
+    listMergeCommits: async (binding, options) => await worktrees.mergedBaseCommits(narrow<WorktreeBinding>(binding), options),
     cancelVersionRuns: async (task) => await api.cancelReleaseRuns(task),
   })
 
-  /**
-   * Epic scheduling (ADR 0036 §7). Both helpers only create a queued Run and
-   * let the existing pump start it, so concurrency, the Ticket lock and the
-   * branch lock apply unchanged. `epicOrchestrator` is declared after the
-   * router but only used from Run ends and ticks, which run later.
-   */
-  async function scheduleEpicRun({ epic, turn }) {
-    const binding = repo.bindingOf(epic.workspaceId)
-    if (!binding) return null
-    const ticket = repo.tickets.get(epic.ticketId)
-    if (!ticket) return null
-    const run = {
-      runId: newId('run'),
-      workspaceId: epic.workspaceId, ticketId: epic.ticketId,
-      triggerEventIds: [], sessionId: '',
-      branch: epic.branch, purpose: 'epic',
-      status: 'queued', startedAt: new Date().toISOString(),
-    }
-    await repo.runs.put(run.runId, run)
-    log(`epic ${epic.epicId}: scheduled ${turn} turn ${run.runId}`)
-    api.pump(epic.workspaceId)
-    return run
-  }
-
-  async function scheduleSubRun({ epic, sub }) {
-    const binding = repo.bindingOf(epic.workspaceId)
-    if (!binding) return null
-    const ticket = repo.tickets.get(sub.ticketId)
-    if (!ticket) return null
-    const run = {
-      runId: newId('run'),
-      workspaceId: epic.workspaceId, ticketId: sub.ticketId,
-      triggerEventIds: [], sessionId: '',
-      branch: ticket.branch ?? `agent/issue-${ticket.number}`,
-      purpose: 'work',
-      status: 'queued', startedAt: new Date().toISOString(),
-    }
-    await repo.runs.put(run.runId, run)
-    log(`epic ${epic.epicId}: scheduled sub ${sub.key} as ${run.runId}`)
-    api.pump(epic.workspaceId)
-    return run
-  }
-
+  // The Epic orchestrator only creates queued Runs and lets the existing pump
+  // start them, so concurrency, the Ticket lock and the branch lock apply
+  // unchanged (ADR 0036 §7).
   const epicOrchestrator = createEpicOrchestrator({
-    repo, log, forgeFor, scheduleEpicRun, scheduleSubRun,
+    repo: narrow<Parameters<typeof createEpicOrchestrator>[0]['repo']>(repo),
+    log, forgeFor: narrow<Parameters<typeof createEpicOrchestrator>[0]['forgeFor']>(forgeFor), scheduleEpicRun: ops.scheduleEpicRun, scheduleSubRun: ops.scheduleSubRun,
   })
 
   const router = createRouter({
-    repo, log,
-    createRun: async ({ workspaceId, ticket, branch, triggerEventIds, kind, purpose, reviewedHead, event }) => {
-      const run = {
+    repo: narrow<RouterStore>(repo), log,
+    createRun: async ({ workspaceId, ticket, branch, triggerEventIds, kind, purpose, reviewedHead }) => {
+      const run: Run = {
         runId: newId('run'),
         workspaceId, ticketId: ticket.ticketId, triggerEventIds,
         sessionId: '',
         ...(branch ? { branch } : {}),
-        ...(purpose ? { purpose } : {}),
+        ...(purpose ? { purpose: purpose as NonNullable<Run['purpose']> } : {}),
         ...(reviewedHead ? { reviewedHead } : {}),
         status: 'queued', startedAt: new Date().toISOString(),
       }
@@ -290,7 +256,7 @@ export async function createService({
       log(`scheduled ${run.runId} for ${ticket.ticketId} (${kind})`)
       return run
     },
-    steerIssueUpdate,
+    steerIssueUpdate: ops.steerIssueUpdate,
   })
 
   const runner = createRunner({
@@ -303,7 +269,7 @@ export async function createService({
       // An Epic or a sub Issue needs its record folded back in before the next
       // scheduling pass reads it: the outcome is stored, not remembered.
       try { await epicOrchestrator.onRunEnd(repo.runOf(runId) ?? {}, outcome) } catch (error) {
-        log(`epic run end failed: ${redact(String(error?.message ?? error))}`)
+        log(`epic run end failed: ${redact(errorText(error))}`)
       }
     },
     prompts: () => runtime.prompts(),
@@ -314,28 +280,15 @@ export async function createService({
    * cadence as the readiness poll: an Epic needs no event of its own, because
    * the next pass recomputes what is due from the stored plan (ADR 0036 §7).
    */
-  async function tickEpics() {
+  async function tickEpics(): Promise<void> {
     if (flags.stopping) return
     for (const binding of repo.allBindings()) {
       if (binding.enabled === false) continue
       try { await epicOrchestrator.tick(binding) } catch (error) {
-        log(`epic tick failed: ${redact(String(error?.message ?? error))}`)
+        log(`epic tick failed: ${redact(errorText(error))}`)
       }
     }
   }
-
-  /** Load one Bot's credentials: the values are stored, never resolved. */
-  async function loadCredentials(bot) {
-    // Bot credentials are stored directly in the config; legacy clientIdRef/
-    // clientSecretRef values are read as the actual values too. They are never
-    // resolved through ctx.credentials or the environment.
-    return {
-      clientId: api.firstText(bot.clientId, bot.clientIdRef) || undefined,
-      clientSecret: api.firstText(bot.clientSecret, bot.clientSecretRef) || undefined,
-    }
-  }
-
-  resolveCredential = resolveCredentialRef
 
   // ---- the modules -------------------------------------------------------
   // Every collaborator above only holds late-bound callbacks into `api`, so the
@@ -353,7 +306,7 @@ export async function createService({
   const scheduler = createScheduler({
     ctx, log, readiness, releases, repo, router, runner, sessions, worktrees, state, flags, api,
   })
-  const releaseTick = createReleaseTick({ log, releases, repo, router, state, flags, api })
+  const releaseTick = createReleaseTick({ log, releases, repo, router, sessions, state, flags, api })
   const handlers = createToolHandlers({
     ctx, epicOrchestrator, forgeFor, log, releases, repo, router, runner, sessions, flags, api,
   })
@@ -368,70 +321,50 @@ export async function createService({
   // Cross-module calls resolve through this object; fill it before anything
   // can call into a module (the listeners below run only after `start()`).
   Object.assign(api, grants, commands, inboundQueue, inboundHandle, inboundSession, handlers,
-    tasks, scheduler, releaseTick, recovery, bindings, lifecycle, {
-      steerIssueUpdate, scheduleEpicRun, scheduleSubRun, tickEpics,
-      resolveCredentialRef, selfLoginFor, loadCredentials, bindingOfWorkspace, workspaceOfSession,
+    tasks, scheduler, releaseTick, recovery, bindings, lifecycle, ops, {
+      tickEpics,
     })
 
   if (typeof ctx.on === 'function') {
-    state.offDisposed = ctx.on('session/disposed', () => { api.scheduleReclaim(); api.wakeIfIdle() })
+    const listeners = listenerContextOf(ctx)
+    state.offDisposed = ctx.on('session/disposed', () => { api.scheduleReclaim(); api.wakeIfIdle() }) ?? null
     // A save that changed only volatile fields is committed in place by the
     // Loader: no reload happens, so the plugin applies it here (ADR 0039).
-    state.offVolatile = ctx.on('loader/volatile-update', () => {
-      void api.applyRuntimeConfig().catch(error => log(`applying a saved config failed: ${redact(String(error?.message ?? error))}`))
-    })
+    state.offVolatile = listeners.on('loader/volatile-update', () => {
+      void api.applyRuntimeConfig().catch(error => log(`applying a saved config failed: ${redact(errorText(error))}`))
+    }) ?? null
     // An unattended Run has no user to answer its questions (issue #221): the
     // plugin answers them itself, so a Worker can never block waiting for a
     // human. It is registered first so it answers before any host answerer
     // that would wait for the GUI; an IM conversation is attended and keeps
     // falling through to that answerer (issue #196).
-    state.offUnattendedQuestions = ctx.on('user-questions/request', createUnattendedAnswerer({ sessions, log }), { prepend: true })
+    state.offUnattendedQuestions = listeners.on(
+      'user-questions/request',
+      createUnattendedAnswerer({ sessions, log }) as (...args: unknown[]) => void,
+      { prepend: true },
+    ) ?? null
   }
 
   return {
     repo, runner, router, worktrees, forge, host, runCommand, marker, readiness, poller, releases,
     adapters,
     imByBot: state.imByBot,
-    loadCredentials, resolveCredentialRef, handleInbound: api.handleInbound, ingest: api.ingest,
+    loadCredentials: ops.loadCredentials, resolveCredentialRef: ops.resolveCredentialRef,
+    handleInbound: api.handleInbound, ingest: api.ingest, ingestById: async (workspaceId: string, event) => {
+      const binding = repo.bindingOf(workspaceId)
+      if (!binding) throw new Error(`workspace binding missing: ${workspaceId}`)
+      return await api.ingest(binding, event as Parameters<AssemblyApi['ingest']>[1])
+    },
     start: api.start, stop: api.stop, pump: api.pump,
     retryOutbox: api.retryOutbox, replayPendingInbound: api.replayPendingInbound,
     isBusy: api.isBusy, waitForIdle: api.waitForIdle,
     syncBindings: api.syncBindings, applyRuntimeConfig: api.applyRuntimeConfig,
     authorizeCode: api.authorizeCode, revokeGrant: api.revokeGrant, grantsOf: api.grantsOf, issueAuthCode: api.issueAuthCode,
-    bindingOfWorkspace, workspaceOfSession,
+    bindingOfWorkspace: ops.bindingOfWorkspace, workspaceOfSession: ops.workspaceOfSession,
     normalizeStoredEvent: api.normalizeStoredEvent, requeueTicket: api.requeueTicket,
     reviewTicket: api.reviewTicket, approveTicket: api.approveTicket, rejectTicket: api.rejectTicket,
-    status: () => ({
-      bindings: repo.allBindings().length,
-      tasks: repo.allTasks().map(task => ({
-        taskId: task.taskId, workspaceId: task.workspaceId, repository: task.repository,
-        sourceWorkspaceId: task.sourceWorkspaceId, conversationKey: task.conversationKey,
-        runId: task.runId, resultDeliveredAt: task.resultDeliveredAt ?? null,
-      })),
-      bots: [...repo.bots.entries()].map(([id, b]) => ({
-        botId: id,
-        workspaceId: b.workspaceId,
-        platform: b.platform,
-        status: adapters.get(b.platform)?.status(id) ?? 'stopped',
-      })),
-      activeRuns: repo.allBindings().flatMap(b => repo.activeRuns(b.workspaceId)).length,
-      queuedRuns: repo.allBindings().flatMap(b => repo.queuedRuns(b.workspaceId)).length,
-      activeSessions: sessions.size,
-      inbound: Object.fromEntries(['pending', 'dispatched', 'interrupted', 'dead'].map(inboundState =>
-        [inboundState, repo.allInbound().filter(i => i.state === inboundState).length])),
-      worktrees: repo.allBindings().flatMap(b => repo.worktreesOfWorkspace(b.workspaceId).map(w => ({ worktreeId: w.worktreeId, state: w.state, path: w.path, branch: w.branch }))),
-    }),
-    ingestById: async (workspaceId, event) => {
-      const binding = repo.bindingOf(workspaceId)
-      if (!binding) throw new Error(`workspace binding missing: ${workspaceId}`)
-      return await api.ingest(binding, event)
-    },
-    tool: {
-      reply: api.toolReply, searchIssues: api.toolSearchIssues, createIssue: api.toolCreateIssue, updateIssue: api.toolUpdateIssue,
-      getTicket: api.toolGetTicket, report: api.toolReport, push: api.toolPush, createPr: api.toolCreatePr, comment: api.toolComment,
-      startTask: api.toolStartTask, cancelTask: api.toolCancelTask, release: api.toolRelease,
-      epicPlan: api.toolEpicPlan, epicReview: api.toolEpicReview, epicMerge: api.toolEpicMerge, epicSub: api.toolEpicSub,
-    },
+    status: () => serviceStatus(repo, adapters, sessions),
+    tool: serviceTools(api),
     epicOrchestrator, tickEpics,
   }
 }
