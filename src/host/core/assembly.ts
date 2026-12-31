@@ -180,8 +180,6 @@ export interface AssemblyApi {
   retryOutbox(): Promise<void>
   /** Re-evaluate the worktrees a disposed Session may have released. */
   scheduleReclaim(): void
-  /** Recover the inbound messages a dead process left dispatched. */
-  recoverOrphanedInbound(): Promise<void>
 
   // ---- core/bindings.ts -----------------------------------------------
   /** The first non-blank text among the candidates. */
@@ -246,6 +244,8 @@ export interface AssemblyApi {
   ): Promise<InboundSessionStart | null>
   /** Re-deliver the pending inbound messages. */
   replayPendingInbound(): Promise<void>
+  /** Recover the inbound messages a dead process left dispatched. */
+  recoverOrphanedInbound(): Promise<void>
   /** Record which Session currently represents one IM conversation. */
   bindImConversation(record: InboundRecord, sessionId: string, title?: string | null): Promise<void>
 

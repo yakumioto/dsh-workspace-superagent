@@ -10,7 +10,9 @@ import type { EndedRun, RunEndOutcome } from './epic-service.ts'
 import type { AdapterLookup } from './bindings.ts'
 import type { ImReplyTarget } from '../im/types.ts'
 import type { AgentRegistryPort, HostContext } from './ports.ts'
-import type { Binding, BotBinding, CallIntent, InboundMessage, LedgerCall, OutboxItem, Run, Ticket } from './records.ts'
+import type {
+  Binding, BotBinding, CallIntent, InboundMessage, LedgerCall, OutboxItem, ReleaseTask, Run, Ticket,
+} from './records.ts'
 import type { RouterResult, Router } from './router.ts'
 import type { SessionHost } from './session-host.ts'
 import type { SessionRegistry } from './session-registry.ts'
@@ -58,8 +60,8 @@ export interface RecoveryStore {
     put(key: string, value: OutboxItem): Promise<void>
   }
   releaseTasks: {
-    get(key: string): { taskId: string, state: string, resumeState?: string } | undefined
-    put(key: string, value: unknown): Promise<void>
+    get(key: string): ReleaseTask | undefined
+    put(key: string, value: ReleaseTask): Promise<void>
   }
   runs: {
     get(key: string): Run | undefined
