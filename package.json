@@ -49,13 +49,13 @@
     "GLOSSARY.md"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test tests/*/*.test.mjs",
     "pretest": "node scripts/build.mjs --client",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check": "npm run typecheck && npm run build && npm run version:check && npm test && npm run lint",
     "prepare": "npm run build",
-    "lint": "oxlint src test scripts",
+    "lint": "oxlint src tests scripts",
     "version:check": "node .github/scripts/check-version.mjs",
     "commits:check": "node .github/scripts/check-commits.mjs"
   },
