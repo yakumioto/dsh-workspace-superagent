@@ -1,10 +1,11 @@
 // The service lifecycle: start, stop and the config-driven timers, including the drain that
-// must finish before the storage domain closes (ADR 0037).
+// must finish before the record store closes (ADR 0037).
 import { CANCEL_CAUSE } from './cancel-cause.ts'
 import { sameValue } from './runtime-config.ts'
 import { redact } from '../util/redact.ts'
 import { errorText } from './session-host.ts'
 import type { AssemblyApi } from './assembly.ts'
+import type { ImAdapter } from '../im/types.ts'
 import type { AdapterLookup } from './bindings.ts'
 import type { EventPoller } from './poller.ts'
 import type { ReadinessWatcher } from './processed.ts'
@@ -14,15 +15,15 @@ import type { Runner } from './runner/types.ts'
 import type { SessionArchive } from './session-archive.ts'
 import type { SessionRegistry } from './session-registry.ts'
 import type { ServiceFlags, ServiceState, TimerHandle } from './service-state.ts'
-import type { StorageDomain } from '../store/repo.ts'
+import type { RecordStore } from '../store/repo.ts'
 
 /** What the assembly root hands this module. */
 export interface LifecycleDeps {
   /** The IM adapters of this process, keyed by platform. */
   adapters: AdapterLookup
   clearIntervalFn: ServiceClearInterval
-  /** The opened storage domain `stop()` closes last, after every drain. */
-  domain: ClosableStorageDomain
+  /** The opened record store `stop()` closes last, after every drain. */
+  store: ClosableRecordStore
   log: (message: string) => void
   poller: Pick<EventPoller, 'poll' | 'stop'>
   readiness: Pick<ReadinessWatcher, 'poll' | 'stop'>
@@ -48,6 +49,7 @@ export interface LifecycleDeps {
     | 'retryOutbox'
     | 'runInBackground'
     | 'scheduleReclaim'
+    | 'stopBot'
     | 'syncBindings'
     | 'tickEpics'
     | 'tickReleases'
@@ -78,9 +80,16 @@ export interface LifecycleStore {
   runOf(runId: string): Run | undefined
 }
 
+/** What applying a saved configuration has to bring in line. */
+export type ConfigApplyKind =
+  /** Only fields read at the moment of use changed: retune, touch no binding. */
+  | 'retune'
+  /** A workspace, its project, credentials or bot changed: rebuild the bindings. */
+  | 'rebind'
+
 /** The lifecycle verbs the service exposes to the root and the event listeners. */
 export interface Lifecycle {
-  applyRuntimeConfig(): Promise<void>
+  applyRuntimeConfig(kind?: ConfigApplyKind): Promise<void>
   refreshBindingPolicies(): Promise<void>
   schedulePollTimers(): { readinessPollMs: number, pollIntervalMs: number, releasePollMs: number }
   start(): Promise<void>
@@ -88,17 +97,42 @@ export interface Lifecycle {
 }
 
 /**
- * The storage domain as this module releases it. `StorageDomain` in
- * `store/repo.ts` names only the tables a reader opens, while the host's opened
- * domain also closes; `stop()` is the one place that close happens, so the verb
- * is declared here instead of widening that read-only view for every reader.
+ * The record store as this module releases it. `RecordStore` in `store/repo.ts`
+ * names only the tables a reader opens, while the opened store also closes;
+ * `stop()` is the one place that close happens, so the verb is declared here
+ * instead of widening that read-only view for every reader.
  */
-export type ClosableStorageDomain = StorageDomain & { close(): Promise<void> }
+export type ClosableRecordStore = RecordStore & { close(): Promise<void> }
 
 export function createLifecycle({
-  adapters, clearIntervalFn, domain, log, poller, readiness, repo, runner, runtime,
+  adapters, clearIntervalFn, store, log, poller, readiness, repo, runner, runtime,
   sessionArchive, sessions, setIntervalFn, state, flags, api,
 }: LifecycleDeps): Lifecycle {
+  /**
+   * Start one bot's adapter, routing its inbound callback through the tracked
+   * background path so `stop()` drains it before the record store closes.
+   */
+  async function startBot(adapter: ImAdapter | undefined, bot: BotBinding): Promise<void> {
+    await adapter?.start(bot, message => api.runInBackground(
+      'inbound handling',
+      async () => await api.handleInbound(message),
+      { keepWhileStopping: true },
+    ))
+  }
+
+  /**
+   * Whether a bot's connection has to be replaced instead of reused: a new bot
+   * has no connection yet, and an adapter keys its connections by `botId` and
+   * ignores a start for one it already serves, so a rotated credential would
+   * otherwise keep running the old connection forever.
+   */
+  function botConnectionChanged(previous: BotBinding | undefined, next: BotBinding): boolean {
+    return previous === undefined
+      || previous.platform !== next.platform
+      || previous.clientId !== next.clientId
+      || previous.clientSecret !== next.clientSecret
+  }
+
   /**
    * Recreate the three config-driven timers from the current intervals.
    *
@@ -156,11 +190,30 @@ export function createLifecycle({
   }
 
   /**
-   * Apply a save that changed only volatile fields, in place: rebind nothing,
-   * reload nothing, interrupt nothing. The Loader calls this through
-   * `loader/volatile-update` when it committed such a save.
+   * Apply a saved configuration in place: no plugin reload, no process restart,
+   * and no running Run or IM turn interrupted. A `retune` rewrites the binding
+   * policies and re-arms the timers; a `rebind` first brings the bindings, bots
+   * and their adapters in line with the rows the save wrote.
    */
-  async function applyRuntimeConfig(): Promise<void> {
+  async function applyRuntimeConfig(kind: ConfigApplyKind = 'retune'): Promise<void> {
+    if (kind === 'rebind') {
+      // The bot records before the sync tell which connections the save changed:
+      // an adapter keys its connection by botId and ignores a start for one it
+      // already serves, so a rotated credential, a moved platform or a disabled
+      // bot has to be stopped or it keeps running with what it started with.
+      const previously = new Map([...repo.bots.entries()].map(([id, bot]) => [id, bot]))
+      await api.syncBindings()
+      for (const [botId, entry] of state.imByBot) {
+        const restart = entry.bot.enabled === false || botConnectionChanged(previously.get(botId), entry.bot)
+        try {
+          if (restart) await api.stopBot(entry.bot)
+          if (entry.bot.enabled === false) continue
+          await startBot(entry.adapter, entry.bot)
+        } catch (error) {
+          log(`bot ${botId}: restart after a configuration save failed: ${redact(errorText(error))}`)
+        }
+      }
+    }
     await refreshBindingPolicies()
     // Timers only exist once the service started; before that `start()` is what
     // arms them, from the same current values.
@@ -207,9 +260,9 @@ export function createLifecycle({
       const adapter = adapters.get(bot.platform)
       if (!adapter) continue
       state.imByBot.set(bot.botId, { bot, adapter })
-      // The adapter does not await its inbound callback: run it through the
-      // tracked background path so stop() drains it before the domain closes.
-      await adapter.start(bot, msg => api.runInBackground('inbound handling', async () => await api.handleInbound(msg), { keepWhileStopping: true }))
+      // The adapter does not await its inbound callback: `startBot` runs it
+      // through the tracked background path.
+      await startBot(adapter, bot)
     }
     // Tasks whose Run ended without reporting (a crash before the result was
     // delivered) tell their conversation now; then messages received before
@@ -237,17 +290,15 @@ export function createLifecycle({
     if (state.releaseTimer) { clearTimeout(state.releaseTimer); state.releaseTimer = null }
     if (state.pollTimer) { clearIntervalFn(state.pollTimer); state.pollTimer = null }
     if (state.reclaimTimer) { clearIntervalFn(state.reclaimTimer); state.reclaimTimer = null }
-    // Cancel and drain the background loops before the storage domain closes:
+    // Cancel and drain the background loops before the record store closes:
     // a round still in flight here would otherwise fail against a closed
-    // domain and its rejection would reach the host's process-level handler,
+    // store and its rejection would reach the host's process-level handler,
     // exiting the whole DSH process on a mere configuration save (issue #217).
     // Both drains are bounded, so a stuck platform request delays the reload
     // instead of hanging it.
     await Promise.allSettled([poller.stop(), readiness.stop()])
     try { state.offDisposed?.() } catch {}
     state.offDisposed = null
-    try { state.offVolatile?.() } catch {}
-    state.offVolatile = null
     try { state.offUnattendedQuestions?.() } catch {}
     state.offUnattendedQuestions = null
     for (const [id] of state.imByBot) {
@@ -280,10 +331,10 @@ export function createLifecycle({
     }
     // Session turns end by abandoning, but a round they started can still be
     // awaiting a platform reply (an IM receipt, a release tick). Wait for those
-    // too: a write they make after `domain.close()` would be lost, and a lost
+    // too: a write they make after `store.close()` would be lost, and a lost
     // receipt is replayed as a second reply to the user (issue #217 review).
     await api.drainBackgroundTasks()
-    await domain.close()
+    await store.close()
   }
 
   return { applyRuntimeConfig, refreshBindingPolicies, schedulePollTimers, start, stop }

@@ -9,7 +9,7 @@
 // cause harmless re-reads.
 import { buildPollEvents, isTerminalIssue, isTerminalPr, snapshotId } from '../forge/poll-events.ts'
 import type { PolledEvent, PolledSnapshot } from '../forge/poll-events.ts'
-import { pollSnapshotKey } from '../store/domain.ts'
+import { pollSnapshotKey } from '../store/schema.ts'
 import { redact } from '../util/redact.ts'
 import { selfCreatedIssueNumbers } from './provenance.ts'
 import type { CallRef } from './provenance.ts'

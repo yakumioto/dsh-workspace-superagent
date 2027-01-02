@@ -18,7 +18,7 @@ import {
   formatSessionTitle, isSessionOwnedError, SESSION_SOURCE_KIND,
 } from '../session-host.ts'
 import { DEFAULT_SESSION_TIMEOUT_MS } from '../session-lifecycle.ts'
-import { epicKey } from '../../store/domain.ts'
+import { epicKey } from '../../store/schema.ts'
 import { taskTicketFor, taskSummary } from '../task.ts'
 import { buildWorkerPrompt } from '../worker-prompt.ts'
 import type { PromptEvent } from '../worker-prompt.ts'

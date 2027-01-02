@@ -32,7 +32,8 @@ import type { ServiceState } from './service-state.ts'
 import type { ScheduledRun } from './epic-service.ts'
 import type { RuntimeConfigInput } from './runtime-config.ts'
 import type { HostContext } from './ports.ts'
-import type { StorageDomain } from '../store/repo.ts'
+import type { ConfigApplyKind } from './lifecycle.ts'
+import type { RecordStore } from '../store/repo.ts'
 import type { AgentToolRegistry } from '../tools/register.ts'
 
 /**
@@ -43,6 +44,8 @@ import type { AgentToolRegistry } from '../tools/register.ts'
 export interface ServiceHandle {
   // ---- the collaborators, for tests and the operator surface -------------
   repo: Repo
+  /** The open record store; `stop()` closes it after every drain (ADR 0037). */
+  store: RecordStore
   runner: Runner
   router: Router
   worktrees: WorktreeManager
@@ -67,7 +70,7 @@ export interface ServiceHandle {
   retryOutbox(): Promise<void>
   replayPendingInbound(): Promise<void>
   syncBindings(): Promise<void>
-  applyRuntimeConfig(): Promise<void>
+  applyRuntimeConfig(kind?: ConfigApplyKind): Promise<void>
 
   // ---- IM -----------------------------------------------------------------
   loadCredentials(bot: unknown): Promise<ImCredentials>
@@ -99,4 +102,4 @@ export interface ServiceHandle {
 }
 
 /** The names the entry point imports from the root, spelled once. */
-export type { RuntimeConfig, RuntimeConfigInput, ServiceState, SessionArchive, ScheduledRun, StorageDomain, HostContext, AgentToolRegistry, ServiceStatus, ReplyOutcome }
+export type { RuntimeConfig, RuntimeConfigInput, ServiceState, SessionArchive, ScheduledRun, RecordStore, HostContext, AgentToolRegistry, ServiceStatus, ReplyOutcome }

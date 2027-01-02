@@ -458,7 +458,6 @@ test('superagent_update_issue accepts a Gitee string Issue id through the servic
       },
       on: () => () => {},
       logger: { info() {} },
-      storageDomain: { open: async () => domain },
     }
     const config = {
       pollIntervalMs: 0, readinessPollMs: 0,
@@ -468,7 +467,11 @@ test('superagent_update_issue accepts a Gitee string Issue id through the servic
       }],
     }
     const adapter = { platform: 'dingtalk', async send() { return { messageId: 'm' } }, status: () => 'running' }
-    const service = await createService({ ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]) })
+    const service = await createService({
+    openStore: () => domain,
+    ctx, config, log: () => {}, adapters: new Map([['dingtalk', adapter]]),
+  })
+
     await service.syncBindings()
     await service.repo.grants.put('grant:u1', { grantId: 'grant:u1', workspaceId: 'w1', type: 'user', targetId: 'u1', createdAt: new Date().toISOString() })
     await service.handleInbound({

@@ -95,7 +95,6 @@ test('service normalizes a host with a scheme when it creates the project bindin
     get: () => undefined,
     on: () => () => {},
     logger: { info() {} },
-    storageDomain: { open: async () => memoryDomain() },
     workspaceRegistry: { create: async () => ({ id: 'w1' }) },
     agents: { get: () => undefined, list: () => [] },
     workingDirectory: { get: () => undefined, set: async () => {} },
@@ -106,7 +105,11 @@ test('service normalizes a host with a scheme when it creates the project bindin
     pollIntervalMs: 0, readinessPollMs: 0,
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'g/p', forge: 'gitlab', host: 'http://10.190.128.13/' }],
   }
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
+  const service = await createService({
+    openStore: () => memoryDomain(),
+    ctx, config, log: () => {}, adapters: new Map(),
+  })
+
   await service.syncBindings()
   const project = service.repo.bindingOf('w1').project
   assert.equal(project.host, 'http://10.190.128.13')

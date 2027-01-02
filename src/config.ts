@@ -1,19 +1,18 @@
-// Plugin configuration schema. The workspace rows are the operator's source of
-// truth for project and bot bindings; the storage domain keeps the mutable
-// state (tickets, runs, trees, sessions).
+// The schema of the plugin's own configuration document.
 //
-// A field is `.volatile()` when a saved change must take effect in place
-// instead of reloading the plugin (ADR 0039): the runtime fields an operator
-// retunes while work is in flight, and nothing that decides which workspace,
-// project or credential a Run uses. A reload drops in-flight Runs into their
-// recovery path and interrupts IM turns, so binding fields keep it and runtime
-// fields do not.
+// The document is `<Harness home>/storages/workspace_superagent/settings.json`
+// (see host/store/settings.ts), not the Harness row the plugin is installed
+// with: the plugin owns its file, so a save never rides the Host's Loader and
+// never restarts anything. Nothing here therefore needs a `.volatile()` marker
+// — the marker only told the Loader to commit a field in place, and the Loader
+// is not involved at all (ADR 0043).
 //
-// Schemastery allows a volatile field only on a fixed object path, never under
-// an array or another volatile field, so a per-workspace runtime value cannot
-// be a field of its `workspaces` row. It lives in the root-level
-// `workspacePolicy` map instead, keyed by `workspacePath`, and the runtime
-// merges it over the row (see core/runtime-config.js).
+// The workspace rows are the operator's source of truth for project and bot
+// bindings; the record store keeps the mutable state (tickets, Runs, trees,
+// sessions). A per-workspace runtime value lives in the root-level
+// `workspacePolicy` map keyed by `workspacePath`, not in the row: that map is
+// one place the page writes, and the runtime merges it over the row (see
+// core/runtime-config.ts).
 import Schema from '@deepseek-ai/schemastery'
 import { hostBaseUrl, normalizeHost } from './host/util/host.ts'
 
@@ -103,18 +102,17 @@ export const workspacePolicySchema = Schema.object({
 })
 
 export const Config = Schema.object({
-  // Runtime fields: a save commits them in place (ADR 0039).
-  readinessPollMs: Schema.natural().default(60000).volatile(),
-  pollIntervalMs: Schema.natural().default(60000).volatile(),
+  // Runtime fields: read at the moment the timer, prompt or Run needs them.
+  readinessPollMs: Schema.natural().default(60000),
+  pollIntervalMs: Schema.natural().default(60000),
   // Hourly archive of plugin Sessions idle for more than 24 hours; off by default.
-  autoArchiveSessions: Schema.boolean().default(false).volatile(),
+  autoArchiveSessions: Schema.boolean().default(false),
   // npm registry queried for the plugin's own update; empty uses the default.
-  updateRegistry: Schema.string().volatile(),
-  prompts: promptsSchema.volatile(),
-  // Per-workspace runtime policy, keyed by `workspacePath`. Volatile as a whole
-  // because Schemastery admits no volatile field under a map's value.
-  workspacePolicy: Schema.dict(workspacePolicySchema).default({}).volatile(),
-  // Binding fields: a change here reloads the plugin.
+  updateRegistry: Schema.string(),
+  prompts: promptsSchema,
+  // Per-workspace runtime policy, keyed by `workspacePath`.
+  workspacePolicy: Schema.dict(workspacePolicySchema).default({}),
+  // Binding fields: a change here rebinds the workspaces in place.
   workspaces: Schema.array(workspaceSchema).default([]),
 })
 

@@ -14,7 +14,7 @@
 
 ## 0. 结论摘要
 
-1. **形态**：一个本地 DSH plugin bundle（`@yakumioto/dsh-workspace-superagent`，源码在 `~/.local/share/dsh-bundles/dsh-workspace-superagent/`），以 Host 插件形式 `apply(ctx, config)`；不新增常驻进程（IM 长连接在插件内建立，长连接组件跑在 Host 进程里）。
+1. **形态**：一个本地 DSH plugin bundle（`@yakumioto/dsh-workspace-superagent`，源码在 `~/.local/share/dsh-bundles/dsh-workspace-superagent/`），以 Host 插件形式 `apply(ctx)`（配置读自插件自己的 `settings.json`）；不新增常驻进程（IM 长连接在插件内建立，长连接组件跑在 Host 进程里）。
 2. **状态按 Workspace 分片**：`WorkspaceSupervisor` 以 `workspaceId` 为键保存绑定、Ticket、Run、目录登记、事件游标。一 Workspace 一 Project，互不共享。
 3. **所有插件自建的 Session 共用一条生命周期**：插件只保留 Session 一个概念；每个 IM 对话长期复用一个 Session（恢复其已持久化的 Session），每个 Run 经 `ctx.agents.create` 或恢复创建自己的 Session（持有 `AgentHandle`），注册到唯一的 Session 注册表，投递 prompt，等待 `turn/end`（超时可取消）后 `dispose`（ADR 0016、ADR 0023）。任务触发来源（IM 消息、Issue/PR 事件、review、release、task）只说明这次 Session 做什么：选择提示词（`prompts.im` / `prompts.worker` / `prompts.review` / `prompts.triage` / `prompts.task` / `prompts.release`）与是否绑定 Run，不是会话类型；所有 Session 共用工作区的 `sessionTimeoutMs`（默认 24 小时）。所有临时 Session 在首个 `turn/start` 后加入所属 Workspace 的成员列表（创建时保持非成员）；Run 的 Session 标题统一为 `类型 · 对象 · 摘要 · 短 id`（类型段说明这次 Session 做什么：`问题 · #<N> · <Issue 标题> · <短 id>`、`合并 · #<N> · <PR 标题> · <短 id>`、`评审 · #<N> · <PR 标题> · <短 id>`、`版本 · v<X.Y.Z> · 发布版本 PR · <短 id>`；短 id 为 Run id 的哈希前 4 位；按 80 字节只截断摘要且始终保留短 id）；IM 对话 Session 标题为 `问答 · <最新话题摘要>`，直接更新原 Session 且不含短 id。每个 IM 对话（工作区 × 机器人 × 会话）的绑定持久化在 `im_conversations`（对话 ↔ Session id 与当前话题标题），同一会话内新消息打断当前 turn 并在之后立即处理，历史由 Session 自身保留（ADR 0023、issue #142）；`/new` 解除绑定并开启全新 Session。所有临时 Session 使用完整工具集（2026-12-20 起不再限制工具），IM 不修改代码、只建 Issue 的职责由 `prompts.im` 约束。插件工具（`superagent_*`）按 Agent 注入：不再用 `ctx.tools.register` 注入全局工具列表，而是把 12 个工具放进一个只对「被授予的 Agent」可见的 registry，用 `ctx.tools.include()` 纳入宿主 tools 服务；只有插件驱动的 Session（创建的、恢复的、以及本轮借用的宿主 idle Agent）在运行时被授予这些工具，GUI 用户自建会话永远看不到它们（issue #185）。
 4. **Worker 用 `ctx.agents.create` 自建并持有 `AgentHandle`**：这是唯一能拿到 `dispose()` 的路径（宿主调研 §1.4、§9-1）。Runner 用新的 `sessionId` 创建会话，再 `ctx.workingDirectory.set(agent, worktreePath)` 迁移到 worktree——沿用 `sessionController.create({ workspaceId })` 会复用空白会话，不能保证「每 Run 全新 Session」（宿主调研 §1.4）。
@@ -49,7 +49,7 @@ flowchart LR
         SCH --> RUN["RunRunner"]
         RUN -->|ctx.agents.create + workingDirectory.set| WK["Session<br/>（每 Run 新建，结束 dispose）"]
         BUS --> WT["WorktreeRegistry"]
-        BUS --> DB["Storage domain<br/>（bindings/tickets/runs/events/outbox）"]
+        BUS --> DB["记录库 superagent.db（SQLite）<br/>（bindings/tickets/runs/events/outbox）"]
         BUS --> TL["插件工具<br/>（issue_create / run_report / pr_create …）"]
     end
     WK --> WT
@@ -74,15 +74,16 @@ flowchart LR
 
 ```ts
 // src/index.ts（Host 插件）
-export const inject = ['webServer', 'sessionController', 'agents', 'storageDomain', 'workingDirectory', 'tools', 'fs', 'subprocess']
-export const Config = z.object({ /* 全局默认值，见 §9 */ })
-export function apply(ctx, config) { ... }
+export const inject = ['webServer', 'sessionController', 'agents', 'workingDirectory', 'tools', 'agentPresets', 'workspaceRegistry']
+export const Config = Schema.object({ /* settings.json 的 schema，见 §9 */ })
+export function apply(ctx) { ... }   // 不接收 config：安装行不带配置
 ```
 
 - `webServer` 注册 Git Webhook 路由（`exact` POST）与（可选）IM HTTP 回调兜底路由；钉钉首版走 Stream 长连接，**不需要公网回调地址**（钉钉调研 §0-2、§1.1）。
 - 所有插件创建的 Session 都由 `agents` 的 `create` + `dispose` 管理，并共用 `lib/core/session-lifecycle.js` 的创建、投递、等待与销毁流程。
-- `storageDomain` 存全部业务状态（宿主调研 §4.3 建议：Ticket/Run/Event/去重游标不塞 Session 日志）。
-- `tools` 通过 `ctx.tools.include()` 纳入插件工具 registry（按 Agent 授权，见 §7）；`fs`/`subprocess` 用于 git 操作。
+- 全部业务状态落在插件自己的**记录库**（record store）：`<Harness home>/storages/workspace_superagent/superagent.db`，SQLite，18 张表、一条记录一行，不再 inject 宿主的存储服务（宿主调研 §4.3 建议：Ticket/Run/Event/去重游标不塞 Session 日志；ADR 0043）。
+- 配置也归插件自己：`<Harness home>/storages/workspace_superagent/settings.json`，由插件原子写（临时文件 + `fsync` + `rename`），保存一律就地生效——不经宿主 configEditor、不重载插件、不打断 Run 与 IM turn，`.volatile()` 与 ADR 0039 一并退场（ADR 0043）。
+- `tools` 通过 `ctx.tools.include()` 纳入插件工具 registry（按 Agent 授权，见 §7）；`agentPresets` 用于挂载 Agent 预设，`workspaceRegistry` 用于解析工作区目录与归档会话；git 操作走 `ctx.subprocess`（按需读取，不在 `inject` 里）。
 - 资源统一用 `ctx.effect` / `ctx.on` 注册并返回清理。
 
 ---
@@ -180,7 +181,7 @@ export interface ImAdapter {
 | 结果摘要 | `session/event` 的 `assistant/message`、`tool/call`（callId）、`tool/result`；插件自注册报告工具 | `superagent_report` 工具由 Worker 调用写入结构化摘要；工具调用记录作为证据 | §3.3、§4.4 |
 | 取消 | `sessionController.cancel` 或 `agent.cancel` | 超时/管理员可取消；Run 记 `cancelled` | §3.4 |
 | 工具意图/权限 | `tools/pre-execute`、`tools.restrict(filter)`（宿主能力，2026-12-20 起本插件不再使用）；`ctx.tools.include(registry)`（按 Agent 授权 `superagent_*`） | 本插件不做命令/工具拦截；权限由会话 `sandbox/mode = danger-full-access` 决定；`superagent_*` 只对被授予的 Agent 可见 | §5.3、§7 |
-| 持久化 | `ctx.storageDomain.open(defineDomain(...))` | 所有实体一张 domain，表见 §4 | §4.3 |
+| 持久化 | 不用宿主存储服务 | 插件自持 SQLite 记录库（`node:sqlite` 的 `DatabaseSync`）：每个实体一张表、一条记录一行，内存镜像供同步读；表见 §4 | §4.3、ADR 0043 |
 | HTTP 路由 | `ctx.webServer.register({ exact/prefix })` | Git webhook 路由；可选 IM 回调兜底 | §4.2、§4.1 |
 | 子代理 | `ctx.subagents` | Worker 可自行用子代理（继承其目录），插件不管 | §5.4 |
 | 审批 | `approval/request`；`PreToolDecision.ask` | Worker 默认不给 ask（无人值守，ask 会挂起）；IM 触发的 Session 仅在 IM 可答的场景使用 | §5.2 |
@@ -191,7 +192,7 @@ export interface ImAdapter {
 
 **未合并 PR 自动同步与版本门禁**（ADR 0019）：就绪轮询的 `viewPr` 额外报告 `behindBase`（GitHub compare `behind_by > 0`、GitLab MR `diverged_commits_count > 0`、Gitea pull `merge_base !== base.sha`，读取失败为 `null`）；落后的内部 PR 由合成事件 `pr_base_sync`（id 绑定 head 与 base commit）启动 PR 分支上的 work Run 合并最新 base，推送后平台重新跑 CI，冲突/CI 失败分别落入 `pr_conflict_detected` / `pr_check_failed` 流程；外部 PR 不改写分支、不启动 Run：就绪轮询对启用了 `reviewExternalPr` 工作区的打开外部 PR 检查冲突与落后，命中时经 CallIntent 账本在 PR 上发一条提示评论（按 `(PR, head)` 去重，base 前进不重复提示，草稿跳过，`superagent_external_pr_comment`）。`release/vX.Y.Z` 版本 PR 豁免。PR 一旦 merged 或 closed 即为终态：就绪轮询不再为它派发或启动任何合成修复工作（`pr_base_sync` / `pr_conflict_detected`），而改以终态修正 Ticket 并记日志；这道判定在派发前（确认读）、准入侧（事件自带状态 → `pr-not-open`）与 Run 启动前（`cancelled`，不建 worktree/Session）三处复核（Issue #219）。版本门禁（合并前版本检查、`pr_version_missing` 与 CI 的每次 PR 升版本要求）已移除（ADR 0032）；CI 的 `check-version.mjs` 在 `release/vX.Y.Z` 的 pull request 上按分支名中的目标版本校验 `package.json`/`package-lock.json`，其他 PR 只校验两者一致。
 
-**释放会话的已知缺口**（宿主调研 §9-1）：`AgentHandle.dispose()` 会「停循环、等退出、注销 agent、从 store 移除 session」。Run 的权威记录在插件自己的 storage domain 里，不依赖会话日志持久；会话日志在 dispose 之后是否仍可读由 E2 验证，不作为设计前提。
+**释放会话的已知缺口**（宿主调研 §9-1）：`AgentHandle.dispose()` 会「停循环、等退出、注销 agent、从 store 移除 session」。Run 的权威记录在插件自己的记录库里，不依赖会话日志持久；会话日志在 dispose 之后是否仍可读由 E2 验证，不作为设计前提。
 
 ---
 
@@ -218,7 +219,7 @@ export interface ImAdapter {
 | `Cursor` | `(workspaceId, source)` | 轮询游标、最后已处理事件时间 |
 | `InboundQueueItem` | `(platform, botId, key)` | `payload`, `state`（pending / dispatched / done / interrupted / dead） |
 
-`defineDomain` + `domainTable` 定义 schema（宿主调研 §4.3），打开后以 `(workspaceId, ...)` 分区查询。
+`src/host/store/` 就是「记录库（SQLite）+ 仓储读写」。记录 schema 在 `store/schema.ts`（zod）：18 张表每张都是 `key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL`，`key` 是上表的天然键（`ticketKey` / `epicKey` / `eventKey` / `worktreeKey` / `pollSnapshotKey` 与其余表的 id），`value` 是该记录的 JSON 文档——一条记录一行，所以一次更新只是一行 `INSERT … ON CONFLICT DO UPDATE`，不重写邻居。写路径先过 schema 校验、再写库、再更新内存镜像（写被库拒绝的记录也不会出现在镜像里）；开库时（`store/database.ts`）把每张表全量读入镜像并逐条校验，不匹配即报出表名与键拒绝启动。读全是镜像里的查表，取用方式与 §4.1 的天然键一致（复合键按 `workspaceId` 前缀，其余按 id）。布局用 `PRAGMA user_version`（`LAYOUT_VERSION = 1`）标记，版本不符或「有表无戳」直接拒绝开库、不提供迁移；`journal_mode = WAL`、`synchronous = FULL`，目录 `0700` / 文件 `0600`（ADR 0043）。
 
 ### 4.2 状态机
 
@@ -328,7 +329,7 @@ RunRunner：
 
 1. 加载所有 `WorkspaceBinding`。IM 对话的 Session 绑定持久化在 `im_conversations`，重启后按绑定恢复原 Session；遗留的 `dispatched` 入站消息若没有活跃 Session，回到 `pending`（重试次数用尽则 `dead`）。
 2. 重新拉起已启用 `BotBinding` 的 IM 长连接；为 `pending` 入站消息在其对话的 Session 中重放。
-3. 对 `running` 的 Run：检查旧 `sessionId` 是否仍活（`agents.get`），核对是否有在途写入及远端副作用（分支 head、PR、评论），不能确认则置 `interrupted` 并等人工；确认结束才开新 Run（需求 §7.2、AT-13）。计划内停止（保存配置导致插件重载，`interruptedBy: shutdown`）打断的 Run 在核对无未确认外部动作后自动重新排队，不算崩溃；崩溃恢复仍置 `needs_human`，可由操作员在面板重新排队，或经 Issue 评论/重新打开重新准入。**阶段 0 实测**：宿主被 `kill -9` 后重启，`state().running` 为 `false`（不可据此判完成），持久日志在读取时会补出 `tool/result (isError, outcome is unknown)` 与 `turn/end {kind:'interrupted'}`；插件应以此为 `interrupted` 证据，核对远端副作用后再决定是否开新 Run。
+3. 对 `running` 的 Run：检查旧 `sessionId` 是否仍活（`agents.get`），核对是否有在途写入及远端副作用（分支 head、PR、评论），不能确认则置 `interrupted` 并等人工；确认结束才开新 Run（需求 §7.2、AT-13）。计划内停止（进程退出或插件按需重载，`interruptedBy: shutdown`；保存配置已不再重载插件，见 ADR 0043）打断的 Run 在核对无未确认外部动作后自动重新排队，不算崩溃；崩溃恢复仍置 `needs_human`，可由操作员在面板重新排队，或经 Issue 评论/重新打开重新准入。**阶段 0 实测**：宿主被 `kill -9` 后重启，`state().running` 为 `false`（不可据此判完成），持久日志在读取时会补出 `tool/result (isError, outcome is unknown)` 与 `turn/end {kind:'interrupted'}`；插件应以此为 `interrupted` 证据，核对远端副作用后再决定是否开新 Run。
 4. `session-auto-resume` 默认关闭（宿主调研 §1.4），不能用它的自动续跑代替「核对后开新 Run」。
 5. `Cursor` 从持久存储恢复，重新拉取漏掉的事件。
 
@@ -343,7 +344,7 @@ RunRunner：
 - **身份与权限分离校验**：IM 用户/群（按工作区 Grant，平台稳定 ID：`senderStaffId` 或 `conversationId`）与 Git 事件来源各自校验；项目配置决定是否允许创建 Issue、执行开发、推送指定开发分支、创建 PR、发表审查意见（需求 §7.3）。
 - **不再做技术限制（2026-12-20）**：所有 Session 都以 `danger-full-access` 运行并使用完整工具集；`tools.restrict`、`tools/pre-execute` guard、`REVIEW_DENY`、`MAIN_DENY`、`agent-instructions` 替换、`superagent_push`/`superagent_create_pr` 的 base 分支拒绝全部删除。合并由人在流程上决定，不由代码阻止。
 - **插件工具按 Agent 注入（issue #185）**：`superagent_*` 不再经 `ctx.tools.register` 进入全局工具列表。`lib/tools/register.js` 的 `createAgentToolRegistry()` 保管 12 个工具定义，`registerTools(ctx, deps, registry)` 用 `ctx.tools.include(registry)` 把它纳入宿主 tools 服务；registry 的 `getAll(scope)`/`get(name, scope)` 只对「被授予的 Agent 对象」返回工具（无 scope 的视图返回全部，供 `include` 冲突检查）。Session 启动器 `createSessionLauncher({ agentTools })` 在 Agent `setup`（创建/恢复路径，Agent 发布前）以及取得 handle 后 `grant(agent)`；在本轮结束、`releaseAndDispose`/`disposeSession` 时 `revoke(agent)`，借用的宿主 idle Agent 归还时也会清掉授权；授权按 Agent 对象存在 WeakSet 里，Agent dispose 即随之消失。插件卸载时 `registerTools` 返回的 disposer 撤销 `include` 并清空工具定义，重载不会冲突。工具内部的调用方校验（`workspaceOfSession`、活跃 `sessions` 条目、`inboundKey` 匹配、Run 归属）保持不变。
-- **提示词是配置**：`Config.prompts = { worker, review, im }` 按任务用途（完成 Run 的工作、评审 PR、回答 IM 消息）覆盖内置说明文本，配置页可编辑，留空回退默认；`{repository}`、`{worktreePath}`、`{runId}`、`{replyTargetRef}` 等占位符由运行上下文的动态内容渲染。详见 ADR 0006、ADR 0016。
+- **提示词是配置**：`Config.prompts = { worker, review, im }` 按任务用途（完成 Run 的工作、评审 PR、回答 IM 消息）覆盖内置说明文本，配置页可编辑并写回插件自己的 `settings.json`（保存就地生效，ADR 0043），留空回退默认；`{repository}`、`{worktreePath}`、`{runId}`、`{replyTargetRef}` 等占位符由运行上下文的动态内容渲染。详见 ADR 0006、ADR 0016。
 - **沙箱**：处理 Run 的 Session（work / review / release 三种 purpose）在 `setup` 中显式写入 `sandbox/mode = danger-full-access` 并（可用时）`permissionPresets.set(session, 'danger-full-access')`，不依赖宿主 `defaultPreset` 自动生效；`approval/policy = never` 保持不变，避免无人值守时阻塞。
 - **凭据**：Bot ClientSecret 直接存 bot 配置（页面密码框），Git token 存 `tokenRef`（凭据引用名或直接令牌值，直接值在页面与 describe 响应中仅返回脱敏预览），都不进模型上下文、票据摘要、普通日志（需求 §7.3）；向平台发布内容前过滤私聊敏感细节。
 - **沙箱**：Worker 的 `workspaceRoot` 随 `workingDirectory.set` 变为 worktree；插件自定义工具（JS 在 Host 内运行）不在沙箱内，需要受限时通过 `ctx.subprocess`/`ctx.sandbox` 并传入 `sandboxPolicy.resolve()` 结果（宿主调研 §5.1）。
@@ -355,14 +356,17 @@ RunRunner：
 ```
 ~/.local/share/dsh-bundles/dsh-workspace-superagent/
 ├── package.json            # dsh.bundle.patch → ./cordis.patch.yml；name @yakumioto/dsh-workspace-superagent
-├── cordis.patch.yml        # 插入 Host 行 { id, name, config }
+├── cordis.patch.yml        # 插入 Host 行 { id, name, config }；config 不被插件读取（配置在 settings.json）
 ├── locale/en.json          # meta.title/description/detail
 ├── icon.svg
 ├── src/
-│   ├── index.ts            # apply(ctx, config)：装配、注入、清理
-│   ├── config.ts           # Config schema（§9 未定参数）
-│   ├── store/
-│   │   ├── spec.ts         # defineDomain + domainTable
+│   ├── index.ts            # apply(ctx)：装配、注入、清理（不接收 config）
+│   ├── config.ts           # Config schema（§9 未定参数），同时校验 settings.json
+│   ├── store/              # 记录库（SQLite）+ 仓储读写（现落在 src/host/store/）
+│   │   ├── paths.ts        # settings.json / superagent.db 的唯一出处
+│   │   ├── settings.ts     # 配置读写（临时文件 + fsync + rename）
+│   │   ├── database.ts     # 开库、布局版本校验、内存镜像
+│   │   ├── schema.ts       # 记录 schema（zod），写与开库两侧校验
 │   │   └── repo.ts         # 实体读写、锁表
 │   ├── im/
 │   │   ├── types.ts        # ImAdapter / InboundMessage / ImReplyTarget
@@ -399,7 +403,7 @@ RunRunner：
 | 参数 | 建议默认 | 说明 |
 |---|---|---|
 | 首个 IM 平台 | 钉钉（用户指定优先） | 用 Stream 模式，不需公网地址 |
-| 持久化 | `storageDomain`（`defineDomain`） | 本地 JSON 落盘；不塞 Session 日志 |
+| 持久化 | `<Harness home>/storages/workspace_superagent/` 下的两个文件 | `superagent.db`（SQLite 记录库，18 张表一记录一行，WAL + `synchronous=FULL`）与 `settings.json`（配置，原子写）；目录 0700 / 文件 0600；不塞 Session 日志（ADR 0043） |
 | 事件接入 | Webhook 为主 + 低频轮询补查 | GitHub/GitLab webhook 验签；Gitea 无 forge 扩展点，直连 API + 轮询 |
 | 最大并发 / Workspace | 2 | 验收需至少两个并发写入名额 |
 | 重试上限 | 3 | 到顶置 `needs_human` |
@@ -414,7 +418,7 @@ RunRunner：
 
 ### 阶段 0 · 宿主实验（需求 §8 阶段 1，对应宿主调研 §10）
 
-> **状态（2026-12-19）**：**E1–E4 全部通过**（E4 含真实钉钉 Stream 验证）；E2 补充验证了重启后可见性、`agents.resume` 恢复与 `storageDomain` 持久化（resume 必须在 setup 里重挂预设，否则工具表为空）；E4 宿主侧路由/鉴权/去重通过，`dingtalk-stream@2.1.6-beta.1` 的 CALLBACK 显式 ACK / 帧 `headers.messageId` 去重 / EVENT 自动 ACK / 最小适配器原型（ACK 先于处理、replyTarget 发送、过期回退）已离线验证；`connect()` 在凭据被拒时不抛错而静默 `connected=false`，适配器必须检查连接状态。**真实钉钉 Stream 已实测通过**（凭据换取 token、网关握手、收到真实机器人单聊消息、立即 ACK、用 `sessionWebhook` 异步回文本 HTTP 200）；实测发现网关不下发 SDK 期望的 `REGISTERED` 帧，`client.registered` 恒为 false，适配器应以 `connected` + 实际消息判定就绪。未覆盖：真实重投时序、过期后主动发送 API、多实例投递语义。证据与原始数据见 `docs/research/stage0-host-experiments.md`（其中 24 项通过标准当时由 `verify.mjs` 逐条断言；probe 脚本已从版本库移除，见 ADR 0042）。
+> **状态（2026-12-19）**：**E1–E4 全部通过**（E4 含真实钉钉 Stream 验证）；E2 补充验证了重启后可见性、`agents.resume` 恢复与 `storageDomain` 持久化（resume 必须在 setup 里重挂预设，否则工具表为空）；E4 宿主侧路由/鉴权/去重通过，`dingtalk-stream@2.1.6-beta.1` 的 CALLBACK 显式 ACK / 帧 `headers.messageId` 去重 / EVENT 自动 ACK / 最小适配器原型（ACK 先于处理、replyTarget 发送、过期回退）已离线验证；`connect()` 在凭据被拒时不抛错而静默 `connected=false`，适配器必须检查连接状态。**真实钉钉 Stream 已实测通过**（凭据换取 token、网关握手、收到真实机器人单聊消息、立即 ACK、用 `sessionWebhook` 异步回文本 HTTP 200）；实测发现网关不下发 SDK 期望的 `REGISTERED` 帧，`client.registered` 恒为 false，适配器应以 `connected` + 实际消息判定就绪。未覆盖：真实重投时序、过期后主动发送 API、多实例投递语义。证据与原始数据见 `docs/research/stage0-host-experiments.md`（其中 24 项通过标准当时由 `verify.mjs` 逐条断言；probe 脚本已从版本库移除，见 ADR 0042）。**Update（2026-12-31）**：本条记录的 `storageDomain` 持久化是当时的宿主 storage 单元，该实现已被 ADR 0043 取代——业务记录改由插件自己的 SQLite 记录库承载（§1.3、§4.1），E2 关于「重启后可见性」与 `agents.resume` 的结论不受影响。
 
 | 实验 | 验证什么 | 通过标准 |
 |---|---|---|
@@ -438,7 +442,7 @@ RunRunner：
 > - 来源判定：已确认的 `superagent_create_pr` CallIntent 回执，**或** PR `headRef` 等于本工作区某个 work Run 的 `branch`（Worker 直接用 `gh pr create` 开 PR 的情形），使 PR Ticket `source.kind='run'`；事件先到、回执未落时标 `provenance-unknown` 挂起而不误开审查；回执到达后归并同一 Ticket；正文 Issue 引用只建上下文链接。
 > - 事件：delivery 重放为 duplicate；ISO 时间戳按同类比较，旧提交的 CI 失败与同 head 的 synchronize 被识别为过时；自身评论按 CallIntent `commentId` 抑制。
 > - 锁与并发：Ticket/分支锁覆盖 `queued`+`running`，`maxConcurrency` 改为排队而非拒绝（观测到 2 并发）；Run 结束时该 Ticket 的挂起事件合并为下一轮 Run。
-> - 重启：`running` Run 置 `interrupted`（Ticket `needs_human`），未确认的 PR 创建 intent 先查平台（确认则关联，否则 `unknown`）；未投递 IM 消息重启后重放；`queued` Run 继续排队。计划内插件停止（配置保存重载）打断了 Run 时记为 `interruptedBy: shutdown`，下次启动核对无未确认外部动作后自动重新排队；`needs_human` Ticket 可在面板重新排队（操作员核对副作用后），Issue 的评论或重新打开也会重新准入。
+> - 重启：`running` Run 置 `interrupted`（Ticket `needs_human`），未确认的 PR 创建 intent 先查平台（确认则关联，否则 `unknown`）；未投递 IM 消息重启后重放；`queued` Run 继续排队。计划内插件停止（配置保存重载）打断了 Run 时记为 `interruptedBy: shutdown`，下次启动核对无未确认外部动作后自动重新排队；`needs_human` Ticket 可在面板重新排队（操作员核对副作用后），Issue 的评论或重新打开也会重新准入。**Update（2026-12-31）**：当时「保存配置导致插件重载」的路径已不存在——配置改由插件自己写 `settings.json` 并就地生效，不再重载插件、不再打断 Run（ADR 0043）；`interruptedBy: shutdown` 仍保留给进程退出等计划内停止。
 > - 失败上限：`failed` 与非 `waiting` 的 `unverified` 计入 `retryLimit`，到限置 `needs_human`；`waiting` 报告不耗重试。
 > - 目录回收（ADR 0018）：生命周期结束后，在无在途 Run、无活 Session 指向该目录、`git status` 干净、无其他开放票据依赖时用 `git worktree remove`（不用 `--force`，先 `git worktree prune`）回收；未合并关闭、失败超过保留期、释放后的 base 快照、目录缺失的记录都会被回收；脏目录和活 Session 保留现场并记原因。
 > 未覆盖：真实 GitHub API；真实钉钉网关（阶段 0 已验）；多实例并发。
@@ -465,7 +469,7 @@ GitHub、GitLab、Gitea 分别跑核心场景，记录版本、通过项、限�
 
 ## 11. 与需求的差异与开放问题
 
-1. **`dispose()` 后会话日志**（E2 已验）：`dispose()` 后 Agent 与 Session 都从 `agents`/`sessions` 移除，但持久日志仍可经 `sessionController.events/state` 读到（E2 观测到 39 条记录）；重启后同样可读（`source:'prepared'`），且重启不会自动恢复任何 Agent（`agents.list()=0`）。可读不等于应当依赖：Run 的权威证据仍由插件 storage domain 自存（`CallIntent`、`tool/call`/`tool/result` 摘要、报告）。另：自行 `agents.resume({resumeSessionId})` 时**必须在 setup 里重新 mount 预设**，否则模型请求工具表为空；或改用 `sessionController.resolveAgent(id)`。
+1. **`dispose()` 后会话日志**（E2 已验）：`dispose()` 后 Agent 与 Session 都从 `agents`/`sessions` 移除，但持久日志仍可经 `sessionController.events/state` 读到（E2 观测到 39 条记录）；重启后同样可读（`source:'prepared'`），且重启不会自动恢复任何 Agent（`agents.list()=0`）。可读不等于应当依赖：Run 的权威证据仍由插件自己的记录库自存（`CallIntent`、`tool/call`/`tool/result` 摘要、报告）。另：自行 `agents.resume({resumeSessionId})` 时**必须在 setup 里重新 mount 预设**，否则模型请求工具表为空；或改用 `sessionController.resolveAgent(id)`。
 2. **无公开「释放 Session」**：只能自建 handle（§3）；若未来 Remote 暴露释放接口再切换。
 3. **工具限制边界**（E3 已验）：`tools.restrict({deny:['bash']})` 在该 Agent 的下一次模型请求生效（32 个工具、不含 `bash`），不影响其它 Session；不追溯已发出的请求。另：`turn/end.reason=completed` 不代表业务成功（deny 或只读拒绝后仍是 `completed`），`ask` 在无本地应答者时使 `state().pendingInput=['approval']`、`wait()` 返回 `input-required`；只读沙箱会提示可 `sandbox_permissions` 提权，所以「只读审查不能写」必须同时去掉写工具。详见阶段 0 报告。
 4. **Gitea 事件能力**：webhook 支持范围（Issue/PR/评论/CI）与幂等键需在实现时逐项核对；CI 能力缺失时明确标为未验证，不能当通过（需求 §8）。

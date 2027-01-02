@@ -57,7 +57,6 @@ export interface AdminReadOptions {
 export interface AdminDescribeView {
   config: RawConfig
   revision: string
-  writable: boolean
   options: AdminReadOptions
   credentials: CredentialViews
   status: AdminStatusView
@@ -71,8 +70,6 @@ export interface ReadViewDeps {
   config: unknown
   /** The raw config the profile holds. */
   rawOf: () => unknown
-  /** Whether configuration can be saved here. */
-  isWritable: () => boolean
   /** The whole option bag, read at call time. */
   options: AdminOptions
   /** The current service, or undefined before it starts. */
@@ -95,7 +92,7 @@ export interface ReadViews {
 
 /** Build the read-only operations of the operator RPC. */
 export function createReadViews(deps: ReadViewDeps): ReadViews {
-  const { config, rawOf, isWritable, options, serviceOf, updateStatus } = deps
+  const { config, rawOf, options, serviceOf, updateStatus } = deps
 
   async function readOptions(): Promise<AdminReadOptions> {
     let workspaces: AdminWorkspaceOption[] = []
@@ -169,7 +166,6 @@ export function createReadViews(deps: ReadViewDeps): ReadViews {
     return {
       config: configForPage(views),
       revision: typeof options.revision === 'function' ? options.revision() : (options.revision ?? revisionOf(raw)),
-      writable: isWritable(),
       options: await readOptions(),
       credentials: credentialsFor(views),
       status: adminStatus(serviceOf()),
@@ -180,13 +176,11 @@ export function createReadViews(deps: ReadViewDeps): ReadViews {
 
   /** The config the page edits, without obsolete timeout/prompt keys. */
   function configForPage(views: Map<string, TokenRefView>): RawConfig {
-    // The resolved config holds volatile fields as references, which do not
-    // serialize: read their current values out before copying. The JSON round
-    // trip is what detaches those references from the live config; a shallow
-    // copy would keep the very references that cannot be serialized. It parses
-    // back to the object `snapshot()` serialized, which is a `RawConfig`.
+    // `snapshot()` is already detached from the live config, so the page can
+    // rewrite rows (masking a token, projecting a policy into one) without
+    // changing what the plugin runs with.
     const runtime = createRuntimeConfig(isObject(config) ? config : {})
-    const copy: RawConfig = JSON.parse(JSON.stringify(runtime.snapshot()))
+    const copy = runtime.snapshot() as RawConfig
     dropTopLevelTimeouts(copy)
     if (isObject(copy.prompts)) copy.prompts = cleanPromptOverrides(copy.prompts)
     const storedPolicy = currentWorkspacePolicy(copy)
@@ -197,12 +191,12 @@ export function createReadViews(deps: ReadViewDeps): ReadViews {
           const view = views.get(row.tokenRef)
           if (view !== undefined) row.tokenRef = view.display
         }
-        // The form reads a workspace's runtime fields off its row, but the
-        // schema only admits them in the root `workspacePolicy` map (a volatile
-        // field cannot sit inside an array). Present each workspace's resolved
-        // policy in its row — where the form edits it — and leave the map out of
-        // this view so there is exactly one place the page reads a value from.
-        // `normalizeDraft` projects them back into the map on save.
+        // The form reads a workspace's runtime fields off its row, but a save
+        // records them in the root `workspacePolicy` map. Present each
+        // workspace's resolved policy in its row — where the form edits it — and
+        // leave the map out of this view so there is exactly one place the page
+        // reads a value from. `normalizeDraft` projects them back into the map
+        // on save.
         const path = typeof row.workspacePath === 'string' ? row.workspacePath : ''
         Object.assign(row, pageWorkspacePolicy(row, storedPolicy[path.trim()]))
       }

@@ -1,7 +1,9 @@
-# Host row for the workspace superagent plugin. The operator profile overrides
-# `config` with the real workspace / bot bindings.
+# Host row for the workspace superagent plugin.
+#
+# The row carries no configuration: the plugin owns its own
+# `<Harness home>/storages/workspace_superagent/settings.json` and writes it from
+# the configuration page (ADR 0043), so nothing here describes a workspace, a bot
+# or a credential.
 - insert:
     - id: workspace-superagent
       name: '@yakumioto/dsh-workspace-superagent'
-      config:
-        workspaces: []

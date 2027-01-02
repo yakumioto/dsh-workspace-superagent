@@ -1,18 +1,18 @@
 // The stored-record vocabulary the host's domain modules speak.
 //
 // Every alias below is derived from the single zod schema in
-// `../store/domain.ts`, so a record has exactly one definition: changing a
+// `../store/schema.ts`, so a record has exactly one definition: changing a
 // field is a schema change and these types follow it. Deriving instead of
-// restating keeps a module's types from drifting away from what the storage
-// domain actually persists.
+// restating keeps a module's types from drifting away from what the record
+// store actually persists.
 //
 // This module is types only: it imports nothing at runtime, so a module that
 // needs a shape without needing the schema's code can still import it here.
 
 import type { z } from 'zod'
-import type { superagentDomain } from '../store/domain.ts'
+import type { recordSchema } from '../store/schema.ts'
 
-type Tables = typeof superagentDomain.tables
+type Tables = typeof recordSchema.tables
 
 export type Binding = z.infer<Tables['bindings']['valueSchema']>
 export type BotBinding = z.infer<Tables['bots']['valueSchema']>

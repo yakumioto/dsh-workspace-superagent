@@ -16,7 +16,10 @@ import type { IlinkQrLogin } from './host/im/ilink-qr.ts'
 import type { AgentToolRegistry } from './host/tools/register.ts'
 import type { ImAdapter } from './host/im/types.ts'
 import { createService } from './host/core/service.ts'
-import { createRuntimeConfig } from './host/core/runtime-config.ts'
+import { classifyConfigChange, createRuntimeConfig } from './host/core/runtime-config.ts'
+import { openDatabase } from './host/store/database.ts'
+import { openSettings } from './host/store/settings.ts'
+import { storageLayout } from './host/store/paths.ts'
 import { createDingtalkAdapter } from './host/im/dingtalk.ts'
 import { createIlinkAdapter } from './host/im/ilink.ts'
 import { createIlinkQrLogin } from './host/im/ilink-qr.ts'
@@ -29,7 +32,25 @@ import { ADMIN_CHANNEL, createAdmin, createAdminRpc, registerAdminChannel, revis
 import type { AdminCredentialInfo, AdminUpdaterPort } from './host/admin.ts'
 import { PACKAGE_NAME, createPluginUpdater, defaultDshCommand, parseSource, profileSource } from './host/update.ts'
 import { appendFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 function requireAppend(path: string, text: string): void { appendFileSync(path, `[${new Date().toISOString()}] ${text}\n`) }
+
+/**
+ * The Harness home this plugin keeps its storage under.
+ *
+ * The host's own profile layer names it (`profileContext.home`), which is the
+ * only value that is right for a profile started with a non-default home. A
+ * Context that does not expose one (a test, an embedded host) falls back to the
+ * `DSH_HOME` convention, then to `~/.dsh`, which is what the host itself does.
+ */
+function harnessHomeOf(ctx: PluginContext): string {
+  const home = typeof ctx.get === 'function' ? ctx.get('profileContext')?.home : undefined
+  if (typeof home === 'string' && home !== '') return home
+  const fromEnvironment = process.env.DSH_HOME
+  if (typeof fromEnvironment === 'string' && fromEnvironment !== '') return fromEnvironment
+  return join(homedir(), '.dsh')
+}
 
 /** A thrown value's stack when it has one, else its text (a log line's detail). */
 function stackText(error: unknown): string {
@@ -50,10 +71,17 @@ export const name = 'workspace-superagent'
 export const inject = [
   // webServer is not used for any route of our own, but connection.rpc
   // registration reads it from the owning Context to mount the admin channel.
-  'webServer', 'sessionController', 'agents', 'storageDomain', 'workingDirectory', 'tools', 'agentPresets', 'workspaceRegistry',
+  'webServer', 'sessionController', 'agents', 'workingDirectory', 'tools', 'agentPresets', 'workspaceRegistry',
 ]
 
-export function apply(ctx: PluginContext, config: unknown): void {
+/**
+ * Apply the plugin to a Context.
+ *
+ * The Harness row the plugin is installed through carries no configuration: the
+ * plugin reads its own `settings.json` (see `host/store/paths.ts`), so this
+ * function takes no config argument and a row config is never consulted.
+ */
+export function apply(ctx: PluginContext): void {
   const logText = (message: string): void => {
     const line = `[workspace-superagent] ${message}`
     try { ctx.logger?.info?.(line) } catch {}
@@ -70,10 +98,48 @@ export function apply(ctx: PluginContext, config: unknown): void {
   let ilinkQr: IlinkQrLogin | undefined
   let disposed = false
 
-  // Read through the live view: a volatile field arrives as a reference the
-  // Loader commits in place, so nothing here may snapshot its value.
-  const liveConfig = (config ?? {}) as RuntimeConfigInput
+  /**
+   * The plugin's own storage, under the Harness home: `settings.json` holds the
+   * operator's configuration and `superagent.db` the business records. Both are
+   * this plugin's, so a save is applied in place and never restarts anything.
+   *
+   * The settings object is created before the service because the service reads
+   * the live configuration it exposes; `load()` seeds it from disk.
+   */
+  const layout = storageLayout(harnessHomeOf(ctx))
+  const settings = openSettings(layout.settings)
+  let liveConfig: RuntimeConfigInput
+  try {
+    liveConfig = settings.load()
+  } catch (error) {
+    // A settings file the schema refuses must not silently become "no
+    // workspaces": the operator has to see which field is wrong.
+    log(`cannot start: ${errorText(error)}`)
+    throw error
+  }
   const runtime = createRuntimeConfig(liveConfig)
+
+  /**
+   * Apply one saved configuration in place. The settings file is written first
+   * (a refused write leaves the running configuration untouched), then the
+   * service is told what the change costs: a retune re-arms timers and policies,
+   * a rebind re-derives the workspaces, their bots and their adapters.
+   *
+   * Once the file is written the save has happened: its answer must not turn
+   * into a failure because the in-place apply came up against something (a Host
+   * service refusing a workspace). The file is what the next start reads, so a
+   * failed apply is logged for the operator instead of being reported as a
+   * refused save that would contradict the file now holding the new document.
+   */
+  const applySavedConfig = async (previous: unknown): Promise<void> => {
+    const next = settings.live
+    if (service === undefined) return
+    try {
+      await service.applyRuntimeConfig(classifyConfigChange(previous, next) === 'rebind' ? 'rebind' : 'retune')
+    } catch (error) {
+      log(`the saved configuration was written but could not be applied in place: ${redact(errorText(error))}`)
+    }
+  }
 
   /**
    * The live service, for the two adapters that are built before it exists.
@@ -105,7 +171,12 @@ export function apply(ctx: PluginContext, config: unknown): void {
     // the turn it runs; a GUI Session never is (the registry is included but
     // lists its tools only for granted Agent objects).
     const agentTools: AgentToolRegistry = createAgentToolRegistry()
-    service = await createService({ ctx, config: liveConfig, log, adapters, agentTools })
+    service = await createService({
+      ctx, config: liveConfig, log, adapters, agentTools,
+      // Opening the store is the entry point's job: only it knows the Harness
+      // home, and the store must exist before the service reads a record.
+      openStore: () => openDatabase({ path: layout.database }),
+    })
     if (disposed) return
 
     // Tool surface: IM-message tools + Worker tools.
@@ -163,8 +234,8 @@ export function apply(ctx: PluginContext, config: unknown): void {
         dshHome: profile.home,
         dshCommand: defaultDshCommand(),
         ghCommand,
-        // A getter: the registry is volatile, so a saved change applies to the
-        // next metadata read without a reload.
+        // A getter: the registry is read at each metadata read, so a saved
+        // change applies to the next check without a reload.
         registry: () => runtime.updateRegistry(),
         run: createCommandRunner(ctx, profileDir),
         isBusy: () => service?.isBusy() === true,
@@ -197,25 +268,19 @@ export function apply(ctx: PluginContext, config: unknown): void {
 
     // Authenticated operator RPC: the configuration page reads the effective
     // config, the registered workspaces and credential presence, and saves a
-    // complete config through the Host's config editor. Optional so profiles
-    // without a Web connection still load the plugin.
+    // complete config by writing this plugin's own settings file. Optional so a
+    // profile without a Web connection still loads the plugin.
     if (typeof ctx.inject === 'function') {
       const admin = createAdmin({
-        config: config ?? {},
-        rawConfig: () => ctx.fiber?.entry?.options?.config ?? config ?? {},
-        revision: () => revisionOf(ctx.fiber?.entry?.options?.config ?? config ?? {}),
-        isWritable: () => {
-          const editor = ctx.get('configEditor')
-          return editor !== undefined && ctx.fiber?.entry !== undefined
-        },
+        config: settings.live,
+        rawConfig: () => settings.live,
+        revision: () => revisionOf(settings.live),
         service: () => service,
         saveConfig: async (change) => {
-          const editor = ctx.get('configEditor')
-          const entry = ctx.fiber?.entry
-          if (editor === undefined || entry === undefined) {
-            throw new Error('Configuration cannot be saved in this profile')
-          }
-          await editor.edit(entry, current => change(current))
+          const previous = structuredClone(settings.live)
+          const next = change(structuredClone(settings.live))
+          settings.save(next as Record<string, unknown>)
+          await applySavedConfig(previous)
         },
         workspaces: () => registeredWorkspaces(ctx.workspaceRegistry),
         presets: async () => {

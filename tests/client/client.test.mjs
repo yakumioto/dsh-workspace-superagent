@@ -2941,9 +2941,9 @@ test('Epic and sub state labels exist in both languages', () => {
   assert.equal(en['epic.state.awaiting_review'], 'Awaiting review')
 })
 
-// --- A save says whether it took effect in place (#218) ---
+// --- A save says it took effect in place (#218) ---
 
-async function saveAndReadNotice(applied) {
+async function saveAndReadNotice() {
   const react = makeReact()
   const mod = makeModule(react)
   const state = {
@@ -2959,7 +2959,7 @@ async function saveAndReadNotice(applied) {
     if (endpoint === 'describe') return { ok: true, value: state }
     if (endpoint === 'save') {
       state.revision = `rev-${(payload?.config?.pollIntervalMs ?? 0) + 2}`
-      return { ok: true, value: { saved: true, applied } }
+      return { ok: true, value: { saved: true } }
     }
     return { ok: true, value: {} }
   })
@@ -2978,17 +2978,11 @@ async function saveAndReadNotice(applied) {
     .filter(text => text.includes('save.saved'))
 }
 
-test('a save that applies in place reports it took effect immediately, not a restart', async () => {
-  const notices = await saveAndReadNotice('runtime')
-  assert.ok(notices.length > 0, 'a notice is shown')
-  assert.ok(notices.some(text => text === 'save.savedLive'), `live notice expected, got ${JSON.stringify(notices)}`)
-  assert.equal(notices.some(text => text === 'save.saved'), false, 'no restart notice')
-})
-
-test('a save that reloads the plugin keeps the restart notice', async () => {
-  const notices = await saveAndReadNotice('reload')
-  assert.ok(notices.some(text => text === 'save.saved'), `restart notice expected, got ${JSON.stringify(notices)}`)
-  assert.equal(notices.some(text => text === 'save.savedLive'), false, 'no immediate notice')
+test('a completed save shows the one notice that applies in place', async () => {
+  // A save writes this plugin's own settings file, so there is no second
+  // outcome to report: no restart to wait for, no distinguishing notice.
+  const notices = await saveAndReadNotice()
+  assert.deepEqual(notices, ['save.saved'])
 })
 
 test('the save bar does not promise a restart before the save', async () => {
@@ -3014,26 +3008,31 @@ test('the save bar does not promise a restart before the save', async () => {
   assert.equal(button(tree, 'save.save').props.disabled, false)
 })
 
-test('the runtime-settings copy exists in both languages and names the immediate fields', () => {
+test('the save copy names the immediate effect and promises no restart, in both languages', () => {
   const react = makeReact()
   const mod = makeModule(react)
   const ctx = makeCtx(async () => ({ ok: true, value: {} }))
   mod.apply(ctx)
   const { zh, en } = ctx.locale.dicts[0].dict
   for (const dict of [zh, en]) {
-    assert.equal(typeof dict['save.savedLive'], 'string')
     assert.equal(typeof dict['save.saved'], 'string')
-    assert.notEqual(dict['save.savedLive'], dict['save.saved'], 'the two outcomes read differently')
-    // The hint names the immediate runtime fields and the restart, instead of
-    // claiming a restart is certain.
-    assert.match(dict['general.pathHint'], /concurrency|并发/)
-    assert.match(dict['general.pathHint'], /restart|重启/)
-    assert.match(dict['save.dirty'], /restart|重启/)
+    // There is no second outcome any more: a save never restarts the plugin, so
+    // the copy that described a restart is gone rather than reworded.
+    assert.equal(dict['save.savedLive'], undefined)
   }
-  assert.match(zh['save.savedLive'], /立即生效/)
-  assert.match(en['save.savedLive'], /immediately/)
-  assert.match(en['save.saved'], /restart/)
-  assert.match(zh['save.saved'], /重启/)
+  // The hint still names the runtime fields, and now says a save of either half
+  // applies without interrupting anything.
+  for (const dict of [zh, en]) {
+    assert.match(dict['general.pathHint'], /concurrency|并发/)
+  }
+  assert.match(zh['save.saved'], /立即生效/)
+  assert.match(en['save.saved'], /immediately/)
+  assert.match(zh['save.dirty'], /立即生效/)
+  assert.match(en['save.dirty'], /immediately/)
+  assert.match(zh['save.dirty'], /不会重启/)
+  assert.match(en['save.dirty'], /never restart/)
+  assert.match(zh['general.pathHint'], /不会重启/)
+  assert.match(en['general.pathHint'], /not interrupted/)
   // Saving itself is no longer described as a restart.
   assert.doesNotMatch(zh['save.saving'], /重启/)
   assert.doesNotMatch(en['save.saving'], /restart/i)

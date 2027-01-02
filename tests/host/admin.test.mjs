@@ -22,7 +22,6 @@ function makeAdmin(overrides = {}) {
   const admin = createAdmin({
     config,
     revision: () => revisionOf(config),
-    isWritable: () => true,
     service: () => ({
       status: () => ({ bots: [], activeRuns: 1, queuedRuns: 2 }),
       repo: {
@@ -51,7 +50,6 @@ test('admin describe returns the effective config, revision, options and credent
   assert.equal(result.ok, true)
   assert.equal(result.value.config.workspaces.length, 1)
   assert.equal(result.value.revision, revisionOf(baseConfig))
-  assert.equal(result.value.writable, true)
   assert.deepEqual(result.value.options.workspaces.map(item => item.id), ['w1'])
   assert.deepEqual(result.value.options.presets.map(item => item.id), ['standard'])
   assert.deepEqual(result.value.credentials, {})
@@ -140,10 +138,12 @@ test('admin save refuses a stale revision as a conflict', async () => {
   assert.equal(committed, 0)
 })
 
-test('admin save reports a read-only profile without writing', async () => {
-  const { admin, saves } = makeAdmin({ isWritable: () => false })
+test('admin save refuses when this surface has no writable configuration at all', async () => {
+  // A surface wired without `saveConfig` is the only remaining way to be
+  // read-only: a page-hosted plugin owns its settings file, so "the profile pins
+  // a higher layer" no longer describes anything.
+  const { admin, saves } = makeAdmin({ saveConfig: undefined })
   const described = await admin.handle('describe', {})
-  assert.equal(described.value.writable, false)
   const result = await admin.handle('save', { revision: described.value.revision, config: described.value.config })
   assert.equal(result.ok, false)
   assert.equal(result.error.code, 'superagent/not-writable')
@@ -272,7 +272,6 @@ test('admin describe returns the configured workspace Session timeout', async ()
   const admin = createAdmin({
     config: configured,
     revision: () => revisionOf(configured),
-    isWritable: () => true,
     service: () => undefined,
     workspaces: () => [],
     presets: async () => [],
@@ -325,7 +324,6 @@ test('direct platform tokens are masked in describe and preserved or replaced on
   const make = () => createAdmin({
     config: stored,
     revision: () => revisionOf(stored),
-    isWritable: () => true,
     service: () => undefined,
     saveConfig: async (change) => { stored = change(stored) },
     workspaces: () => [],
@@ -392,7 +390,6 @@ test('a direct token without a known shape is fully masked in describe', async (
   const admin = createAdmin({
     config,
     revision: () => revisionOf(config),
-    isWritable: () => true,
     service: () => undefined,
     workspaces: () => [],
     presets: async () => [],
@@ -415,7 +412,6 @@ test('an unresolved credential reference stays visible and unconfigured', async 
   const admin = createAdmin({
     config,
     revision: () => revisionOf(config),
-    isWritable: () => true,
     service: () => undefined,
     workspaces: () => [],
     presets: async () => [],
@@ -984,7 +980,6 @@ test('admin describe returns approveExternalIssues and maxAwaitingApproval as co
   const admin = createAdmin({
     config: configured,
     revision: () => revisionOf(configured),
-    isWritable: () => true,
     service: () => undefined,
     workspaces: () => [],
     presets: async () => [],
@@ -1274,11 +1269,13 @@ test('a save that only retunes a runtime field writes workspacePolicy, clears th
   })
   assert.equal(result.ok, true)
   assert.equal(result.value.saved, true)
-  assert.equal(result.value.applied, 'runtime')
+  // A save reports only that the draft is persisted and in effect: there is no
+  // restart to report, whatever the change costs.
+  assert.equal(Object.hasOwn(result.value, 'applied'), false)
   const next = saved()
   assert.equal(next.workspacePolicy['/tmp/w1'].maxConcurrency, 7)
   assert.equal(Object.hasOwn(next.workspaces[0], 'maxConcurrency'), false)
-  // The row is untouched, which is what makes the save reload-free.
+  // The row is untouched, so the save only rewrites the policy map.
   assert.deepEqual(next.workspaces, migratedConfig.workspaces)
 })
 
@@ -1305,9 +1302,9 @@ test('a legacy row keeps its runtime value through the page and through a save t
     },
   })
   assert.equal(result.ok, true)
-  // Moving the fields out of the row rewrites the row, and the Loader reloads on
-  // any non-volatile difference: the one-time migration save is a reload.
-  assert.equal(result.value.applied, 'reload')
+  // Moving the fields out of the row rewrites the row. Nothing reloads either
+  // way: the reply says the draft is saved and in effect.
+  assert.equal(Object.hasOwn(result.value, 'applied'), false)
   const next = saved()
   assert.equal(next.workspacePolicy['/tmp/w1'].maxConcurrency, 5)
   assert.equal(next.workspacePolicy['/tmp/w1'].sessionTimeoutMs, 7200000)
@@ -1325,11 +1322,11 @@ test('a legacy row keeps its runtime value through the page and through a save t
     },
   })
   assert.equal(again.ok, true)
-  assert.equal(again.value.applied, 'runtime')
+  assert.equal(Object.hasOwn(again.value, 'applied'), false)
   assert.equal(second.saved().workspacePolicy['/tmp/w1'].maxConcurrency, 5)
 })
 
-test('changing a binding field reports a reload; a default runtime value is not written', async () => {
+test('changing a binding field saves in place; a default runtime value is not written', async () => {
   const { admin, saved } = policyAdmin(structuredClone(migratedConfig))
   const described = await admin.handle('describe', {})
   const result = await admin.handle('save', {
@@ -1340,7 +1337,7 @@ test('changing a binding field reports a reload; a default runtime value is not 
     },
   })
   assert.equal(result.ok, true)
-  assert.equal(result.value.applied, 'reload')
+  assert.equal(Object.hasOwn(result.value, 'applied'), false)
   assert.equal(saved().workspaces[0].repository, 'o/r2')
 
   // Setting every runtime field back to its default leaves no policy entry at
@@ -1388,7 +1385,7 @@ test('changing a binding field reports a reload; a default runtime value is not 
       }],
     },
   })
-  assert.equal(explicitSave.value.applied, 'runtime')
+  assert.equal(Object.hasOwn(explicitSave.value, 'applied'), false)
   const entry = explicit.saved().workspacePolicy['/tmp/w1']
   assert.equal(entry.release, false)
   assert.equal(entry.maxAwaitingApproval, 0)
@@ -1414,7 +1411,7 @@ test('the workspace model round-trips through workspacePolicy and a partial pair
     },
   })
   assert.equal(result.ok, true)
-  assert.equal(result.value.applied, 'runtime')
+  assert.equal(Object.hasOwn(result.value, 'applied'), false)
   assert.deepEqual(saved().workspacePolicy['/tmp/w1'].model, { provider: 'p', model: 'm', reasoningEffort: 'high' })
   assert.equal(Object.hasOwn(saved().workspaces[0], 'model'), false)
 
@@ -1470,8 +1467,8 @@ test('a migrated config survives the round trip through the page form without lo
     config: { pollIntervalMs: page.pollIntervalMs, workspaces: [echoed] },
   })
   assert.equal(result.ok, true)
-  // The row is echoed unchanged, so only the volatile map is rewritten.
-  assert.equal(result.value.applied, 'runtime')
+  // The row is echoed unchanged, so only the policy map is rewritten.
+  assert.equal(Object.hasOwn(result.value, 'applied'), false)
   assert.equal(saved().workspacePolicy['/tmp/w1'].maxConcurrency, 5)
   assert.equal(Object.hasOwn(saved().workspaces[0], 'maxConcurrency'), false)
 })

@@ -7,7 +7,7 @@
 // `tick` again instead of replaying anything (ADR 0036 §2, §7).
 
 import { newId, shortHash } from '../util/ids.ts'
-import { epicKey, ticketKey } from '../store/domain.ts'
+import { epicKey, ticketKey } from '../store/schema.ts'
 import { isReadyForMerge } from './readiness.ts'
 import { errorText } from './session-host.ts'
 import type { Binding, CallIntent, Epic, Run, Ticket } from './records.ts'

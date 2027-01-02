@@ -77,7 +77,6 @@ export interface ServiceState {
   pollTimer: TimerHandle | null
   reclaimTimer: TimerHandle | null
   offDisposed: (() => void) | null
-  offVolatile: (() => void) | null
   offUnattendedQuestions: (() => void) | null
 }
 
@@ -102,7 +101,6 @@ export function createServiceState(): ServiceState {
     pollTimer: null,
     reclaimTimer: null,
     offDisposed: null,
-    offVolatile: null,
     offUnattendedQuestions: null,
   }
 }

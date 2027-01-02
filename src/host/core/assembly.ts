@@ -21,6 +21,7 @@ import type { ReleaseReply, ReleaseTaskSummary } from '../release/shared.ts'
 import type { EpicPlanOutcome, EpicReviewOutcome, EpicMergeOutcome, EpicDecision, ScheduledRun, EndedRun, RunEndOutcome } from './epic-service.ts'
 import type { EpicRecord, EpicSubRecord, EpicTurn } from './epic.ts'
 import type { SessionOutcome, SessionLifecycle } from './session-lifecycle.ts'
+import type { ConfigApplyKind } from './lifecycle.ts'
 import type { PrCreation, PushOutcome } from './runner/types.ts'
 import type { WorkspaceRow } from './runtime-config.ts'
 import type { ImCredentials } from '../im/types.ts'
@@ -200,8 +201,8 @@ export interface AssemblyApi {
   start(): Promise<void>
   /** Stop the service: cancel, drain, then close the domain (ADR 0037). */
   stop(): Promise<void>
-  /** Apply a save that changed only volatile fields, without a reload. */
-  applyRuntimeConfig(): Promise<void>
+  /** Apply a saved configuration in place: retune, or rebind the workspaces first. */
+  applyRuntimeConfig(kind?: ConfigApplyKind): Promise<void>
   /** Rewrite every binding's policy from the current config. */
   refreshBindingPolicies(): Promise<void>
   /** Recreate the config-driven timers from the current intervals. */

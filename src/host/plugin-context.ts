@@ -8,14 +8,8 @@
 // seam takes.
 import type { HostContext } from './core/ports.ts'
 import type { WorkspaceRegistry } from './util/workspace-path.ts'
-import type { StorageDomain } from './store/repo.ts'
-import type { ConfigEditorPort, CredentialServicePort, HmrPort, ProfileContextPort } from './plugin-services.ts'
+import type { CredentialServicePort, HmrPort, ProfileContextPort } from './plugin-services.ts'
 import type { PluginToolsService } from './tools/register.ts'
-
-/** The storage-domain service the plugin opens its domain from. */
-export interface StorageDomainService {
-  open(spec: unknown): Promise<StorageDomain>
-}
 
 /** The agent-Preset service the entry point lists presets through. */
 export interface AgentPresetListService {
@@ -31,11 +25,14 @@ export interface PluginFiber {
  * The Context the plugin is applied to. `inject` names the host services the
  * plugin reads; the typed getters below are the ones the entry point calls in
  * typed form, and every other read goes through `get` with a narrow port.
+ *
+ * The plugin's own state is not a host service: its record store and settings
+ * file are opened by the plugin itself from the Harness home, so nothing here
+ * names a storage service.
  */
 export interface PluginContext extends HostContext {
   logger?: { info?(line: string): void }
   fiber?: PluginFiber
-  storageDomain: StorageDomainService
   agents: { list?(): unknown[] }
   workspaceRegistry?: WorkspaceRegistry
   agentPresets: AgentPresetListService
@@ -51,7 +48,6 @@ export interface PluginContext extends HostContext {
    * Context always has them, and only a unit-test stub can omit them.
    */
   get(service: 'profileContext'): ProfileContextPort | undefined
-  get(service: 'configEditor'): ConfigEditorPort | undefined
   get(service: 'hmr'): HmrPort | undefined
   get(service: 'credentials'): CredentialServicePort | undefined
   connection: { rpc: { handle(channel: string, handler: unknown): unknown } }

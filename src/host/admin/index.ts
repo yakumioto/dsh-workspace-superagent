@@ -104,11 +104,10 @@ export interface Admin {
  * admin surface sees the plugin's current service and Host state at call time.
  */
 export function createAdmin(options: AdminOptions = {}): Admin {
-  const { config, rawOf, isWritable, directoryExists, serviceOf, updaterOf, ilinkQrOf } = resolveAdminOptions(options)
+  const { config, rawOf, directoryExists, serviceOf, updaterOf, ilinkQrOf } = resolveAdminOptions(options)
   const reads = createReadViews({
     config,
     rawOf,
-    isWritable,
     options,
     serviceOf,
     updaterOf,
@@ -116,7 +115,7 @@ export function createAdmin(options: AdminOptions = {}): Admin {
   })
   const update = createUpdateViews(updaterOf)
   const ilink = createIlinkViews(ilinkQrOf)
-  const mutations = createMutations({ options, isWritable, serviceOf, directoryExists })
+  const mutations = createMutations({ options, serviceOf, directoryExists })
 
   async function handle(endpoint: string, payload: unknown): Promise<AdminResult<unknown>> {
     try {

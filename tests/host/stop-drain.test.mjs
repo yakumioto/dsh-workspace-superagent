@@ -310,7 +310,6 @@ function serviceContext(gate, { holdViewPr = false, prState = 'OPEN' } = {}) {
     },
     on: () => () => {},
     logger: { info() {} },
-    storageDomain: { open: async () => domain },
     workspaceRegistry: { create: async () => ({ id: 'w1' }), get: () => undefined },
     agents: { get: () => undefined, list: () => [] },
     workingDirectory: { get: () => undefined, set: async () => {} },
@@ -341,6 +340,7 @@ test('service: stop() drains an in-flight poll before closing the domain, and no
   const { ctx, domain, control } = serviceContext(gate)
   const logs = []
   const service = await createService({
+    openStore: () => domain,
     ctx,
     config: { pollIntervalMs: 20, readinessPollMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }] },
     log: message => logs.push(message),
@@ -368,6 +368,7 @@ test('service: a readiness timer round in flight is drained too, with nothing es
   const { ctx, domain, control } = serviceContext(gate, { holdViewPr: true, prState: 'MERGED' })
   const logs = []
   const service = await createService({
+    openStore: () => domain,
     ctx,
     config: { pollIntervalMs: 0, readinessPollMs: 20, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github' }] },
     log: message => logs.push(message),
@@ -407,6 +408,7 @@ test('service: an inbound message still being answered is drained before the dom
   const { ctx, domain, control, bot, adapter } = serviceContext(gate)
   const logs = []
   const service = await createService({
+    openStore: () => domain,
     ctx,
     config: { pollIntervalMs: 0, readinessPollMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', bot }] },
     log: message => logs.push(message),
@@ -448,6 +450,7 @@ test('service: an inbound message arriving while stop() is draining is stored, n
   const gate = deferred()
   const { ctx, domain, control, bot, adapter } = serviceContext(gate)
   const service = await createService({
+    openStore: () => domain,
     ctx,
     config: { pollIntervalMs: 20, readinessPollMs: 0, workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', bot }] },
     log: () => {},

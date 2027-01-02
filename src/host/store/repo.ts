@@ -1,4 +1,4 @@
-import { ticketKey, eventKey } from './domain.ts'
+import { ticketKey, eventKey } from './schema.ts'
 import type {
   AuthCode,
   BotBinding,
@@ -22,12 +22,11 @@ import type {
   Ticket,
   Worktree,
   WorkspaceBinding,
-} from './domain.ts'
+} from './schema.ts'
 
 /**
- * The storage-domain table this accessor reads. Structurally equal to the
- * `KvTable` the host's domain hands out; declared here because the plugin does
- * not depend on the host's storage package at type level.
+ * One table of the record store: synchronous reads over the in-memory mirror,
+ * durable writes against the database (see `store/database.ts`).
  */
 export interface StorageTable<K extends string, V> {
   get(key: K): V | undefined
@@ -38,15 +37,15 @@ export interface StorageTable<K extends string, V> {
   delete(key: K): Promise<boolean>
 }
 
-/** The open storage domain this accessor reads tables from. */
-export interface StorageDomain {
+/** The open record store this accessor reads tables from. */
+export interface RecordStore {
   readonly name: string
   table<N extends TableName>(name: N): StorageTable<string, StorageRecords[N]>
 }
 
-/** Typed access to every table of the domain, plus the lookups the service uses. */
+/** Typed access to every table of the store, plus the lookups the service uses. */
 export interface Repo {
-  domain: StorageDomain
+  store: RecordStore
   bindings: StorageTable<string, WorkspaceBinding>
   bots: StorageTable<string, BotBinding>
   grants: StorageTable<string, Grant>
@@ -128,13 +127,13 @@ function valuesOf<V>(table: StorageTable<string, V>): V[] {
   return [...table.entries()].map(([, value]) => value)
 }
 
-// Thin typed access to the storage domain. The domain is the only durable
-// state; nothing here keeps business truth in memory beyond the domain's own
+// Thin typed access to the record store. The store is the only durable state;
+// nothing here keeps business truth in memory beyond the store's own
 // in-memory snapshot.
-export function createRepo(domain: StorageDomain): Repo {
-  const table = <N extends TableName>(name: N): StorageTable<string, StorageRecords[N]> => domain.table(name)
+export function createRepo(store: RecordStore): Repo {
+  const table = <N extends TableName>(name: N): StorageTable<string, StorageRecords[N]> => store.table(name)
   return {
-    domain,
+    store,
     bindings: table('bindings'),
     bots: table('bots'),
     grants: table('grants'),

@@ -14,8 +14,6 @@ import { textInput } from './field.tsx'
 export interface AuthorizationSectionProps {
   id: string
   workspaceId: string
-  /** The page's current describe state: whether it is writable here. */
-  state: { writable?: boolean }
   /** The grants this workspace's binding carries right now. */
   authState: GrantView[]
   call: RpcCall
@@ -33,7 +31,7 @@ interface LocalGrants {
   grants: GrantView[]
 }
 
-export function AuthorizationSection({ id, workspaceId, state, authState, call, t, alive, expanded, onToggle, panelId }: AuthorizationSectionProps) {
+export function AuthorizationSection({ id, workspaceId, authState, call, t, alive, expanded, onToggle, panelId }: AuthorizationSectionProps) {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -73,7 +71,6 @@ export function AuthorizationSection({ id, workspaceId, state, authState, call, 
       setError(t('auth.removeFailed', { message: messageOf(err) }))
     }
   }
-  const canManage = state.writable === true
   const headingId = makeId(id, 'auth-heading')
   return h('div', { className: 'wsa-section' },
     h('div', { className: 'wsa-rowhead' },
@@ -98,7 +95,7 @@ export function AuthorizationSection({ id, workspaceId, state, authState, call, 
         h('label', { className: 'wsa-label', htmlFor: makeId(id, 'auth-code') }, t('auth.code')),
         h('div', { className: 'wsa-auth-row' },
           textInput(makeId(id, 'auth-code'), code, setCode, { placeholder: t('auth.codePlaceholder') }),
-          h(Button, { id: makeId(id, 'auth-add'), size: 'sm', variant: 'primary', disabled: !canManage || busy || code.trim() === '', onClick: () => { void add() } },
+          h(Button, { id: makeId(id, 'auth-add'), size: 'sm', variant: 'primary', disabled: busy || code.trim() === '', onClick: () => { void add() } },
             busy ? t('auth.adding') : t('auth.add')),
         ),
       ),
@@ -110,7 +107,7 @@ export function AuthorizationSection({ id, workspaceId, state, authState, call, 
         : grants.map(grant => h('div', { key: grant.grantId, className: 'wsa-rowhead' },
           h('span', { className: 'wsa-rowsub' },
             `${t(grant.type === 'group' ? 'auth.type.group' : 'auth.type.user')} · ${grant.label && grant.label !== grant.targetId ? `${grant.label} (${grant.targetId})` : grant.targetId}`),
-          h(Button, { size: 'sm', variant: 'ghost', className: 'wsa-danger', disabled: !canManage, onClick: () => { void remove(grant.grantId) } }, t('auth.remove')),
+          h(Button, { size: 'sm', variant: 'ghost', className: 'wsa-danger', onClick: () => { void remove(grant.grantId) } }, t('auth.remove')),
         )),
     ),
   )

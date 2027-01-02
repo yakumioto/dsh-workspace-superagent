@@ -148,7 +148,6 @@ test('workspace proxy: a config row lands on the binding and poll subprocesses u
     },
     on: () => () => {},
     logger: { info() {} },
-    storageDomain: { open: async () => memoryDomain() },
     workspaceRegistry: { create: async () => ({ id: 'w1' }) },
     agents: { get: () => undefined, list: () => [] },
     workingDirectory: { get: () => undefined, set: async () => {} },
@@ -159,7 +158,11 @@ test('workspace proxy: a config row lands on the binding and poll subprocesses u
     pollIntervalMs: 0, readinessPollMs: 0,
     workspaces: [{ workspacePath: '/tmp/w1', repository: 'o/r', forge: 'github', proxy: 'socks5://127.0.0.1:1080' }],
   }
-  const service = await createService({ ctx, config, log: () => {}, adapters: new Map() })
+  const service = await createService({
+    openStore: () => memoryDomain(),
+    ctx, config, log: () => {}, adapters: new Map(),
+  })
+
   await service.syncBindings()
   assert.deepEqual(service.repo.bindingOf('w1').policy.proxy, { url: 'socks5://127.0.0.1:1080' })
   await service.poller.poll()
