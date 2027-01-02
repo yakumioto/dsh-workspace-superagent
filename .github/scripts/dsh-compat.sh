@@ -68,6 +68,33 @@ if (diagnostics.length > 0) {
 console.log(`composed profile entry: ${entry.name} (${entry.status})`)
 NODE
 
+# The plugin keeps its configuration in its own settings file under the
+# Harness home (ADR 0043), so a fresh home is an empty configuration. Seed one
+# workspace row and turn the poller off (the readiness and reclaim timers stay
+# armed but find no PR tickets or worktree to act on), so nothing on the runner
+# reaches a platform; the describe RPC below has to read and answer that
+# document.
+compat_workspace="$DSH_HOME/compat-workspace"
+mkdir -p "$compat_workspace"
+settings_dir="$DSH_HOME/storages/workspace_superagent"
+# The script needs a fresh home: a reused one keeps the previous run's
+# database and its disabled binding, and the plugin would report more than one
+# workspace. Refuse rather than delete, since DSH_HOME may be a real one.
+if [ -e "$settings_dir/settings.json" ] || [ -e "$settings_dir/superagent.db" ]; then
+  fail "DSH_HOME $DSH_HOME already holds the plugin's storage; pass a fresh DSH_HOME"
+fi
+mkdir -p "$settings_dir"
+cat > "$settings_dir/settings.json" <<JSON
+{
+  "pollIntervalMs": 0,
+  "workspaces": [
+    { "workspacePath": "$compat_workspace", "repository": "compat/workspace", "forge": "github" }
+  ]
+}
+JSON
+chmod 700 "$settings_dir"
+chmod 600 "$settings_dir/settings.json"
+
 web_pid=""
 cleanup() {
   if [ -n "$web_pid" ]; then
@@ -124,14 +151,20 @@ if (value?.status?.ready !== true) {
   console.error(`FAIL: plugin service is not ready: ${JSON.stringify(value?.status)}`)
   process.exit(1)
 }
-if (typeof value.config !== 'object' || value.config === null || !Array.isArray(value.config.workspaces)) {
-  console.error('FAIL: describe did not return the plugin configuration')
+const config = value.config
+if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+  console.error(`FAIL: describe did not return the plugin configuration: ${JSON.stringify(config).slice(0, 500)}`)
   process.exit(1)
 }
-console.log(`config RPC: ready=${value.status.ready} workspaces=${value.config.workspaces.length} revision=${value.revision}`)
+const workspaces = config.workspaces
+if (!Array.isArray(workspaces) || workspaces.length !== 1 || workspaces[0]?.repository !== 'compat/workspace') {
+  console.error(`FAIL: describe did not return the seeded workspace: ${JSON.stringify(workspaces).slice(0, 500)}`)
+  process.exit(1)
+}
+console.log(`config RPC: ready=${value.status.ready} workspaces=${workspaces.length} revision=${value.revision}`)
 NODE
 
-grep -q 'ready: 0 workspace' "$DSH_WORKSPACE_SUPERAGENT_DEBUG_LOG" 2>/dev/null \
+grep -q 'ready: 1 workspace' "$DSH_WORKSPACE_SUPERAGENT_DEBUG_LOG" 2>/dev/null \
   || { cat "$DSH_WORKSPACE_SUPERAGENT_DEBUG_LOG" 2>/dev/null || true; fail "plugin never reported ready"; }
 if grep -q 'startup failed' "$DSH_WORKSPACE_SUPERAGENT_DEBUG_LOG"; then
   cat "$DSH_WORKSPACE_SUPERAGENT_DEBUG_LOG"
